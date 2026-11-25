@@ -124,6 +124,17 @@ A running gateway keeps the old plugin code until it restarts. Hermes prints `he
 
 ## What the router shows
 
+While a turn runs, the router shows its steps as the reasoning of the reply. Hermes shows reasoning as a thinking block in the desktop app, the TUI and the CLI by default, and on a chat platform such as WhatsApp or Telegram only when `display.show_reasoning` is on for that platform. A block looks like this.
+
+```
+Polytropos router
+- Classifier: simple (0.4 s)
+- ollama/llama3.2:3b skipped: needs 19k tokens, window 8k
+- Model: freellmapi/auto → groq/llama-3.3-70b
+```
+
+The lines hold no message text and no keys. The router takes them out of the conversation before it sends the conversation on, so its models never get them. `hermes config set plugins.entries.polytropos-router.show_steps false` turns them off. See [Steps](docs/reference.md#steps).
+
 When nothing listens at the URL of any model that the router tried for a turn, for example because FreeLLMAPI is not running, the turn ends at once with a message that names that URL, instead of Hermes retrying for minutes. When you set fallback providers with `hermes fallback`, Hermes tries those first.
 
 ## What the doctor checks

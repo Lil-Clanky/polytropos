@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import socket
 import stat
 import sys
@@ -814,6 +815,82 @@ def down(cfg, *names):
     """``cfg`` with nothing listening at the named upstreams."""
     gone = {n: replace(cfg.upstreams[n], base_url=closed_url()) for n in names}
     return replace(cfg, upstreams={**cfg.upstreams, **gone})
+
+
+def steps_of(text):
+    """The step lines of the router's block at the start of a reasoning text."""
+    head, *lines = text.split("\n\n")[0].split("\n- ")
+    assert head == "Polytropos router"
+    return lines
+
+
+ROUTED = {"X-Routed-Via": "groq/llama-3.3-70b"}
+ANSWERED = "Model: freellmapi/auto → groq/llama-3.3-70b"
+
+
+def test_the_steps_say_how_the_router_chose_the_model(local, cloud):
+    cloud.script(CLS, SIMPLE)
+    cloud.script("auto", {"content": "from cloud", "headers": ROUTED})
+    message = router(local, cloud, down(config(local, cloud), "ollama")).chat.completions.create(
+        model="auto", messages=turn("hoi")).choices[0].message
+    lines = steps_of(message.reasoning_content)
+    assert message.content == "from cloud" and re.fullmatch(r"Classifier: simple \(\d+\.\d s\)", lines[0])
+    assert lines[1:] == ["ollama/llama3.2:3b failed: connection refused", ANSWERED]
+
+
+def test_a_stream_sends_the_steps_once_right_before_the_first_text(local, cloud):
+    cloud.script(CLS, SIMPLE)
+    local.script(MODEL, {"content": "lost", "fail_after": 1})
+    cloud.script("auto", {"content": "recovered", "headers": ROUTED})
+    stream = router(local, cloud).chat.completions.create(model="auto", messages=turn("hoi"), stream=True)
+    deltas = [c.choices[0].delta for c in stream if c.choices]
+    reasoning = [i for i, d in enumerate(deltas) if getattr(d, "reasoning_content", None)]
+    assert reasoning == [next(i for i, d in enumerate(deltas) if d.content) - 1]
+    text = deltas[reasoning[0]].reasoning_content
+    assert text.endswith("\n\n") and "".join(d.content or "" for d in deltas) == "recovered"
+    assert steps_of(text)[1:] == ["ollama/llama3.2:3b gave no usable answer", ANSWERED]
+
+
+@pytest.mark.parametrize("show", [True, False])
+def test_show_steps_turns_the_steps_off(local, cloud, show):
+    cloud.script(CLS, SIMPLE)
+    create = router(local, cloud, config(local, cloud, show_steps=show)).chat.completions.create
+    message = create(model="auto", messages=turn("x" * 40_000)).choices[0].message
+    stream = create(model="auto", messages=turn("x" * 40_000), stream=True)  # the decision is cached now
+    streamed = [c.choices[0].delta.reasoning_content for c in stream
+                if c.choices and getattr(c.choices[0].delta, "reasoning_content", None)]
+    if not show:
+        assert getattr(message, "reasoning_content", None) is None and streamed == []
+        return
+    skipped = steps_of(message.reasoning_content)[1]
+    assert re.fullmatch(r"ollama/llama3\.2:3b skipped: needs \d+k tokens, window 8k", skipped)
+    assert steps_of(streamed[0])[0].startswith("ollama/llama3.2:3b skipped") and len(streamed) == 1
+
+
+def test_the_steps_join_the_upstreams_own_reasoning_and_skip_an_empty_reply(local, cloud):
+    cloud.script(CLS, SIMPLE, SIMPLE)
+    local.script(MODEL, {"content": "hi", "reasoning": "thinking"}, {"content": ""})
+    create = router(local, cloud).chat.completions.create
+    message = create(model="auto", messages=turn("one")).choices[0].message
+    assert message.reasoning.startswith("Polytropos router\n- ")
+    assert message.reasoning.endswith("\n- Model: ollama/llama3.2:3b\n\nthinking")
+    assert getattr(message, "reasoning_content", None) is None
+    assert getattr(create(model="auto", messages=turn("two")).choices[0].message, "reasoning_content", None) is None
+
+
+def test_the_steps_never_reach_a_model(local, cloud):
+    cloud.script(CLS, SIMPLE)
+    steps = "Polytropos router\n- Classifier: simple (0.4 s)\n- Model: ollama/llama3.2:3b"
+    history = [SYS, {"role": "user", "content": "one"},
+               {"role": "assistant", "content": "a", "reasoning_content": f"{steps}\n\nreal thoughts"},
+               {"role": "user", "content": "two"},
+               {"role": "assistant", "content": "b", "reasoning_content": f"{steps}\n\n", "reasoning": steps},
+               {"role": "user", "content": "three"}]
+    router(local, cloud).chat.completions.create(model="auto", messages=history)
+    replayed = [r["messages"] for r in local.requests if r.get("model") == MODEL][0]
+    assert replayed[2] == {"role": "assistant", "content": "a", "reasoning_content": "real thoughts"}
+    assert replayed[4] == {"role": "assistant", "content": "b"} and replayed[5] == history[5]
+    assert history[2]["reasoning_content"].startswith("Polytropos router")  # Hermes's own list stays as it was
 
 
 def test_nothing_listening_ends_the_turn_with_the_url_and_the_fix(local, cloud):

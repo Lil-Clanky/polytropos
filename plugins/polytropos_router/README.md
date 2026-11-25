@@ -23,6 +23,7 @@ Hermes needs `FREELLMAPI_API_KEY` for every turn on the router, also when all ro
 - It asks the Ollama API for its version and for the models in memory.
 - It downloads stack-canary's public test results from raw.githubusercontent.com at most once a day.
 - Traces are off by default. When you turn them on, they record the route and the model of each request without message text.
+- It shows its steps, such as the classifier's answer and the model that answered, as the reasoning of each reply, without message text. Its models never get them. `show_steps: false` turns them off.
 - Upstream keys are read through Hermes's secret scope. The router runs no shell commands and sends no usage data anywhere.
 
 Every setting is in the [reference](../../docs/reference.md).

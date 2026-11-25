@@ -17,6 +17,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 import openai
+from openai.types.chat import ChatCompletionChunk
 
 from . import trace
 from ._shared import canary, guard
@@ -26,13 +27,14 @@ from .config import RouterConfig, Slot, Upstream, window
 from .decisions import Decision, DecisionCache, decide
 from .streams import GuardedStream
 from .tokens import estimate_tokens
-from .toolcheck import broken_tool_calls
+from .toolcheck import _get, broken_tool_calls
 
 DECISIONS = DecisionCache()  # shared by every client: Hermes builds several per session
 WATCHDOG_INTERVAL_S = 2.0
 MATRIX_TTL_S = 300.0  # a failed matrix fetch can take 10 s, so all clients together try at most this often
 HOOKS_MODULE = "polytropos_router_hooks"  # where other plugins, such as Polymetis, put request hooks
 VARIANT = re.compile(r"[A-Za-z0-9_.-]{1,32}")  # a hook's name for its request, as traces take it: no message text
+STEPS_TITLE = "Polytropos router"  # first line of the steps block; the router takes the block out of replayed messages
 _NAMES = {"freellmapi": "FreeLLMAPI", "ollama": "Ollama"}  # upstream names as the default settings spell them
 logger = logging.getLogger("hermes_plugins.polytropos_router")
 _matrices: dict[Callable[[], canary.Matrix], tuple[float, canary.Matrix]] = {}  # loader -> (loaded at, matrix)
@@ -53,7 +55,7 @@ class _Refused(Exception):
 
 @dataclass
 class _Call:
-    """One create() call, as the trace records it."""
+    """One create() call, as the trace and the steps record it."""
     decision: Decision
     kwargs: dict
     slot: Slot | None = None
@@ -62,6 +64,8 @@ class _Call:
     skipped: list[dict] = field(default_factory=list)
     shaped: dict[str, tuple[dict, str | None]] = field(default_factory=dict)  # local slot -> (request, variant)
     started: float = field(default_factory=time.monotonic)
+    notes: list[str] = field(default_factory=list)  # the steps so far, one short line each, no message text
+    via: str | None = None  # FreeLLMAPI's X-Routed-Via of the answer: the provider and model behind `auto`
 
 
 def _label(slot: Slot) -> str:
@@ -91,6 +95,67 @@ def _shown(url: str) -> str:
     """A URL without the parts that can hold a secret: user info, query and fragment."""
     parts = urlsplit(url)
     return parts._replace(netloc=parts.netloc.rpartition("@")[2], query="", fragment="").geturl()
+
+
+def _failure(error: Exception) -> str:
+    if _refused(error):
+        return "connection refused"
+    if isinstance(error, openai.APITimeoutError):
+        return "timed out"
+    status = getattr(error, "status_code", None)
+    return f"HTTP {status}" if status else type(error).__name__
+
+
+def _decided(decision: Decision, seconds: float) -> str:
+    if decision.reason == "classifier":
+        return f"Classifier: {decision.tier} ({seconds:.1f} s)"
+    if decision.reason == "classifier_error":
+        return f"Classifier gave no answer ({seconds:.1f} s), so the default route: {decision.tier}"
+    if decision.reason.startswith("hint:"):
+        return f"Route {decision.tier} for turns from {decision.reason[5:]}"
+    return f"Default route: {decision.tier}"
+
+
+def _steps(call: _Call) -> str:
+    """The steps block Hermes shows as reasoning: one short line per step, no message text and no keys."""
+    lines = [*call.notes, f"Model: {_label(call.slot)}" + (f" → {call.via}" if call.via else "")]
+    return STEPS_TITLE + "".join(f"\n- {line}" for line in lines)
+
+
+def _add_steps(result: Any, steps: str) -> None:
+    """Put the steps before the reasoning of a reply with text or tool calls, in the field the upstream used. An empty
+    reply gets none: Hermes then falls back to the reasoning as text in some places."""
+    message = result.choices[0].message if getattr(result, "choices", None) else None
+    if message is None or not (message.content or message.tool_calls):
+        return
+    key = next((k for k in ("reasoning_content", "reasoning") if isinstance(getattr(message, k, None), str)),
+               "reasoning_content")
+    old = getattr(message, key, None)
+    setattr(message, key, f"{steps}\n\n{old}" if old else steps)
+
+
+def _steps_chunk(like: Any, text: str) -> ChatCompletionChunk:
+    """A stream chunk with only ``text`` as reasoning, shaped like the upstream's chunk ``like``."""
+    return ChatCompletionChunk(id=_get(like, "id") or "polytropos", object="chat.completion.chunk",
+                               created=_get(like, "created") or 0, model=_get(like, "model") or "auto",
+                               choices=[{"index": 0, "delta": {"reasoning_content": text}}])
+
+
+def _without_steps(messages: list) -> list:
+    """Hermes sends the reasoning of earlier replies back: leave the router's steps out of what models get."""
+    def strip(text: str) -> str:
+        return "\n\n".join(p for p in text.split("\n\n") if not p.startswith(STEPS_TITLE + "\n- "))
+
+    out, changed = [], False
+    for message in messages:
+        if isinstance(message, dict) and message.get("role") == "assistant":
+            found = {k: strip(text) for k in ("reasoning_content", "reasoning")
+                     if isinstance(text := message.get(k), str) and STEPS_TITLE in text}
+            if found:
+                message = {k: v for k, v in {**message, **found}.items() if v or k not in found}
+                changed = True
+        out.append(message)
+    return out if changed else messages
 
 
 def _need(kwargs: dict) -> int:
@@ -248,7 +313,12 @@ class RouterClient:
 
     def _create(self, **kwargs: Any) -> Any:
         started = time.monotonic()  # the trace's duration counts the choice of the tier too
-        call = _Call(self._decision(kwargs.get("messages") or []), kwargs, started=started)
+        if isinstance(kwargs.get("messages"), list):
+            kwargs["messages"] = _without_steps(kwargs["messages"])
+        decision, fresh = self._decision(kwargs.get("messages") or [])
+        call = _Call(decision, kwargs, started=started)
+        if fresh:
+            call.notes.append(_decided(decision, time.monotonic() - started))
         slots = self._candidates(call)
         i, result, watchdog = self._first(call, slots)
         slot, rest = slots[i], slots[i + 1:]
@@ -257,12 +327,15 @@ class RouterClient:
         if rest and broken_tool_calls(_tool_calls(result), kwargs.get("tools")):
             call.retried = True
             call.fell_back_from.append(_label(slot))
+            call.notes.append(f"{_label(slot)} sent a broken tool call")
             try:
                 j, second, _ = self._first(call, rest)
                 slot, result = rest[j], second
             except (openai.OpenAIError, RouterError):
                 pass  # no other model answered: keep the first answer
         call.slot = call.decision.pinned = slot
+        if self.cfg.show_steps:
+            _add_steps(result, _steps(call))
         self._trace(call)
         return result
 
@@ -272,6 +345,7 @@ class RouterClient:
             watchdog.close()  # the slot being left needs no watchdog; the close in on_close is then a no-op
             call.retried = True
             call.fell_back_from.append(_label(call.slot))
+            call.notes.append(f"{_label(call.slot)} gave no usable answer")
             i, stream, retry_watchdog = self._first(call, rest)
             call.slot = call.decision.pinned = rest[i]
             # its own close stops its watchdog, also when the outer stream was closed during the retry
@@ -282,17 +356,20 @@ class RouterClient:
             self._trace(call)
 
         call.slot = call.decision.pinned = slot
+        lead = (lambda chunk: [_steps_chunk(chunk, _steps(call) + "\n\n")]) if self.cfg.show_steps else None
         return GuardedStream(result, tools=call.kwargs.get("tools"), retry=retry if rest else None,
-                             on_close=on_close)
+                             on_close=on_close, lead=lead)
 
-    def _decision(self, messages: list) -> Decision:
+    def _decision(self, messages: list) -> tuple[Decision, bool]:
+        """The turn's decision, and whether it was made now rather than taken from the cache."""
         key = DECISIONS.key_for(messages)
         decision = DECISIONS.get(key) if key else None
-        if decision is None:
-            decision = decide(self.cfg, messages, classify_fn=self._classify)
-            if key:
-                DECISIONS.put(key, decision)
-        return decision
+        if decision is not None:
+            return decision, False
+        decision = decide(self.cfg, messages, classify_fn=self._classify)
+        if key:
+            DECISIONS.put(key, decision)
+        return decision, True
 
     def _classify(self, text: str) -> str | None:
         slot = self.cfg.classifier
@@ -310,14 +387,19 @@ class RouterClient:
         hard = []
         for s in dict.fromkeys(chain):
             local = self.cfg.upstreams[s.upstream].local  # only local slots have hard filters
-            why = local and self._unusable(s, _need(self._kwargs_for(call, s)))
+            need = local and _need(self._kwargs_for(call, s))
+            why = local and self._unusable(s, need)
             if why:
                 call.skipped.append({"slot": _label(s), "why": why})
+                call.notes.append(f"{_label(s)} skipped: " + {
+                    "window": f"needs {round(need / 1000)}k tokens, window {round(window(cfg, s) / 1000)}k",
+                    "guard": "the memory guard refused it", "fit": "it does not fit in free memory"}[why])
             else:
                 hard.append(s)
         matrix, results = functools.partial(_matrix, self._matrix_loader), functools.cache(self._local_results)
         slots = [s for s in hard if not tools or self._canary_ok(s, matrix, results)] or hard
         call.skipped += [{"slot": _label(s), "why": "canary"} for s in hard if s not in slots]  # kept as last resort
+        call.notes += [f"{_label(s)} moved to the end: it failed its tool check" for s in hard if s not in slots]
         if decision.pinned in slots:  # only among the slots that pass, so a demoted one stays last
             slots.remove(decision.pinned)
             slots.insert(0, decision.pinned)
@@ -359,8 +441,9 @@ class RouterClient:
         failed: list[tuple[Slot, Exception]] = []
         for i, slot in enumerate(slots):
             try:
-                return (i, *self._start(self._kwargs_for(call, slot), slot))
+                return (i, *self._start(self._kwargs_for(call, slot), slot, call))
             except _Refused:
+                call.notes.append(f"{_label(slot)} skipped: the memory guard refused it")
                 continue
             except Exception as error:
                 # a request that a hook changed and that the local model (400, 422) or the SDK before sending refused
@@ -373,21 +456,32 @@ class RouterClient:
                 last = error
                 failed.append((slot, error))
                 call.fell_back_from.append(_label(slot))
+                call.notes.append(f"{_label(slot)} failed: {_failure(error)}")
         if failed and call.slot is None and all(_refused(e) for _, e in failed):
             raise _down(self.cfg, [s for s, _ in failed]) from last
         raise last or RouterError("polytropos-router: no model in the route can take this request")
 
-    def _start(self, kwargs: dict, slot: Slot) -> tuple[Any, contextlib.ExitStack | None]:
-        """Send the request to one slot. A stream gets back the stack that stops its watchdog."""
+    def _start(self, kwargs: dict, slot: Slot, call: _Call | None = None) -> tuple[Any, contextlib.ExitStack | None]:
+        """Send the request to one slot. A stream gets back the stack that stops its watchdog. The upstream's
+        X-Routed-Via header goes to ``call``."""
         up = self.cfg.upstreams[slot.upstream]
         if up.local and not guard.judge(self._guard_read()).allowed:  # fresh signals right before a local call
             raise _Refused
         client = self._upstream(slot.upstream)
+        completions = client.chat.completions
+        raw = getattr(completions, "with_raw_response", None)  # the headers; test doubles have none
         with contextlib.ExitStack() as stack:
             if up.local:
                 stack.enter_context(guard.Watchdog(interval_s=WATCHDOG_INTERVAL_S, read=self._guard_read,
                                                    on_trip=lambda reason: self._trip(slot, client)))
-            result = client.chat.completions.create(**{**kwargs, "model": slot.model})
+            request = {**kwargs, "model": slot.model}
+            if raw is None:
+                result = completions.create(**request)
+            else:
+                response = raw.create(**request)
+                result = response.parse()
+                if call is not None:
+                    call.via = (response.headers.get("x-routed-via") or "")[:100] or None
             return result, (stack.pop_all() if kwargs.get("stream") else None)
 
     def _trip(self, slot: Slot, client: Any) -> None:

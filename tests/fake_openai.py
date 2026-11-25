@@ -71,11 +71,13 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def _json(self, status: int, body: dict) -> None:
+    def _json(self, status: int, body: dict, headers: dict | None = None) -> None:
         data = json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
 
@@ -101,6 +103,8 @@ class _Handler(BaseHTTPRequestHandler):
         if body.get("stream"):
             return self._stream(body, reply)
         message = {"role": "assistant", "content": reply.get("content")}
+        if "reasoning" in reply:  # as Ollama names it
+            message["reasoning"] = reply["reasoning"]
         finish = "stop"
         if reply.get("tool_calls"):
             message["tool_calls"] = [_tool_call(i, tc) for i, tc in enumerate(reply["tool_calls"])]
@@ -110,7 +114,7 @@ class _Handler(BaseHTTPRequestHandler):
             "model": body.get("model"),
             "choices": [{"index": 0, "message": message, "finish_reason": finish}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-        })
+        }, reply.get("headers"))
 
     def _stream(self, body, reply):
         model = body.get("model")
@@ -131,6 +135,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Transfer-Encoding", "chunked")
+        for name, value in (reply.get("headers") or {}).items():
+            self.send_header(name, value)
         self.end_headers()
 
         def send(payload: str) -> None:

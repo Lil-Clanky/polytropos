@@ -238,6 +238,25 @@ For an upstream with `api_key_env: FREELLMAPI_API_KEY`, the router uses the key 
 
 With `save_traces: true` the router appends one JSON line per request to `~/.local/state/polytropos/router-traces.jsonl`, a file it creates with mode 0600. Each line has `time`, `tier`, `reason`, `slot` (the model that answered), `retried`, `fell_back_from` (the models tried before it), `skipped`, `tokens_est` and `duration_ms`, and no message text. `skipped` lists the local models that the hard filters left out, each with `window`, `guard` or `fit`, and the models that moved to the end of the chain for their tool checks, with `canary`. `tokens_est` is the router's estimate of the request that the answering model got, without the room for the reply. `duration_ms` runs from the start of the request to the answer, or to the end of the stream. When a request hook changed the answering model's request, `shaped` names the variant. At 5 MB the file moves to `router-traces.jsonl.1`, which replaces the older one. `status` and `/polytropos` show the last line.
 
+### Steps
+
+With `show_steps: true`, the default, the router puts its steps in front of the reasoning of each reply, as a block of short lines without message text or keys.
+
+```
+Polytropos router
+- Classifier: simple (0.4 s)
+- ollama/llama3.2:3b skipped: needs 19k tokens, window 8k
+- Model: freellmapi/auto → groq/llama-3.3-70b
+```
+
+The first line after the title says how the turn got its route: the classifier's answer and how long the choice took, `Classifier gave no answer`, `Default route` when the classifier is off, or `Route <route> for turns from <platform>` for a channel hint. Later requests of the same turn reuse the decision and leave this line out. Then come the models the router passed over: `skipped` with the window, the memory guard or the fit check, `moved to the end` for a failed tool check, `failed` with the HTTP status, `connection refused` or `timed out`, `sent a broken tool call`, and `gave no usable answer` for a stream that failed before any output. The last line names the model that answered. For FreeLLMAPI it adds the provider and model from its `X-Routed-Via` header, or `cache` for an answer from its cache.
+
+In a stream the block arrives as one reasoning chunk right before the first text or tool call of the answer, so it also names a model that the router moved to after a failed stream. A reply without a stream gets the block in its `reasoning_content`, or in `reasoning` when the model wrote its own reasoning there. A reply with neither text nor tool calls gets no block, because Hermes's auxiliary tasks then read the reasoning as the answer.
+
+Hermes shows reasoning in a thinking block. In the desktop app, the TUI and the CLI it does so by default (`display.show_reasoning`, default `true`, in Hermes's `hermes_cli/config_defaults.py`). On a gateway platform such as WhatsApp or Telegram it shows reasoning only when `display.show_reasoning` or `display.platforms.<platform>.show_reasoning` is set to `true` in `config.yaml`, as a block of at most 15 lines above the reply (`gateway/display_config.py` and `gateway/run_turn_persistence.py` in Hermes's source). Set `show_steps: false` to keep the steps out of every surface.
+
+Hermes stores the block with the reply's reasoning in the session and sends that reasoning back with later requests. The router takes its blocks out of the messages it receives, so its models never get them. After a switch to another provider with `/model`, that provider does get the stored blocks of earlier replies as their reasoning.
+
 ## The classifier's extra call
 
 With the classifier on, each new user message costs one extra request before the turn starts. By default it goes to `freellmapi/auto` with a fixed system prompt, which is in `plugins/polytropos_router/classifier.py`, and the text of the last user message. A message longer than 2,000 characters is cut to its first 1,000 and its last 1,000 characters. It asks for at most 16 output tokens, with `temperature` 0 and a timeout of 8 seconds. Requests later in the same turn reuse the decision, so a tool loop does not repeat the call.
@@ -267,6 +286,7 @@ The router reads its settings from `plugins.entries.polytropos-router` in the pr
 | `channel_hints.<platform>` | none | Route for turns from a gateway platform, such as `whatsapp: simple`. These turns skip the classifier. |
 | `save_traces` | `false` | Write a trace line per request |
 | `cloud_window_default` | `128000` | Window assumed for a cloud upstream without `context_window` |
+| `show_steps` | `true` | Show the router's steps as the reasoning of each reply, see [Steps](#steps) |
 
 Without an `upstreams` key the router has one upstream, `freellmapi`, with `base_url: http://127.0.0.1:3001/v1`, or on Windows with FreeLLMAPI's desktop app the app's port, `http://127.0.0.1:31415/v1` unless the app saved another one, and `api_key_env: FREELLMAPI_API_KEY`. A missing `routes` then means `simple` and `complex` both `[freellmapi/auto]`, and a missing `classifier` means `freellmapi/auto`. Once you set `upstreams`, it replaces the default upstream, `routes` is required and a missing `classifier` means no classifier.
 
