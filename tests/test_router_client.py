@@ -78,7 +78,7 @@ def config(local, cloud, *, simple=(Slot("ollama", MODEL), Slot("freellmapi", "a
 def router(local, cloud, cfg=None, **kw):
     defaults = {"guard_read": lambda: NORMAL, "matrix_loader": lambda: Matrix([]), "local_results": dict,
                 "runtime_version": lambda up: "0.40.16", "fit_check": lambda up, model: None,
-                "env_lookup": {}.get}
+                "env_lookup": {}.get, "sleep": lambda seconds: None}
     return RouterClient(cfg or config(local, cloud), **{**defaults, **kw})
 
 
@@ -940,13 +940,45 @@ def test_nothing_listening_ends_the_turn_with_the_url_and_the_fix(local, cloud):
     port = closed_port()
     cfg = replace(cfg, upstreams={**cfg.upstreams, "freellmapi": replace(
         cfg.upstreams["freellmapi"], base_url=f"http://user:secret@127.0.0.1:{port}?token=abc")})
+    waits = []
     with pytest.raises(UpstreamDown) as e:
-        router(local, cloud, cfg).chat.completions.create(model="auto", messages=turn("hoi"))
+        router(local, cloud, cfg, sleep=waits.append).chat.completions.create(model="auto", messages=turn("hoi"))
+    assert waits == [client_mod.RESTART_WAIT_S]  # one more try, in case the upstream was restarting
     assert str(e.value) == (
         f"polytropos-router: no answer from Ollama at {cfg.upstreams['ollama'].base_url}; FreeLLMAPI at "
         f"http://127.0.0.1:{port}. Start Ollama and FreeLLMAPI there, or run `hermes polytropos doctor` "
         "to check the setup.")
     assert isinstance(e.value.__cause__, openai.APIConnectionError)
+
+
+def test_an_upstream_that_restarts_gets_the_request_on_the_second_try(local, cloud):
+    port = closed_port()
+    cfg = config(local, cloud, classifier=None)  # the complex route: freellmapi/auto only
+    cfg = replace(cfg, upstreams={**cfg.upstreams, "freellmapi": replace(
+        cfg.upstreams["freellmapi"], base_url=f"http://127.0.0.1:{port}/v1")})
+    restarted = []
+
+    def restart(seconds):  # FreeLLMAPI comes back while the router waits
+        restarted.append(FakeOpenAI(port).__enter__())
+
+    try:
+        reply = router(local, cloud, cfg, sleep=restart).chat.completions.create(model="auto", messages=turn("hoi"))
+    finally:
+        for fake in restarted:
+            threading.Thread(target=fake.__exit__, args=(None, None, None), daemon=True).start()
+    lines = steps_of(reply.choices[0].message.reasoning_content)
+    assert reply.choices[0].message.content == "ok" and len(restarted) == 1
+    assert lines == ["Default route: complex", "freellmapi/auto failed: connection refused", "Tried again after 2 s",
+                     "Model: freellmapi/auto"]
+
+
+def test_no_wait_for_a_refused_upstream_once_a_model_answered(local, cloud):
+    local.script(MODEL, {"tool_calls": [{"name": "write_file", "arguments": "{bad"}]})
+    cfg = down(config(local, cloud, classifier=None, default_route="simple"), "freellmapi")
+    waits = []
+    reply = router(local, cloud, cfg, sleep=waits.append).chat.completions.create(
+        model="auto", messages=turn("save"), tools=TOOLS)
+    assert reply.choices[0].message.tool_calls[0].function.arguments == "{bad" and waits == []
 
 
 def test_a_refused_upstream_next_to_one_that_fails_otherwise_keeps_hermess_retries(local, cloud):

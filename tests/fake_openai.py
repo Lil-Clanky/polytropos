@@ -33,11 +33,11 @@ REASONING = ("reasoning", "reasoning_content")  # a scripted reply's reasoning: 
 
 
 class FakeOpenAI:
-    def __init__(self):
+    def __init__(self, port: int = 0):
         self.requests: list[dict] = []
         self._queues: dict[str, deque] = defaultdict(deque)
         self._lock = Lock()
-        self._server = _Server(("127.0.0.1", 0), _Handler)
+        self._server = _Server(("127.0.0.1", port), _Handler)
         self._server.fake = self
         self._thread = Thread(target=self._server.serve_forever, daemon=True)
 

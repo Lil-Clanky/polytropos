@@ -31,6 +31,7 @@ from .toolcheck import _get, broken_tool_calls
 
 DECISIONS = DecisionCache()  # shared by every client: Hermes builds several per session
 WATCHDOG_INTERVAL_S = 2.0
+RESTART_WAIT_S = 2.0  # how long the router waits before it tries upstreams that refused the connection once more
 MATRIX_TTL_S = 300.0  # a failed matrix fetch can take 10 s, so all clients together try at most this often
 HOOKS_MODULE = "polytropos_router_hooks"  # where other plugins, such as Polymetis, put request hooks
 VARIANT = re.compile(r"[A-Za-z0-9_.-]{1,32}")  # a hook's name for its request, as traces take it: no message text
@@ -290,12 +291,13 @@ class RouterClient:
                  runtime_version: Callable[[Upstream], str | None] = _ollama_version,
                  fit_check: Callable[[Upstream, str], bool | None] = _ollama_fit,
                  env_lookup: Callable[[str], str | None] = os.environ.get,
-                 trace_path: Path | None = None):
+                 trace_path: Path | None = None, sleep: Callable[[float], None] = time.sleep):
         # No I/O before create: Hermes builds this client about four times per turn.
         self.cfg, self.api_key = cfg, api_key
         self._factory, self._guard_read, self._env_lookup = openai_factory, guard_read, env_lookup
         self._matrix_loader, self._local_results = matrix_loader, local_results
         self._runtime_version, self._fit_check, self._trace_path = runtime_version, fit_check, trace_path
+        self._sleep = sleep
         self._clients: dict[str, Any] = {}
         self._lock = threading.Lock()
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
@@ -336,6 +338,7 @@ class RouterClient:
             return self._stream(call, slot, result, watchdog, rest)
         if rest and broken_tool_calls(_tool_calls(result), kwargs.get("tools")):
             call.retried = True
+            call.slot = slot  # it answered, so a refused connection now is no UpstreamDown
             call.fell_back_from.append(_label(slot))
             call.notes.append(f"{_label(slot)} sent a broken tool call")
             try:
@@ -445,10 +448,11 @@ class RouterClient:
         version = self._runtime_version(up)
         return version is None or matrix().verdict(version, slot.model) != "fail"
 
-    def _first(self, call: _Call, slots: list[Slot]) -> tuple[int, Any, contextlib.ExitStack | None]:
+    def _first(self, call: _Call, slots: list[Slot], wait: float = RESTART_WAIT_S) -> tuple[
+            int, Any, contextlib.ExitStack | None]:
         """Start the request on the first slot that takes it, or raise the last error. When every slot that was tried
-        refused the connection and no model answered earlier in this call, raise UpstreamDown, which Hermes does not
-        retry."""
+        refused the connection and no model answered earlier in this call, try them once more after ``wait`` seconds,
+        then raise UpstreamDown, which Hermes does not retry."""
         last: Exception | None = None
         failed: list[tuple[Slot, Exception]] = []
         for i, slot in enumerate(slots):
@@ -470,6 +474,10 @@ class RouterClient:
                 call.fell_back_from.append(_label(slot))
                 call.notes.append(f"{_label(slot)} failed: {_failure(error)}")
         if failed and call.slot is None and all(_refused(e) for _, e in failed):
+            if wait:  # an upstream that restarts, as after `hermes polytropos update`, answers again within seconds
+                self._sleep(wait)
+                call.notes.append(f"Tried again after {wait:g} s")
+                return self._first(call, slots, wait=0)
             raise _down(self.cfg, [s for s, _ in failed]) from last
         raise last or RouterError("polytropos-router: no model in the route can take this request")
 
