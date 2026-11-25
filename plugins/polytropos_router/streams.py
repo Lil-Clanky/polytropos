@@ -14,11 +14,12 @@ def _delta(chunk):
 
 class GuardedStream:
     """Pass text through, hold tool calls until the end, and retry once when they are broken. ``lead`` gets the first
-    chunk with a payload and returns chunks to send before it: the router's steps, made once the model is known."""
+    chunk with text or tool calls, and whether reasoning went out before it, and returns chunks to send before that
+    chunk: the router's steps, made once the model is known. A stream of reasoning alone gets none."""
 
     def __init__(self, upstream: Iterable, *, tools: list[dict] | None,
                  retry: Callable[[], Iterable] | None, on_close: Callable[[], None] | None = None,
-                 lead: Callable[[Any], list] | None = None):
+                 lead: Callable[[Any, bool], list] | None = None):
         self._upstream = upstream
         self._tools = tools
         self._retry = retry
@@ -47,13 +48,16 @@ class GuardedStream:
         self.close()
 
     def __iter__(self):
-        lead = self._lead
+        lead, reasoned = self._lead, False
         try:
             for chunk in self._run():
                 delta = _delta(chunk)
-                if lead is not None and delta is not None and any(_get(delta, k) for k in (*_PAYLOAD, "tool_calls")):
-                    yield from lead(chunk)
-                    lead = None
+                if lead is not None and delta is not None:
+                    if _get(delta, "content") or _get(delta, "tool_calls"):  # an answer, not reasoning alone
+                        yield from lead(chunk, reasoned)
+                        lead = None
+                    else:
+                        reasoned = reasoned or any(_get(delta, k) for k in _PAYLOAD)
                 yield chunk
         finally:
             self.close()

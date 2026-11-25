@@ -1,7 +1,7 @@
 """Loopback fake of the OpenAI chat API, scripted per model.
 
-A streamed reply is a list of chunks: the initial role delta counts as chunk 1, then the text or
-tool-call deltas. `fail_after: n` sends n chunks and then drops the connection.
+A streamed reply is a list of chunks: the initial role delta counts as chunk 1, then the reasoning,
+text or tool-call deltas. `fail_after: n` sends n chunks and then drops the connection.
 """
 
 import json
@@ -27,6 +27,9 @@ class _Server(ThreadingHTTPServer):
         # HTTPServer.server_bind does a reverse DNS lookup that can take 35 s on macOS CI.
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
+
+
+REASONING = ("reasoning", "reasoning_content")  # a scripted reply's reasoning: Ollama's name and the common one
 
 
 class FakeOpenAI:
@@ -103,8 +106,7 @@ class _Handler(BaseHTTPRequestHandler):
         if body.get("stream"):
             return self._stream(body, reply)
         message = {"role": "assistant", "content": reply.get("content")}
-        if "reasoning" in reply:  # as Ollama names it
-            message["reasoning"] = reply["reasoning"]
+        message.update({k: reply[k] for k in REASONING if k in reply})
         finish = "stop"
         if reply.get("tool_calls"):
             message["tool_calls"] = [_tool_call(i, tc) for i, tc in enumerate(reply["tool_calls"])]
@@ -118,7 +120,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _stream(self, body, reply):
         model = body.get("model")
-        deltas = [{"role": "assistant", "content": ""}]
+        deltas = [{"role": "assistant", "content": ""}] + [{k: reply[k]} for k in REASONING if reply.get(k)]
         finish = "stop"
         content = reply.get("content")
         if content:

@@ -123,36 +123,46 @@ def _steps(call: _Call) -> str:
 
 
 def _add_steps(result: Any, steps: str) -> None:
-    """Put the steps before the reasoning of a reply with text or tool calls, in the field the upstream used. An empty
-    reply gets none: Hermes then falls back to the reasoning as text in some places."""
+    """Put the steps before the reasoning of a reply with text or tool calls, in each reasoning field the upstream
+    filled, so that Hermes, which joins unequal fields, shows them once. An empty reply gets none: Hermes then falls
+    back to the reasoning as text in some places."""
     message = result.choices[0].message if getattr(result, "choices", None) else None
     if message is None or not (message.content or message.tool_calls):
         return
-    key = next((k for k in ("reasoning_content", "reasoning") if isinstance(getattr(message, k, None), str)),
-               "reasoning_content")
-    old = getattr(message, key, None)
-    setattr(message, key, f"{steps}\n\n{old}" if old else steps)
+    for key in [k for k in ("reasoning_content", "reasoning") if isinstance(getattr(message, k, None), str)] or [
+            "reasoning_content"]:
+        old = getattr(message, key, None)
+        setattr(message, key, f"{steps}\n\n{old}" if old else steps)
 
 
-def _steps_chunk(like: Any, text: str) -> ChatCompletionChunk:
-    """A stream chunk with only ``text`` as reasoning, shaped like the upstream's chunk ``like``."""
-    return ChatCompletionChunk(id=_get(like, "id") or "polytropos", object="chat.completion.chunk",
-                               created=_get(like, "created") or 0, model=_get(like, "model") or "auto",
-                               choices=[{"index": 0, "delta": {"reasoning_content": text}}])
+def _steps_chunks(like: Any, text: str) -> list:
+    """A stream chunk with only ``text`` as reasoning, shaped like the upstream's chunk ``like``, or none when that
+    chunk's fields do not fit: the steps must never cost the reply."""
+    try:
+        return [ChatCompletionChunk(id=str(_get(like, "id") or "polytropos"), object="chat.completion.chunk",
+                                    created=int(_get(like, "created") or 0), model=str(_get(like, "model") or "auto"),
+                                    choices=[{"index": 0, "delta": {"reasoning_content": text}}])]
+    except Exception:  # pydantic's ValidationError, or a created that is no number
+        return []
+
+
+def _no_block(text: str) -> str:
+    """``text`` without the router's step blocks, also one after reasoning that ended with a newline."""
+    return "\n\n".join(p for p in text.split("\n\n") if not p.lstrip("\n").startswith(STEPS_TITLE + "\n- "))
 
 
 def _without_steps(messages: list) -> list:
-    """Hermes sends the reasoning of earlier replies back: leave the router's steps out of what models get."""
-    def strip(text: str) -> str:
-        return "\n\n".join(p for p in text.split("\n\n") if not p.startswith(STEPS_TITLE + "\n- "))
-
+    """Hermes sends the reasoning of earlier replies back: leave the router's steps out of what models get. Content
+    too, in case Hermes ever took the reasoning of a reply as its text."""
     out, changed = [], False
     for message in messages:
         if isinstance(message, dict) and message.get("role") == "assistant":
-            found = {k: strip(text) for k in ("reasoning_content", "reasoning")
+            found = {k: _no_block(text) for k in ("reasoning_content", "reasoning", "content")
                      if isinstance(text := message.get(k), str) and STEPS_TITLE in text}
             if found:
-                message = {k: v for k, v in {**message, **found}.items() if v or k not in found}
+                # an emptied reasoning field goes; content stays, as an assistant message needs it
+                message = {k: v for k, v in {**message, **found}.items()
+                           if k not in found or k == "content" or v.strip()}
                 changed = True
         out.append(message)
     return out if changed else messages
@@ -356,9 +366,11 @@ class RouterClient:
             self._trace(call)
 
         call.slot = call.decision.pinned = slot
-        lead = (lambda chunk: [_steps_chunk(chunk, _steps(call) + "\n\n")]) if self.cfg.show_steps else None
+        def lead(chunk: Any, reasoned: bool) -> list:  # after the model's own reasoning, as a paragraph of its own
+            return _steps_chunks(chunk, ("\n\n" if reasoned else "") + _steps(call) + "\n\n")
+
         return GuardedStream(result, tools=call.kwargs.get("tools"), retry=retry if rest else None,
-                             on_close=on_close, lead=lead)
+                             on_close=on_close, lead=lead if self.cfg.show_steps else None)
 
     def _decision(self, messages: list) -> tuple[Decision, bool]:
         """The turn's decision, and whether it was made now rather than taken from the cache."""

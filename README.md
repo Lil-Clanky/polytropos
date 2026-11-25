@@ -133,7 +133,7 @@ Polytropos router
 - Model: freellmapi/auto → groq/llama-3.3-70b
 ```
 
-The lines hold no message text and no keys. The router takes them out of the conversation before it sends the conversation on, so its models never get them. `hermes config set plugins.entries.polytropos-router.show_steps false` turns them off. See [Steps](docs/reference.md#steps).
+The lines hold no message text and no keys. The router takes them out of the conversation before it sends the conversation on, so its models never get them. A provider other than the router does get them with the reasoning of earlier replies, after a switch with `/model` or when Hermes moves a turn to a fallback provider. `hermes config set plugins.entries.polytropos-router.show_steps false` turns them off. See [Steps](docs/reference.md#steps).
 
 When nothing listens at the URL of any model that the router tried for a turn, for example because FreeLLMAPI is not running, the turn ends at once with a message that names that URL, instead of Hermes retrying for minutes. When you set fallback providers with `hermes fallback`, Hermes tries those first.
 

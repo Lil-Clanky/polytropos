@@ -819,7 +819,7 @@ def down(cfg, *names):
 
 def steps_of(text):
     """The step lines of the router's block at the start of a reasoning text."""
-    head, *lines = text.split("\n\n")[0].split("\n- ")
+    head, *lines = text.lstrip("\n").split("\n\n")[0].split("\n- ")
     assert head == "Polytropos router"
     return lines
 
@@ -851,6 +851,42 @@ def test_a_stream_sends_the_steps_once_right_before_the_first_text(local, cloud)
     assert steps_of(text)[1:] == ["ollama/llama3.2:3b gave no usable answer", ANSWERED]
 
 
+def test_the_steps_wait_for_text_and_follow_the_models_own_reasoning(local, cloud):
+    cloud.script(CLS, SIMPLE, SIMPLE)
+    local.script(MODEL, {"reasoning_content": "thinking"}, {"reasoning_content": "thinking", "content": "hi"})
+    create = router(local, cloud).chat.completions.create
+
+    def reasoning(text):
+        deltas = [c.choices[0].delta for c in create(model="auto", messages=turn(text), stream=True) if c.choices]
+        return [d.reasoning_content if getattr(d, "reasoning_content", None) else d.content for d in deltas
+                if getattr(d, "reasoning_content", None) or d.content]
+
+    # Hermes's compaction takes the reasoning of a reply without text as its summary: no steps there
+    assert reasoning("one") == ["thinking"]
+    thinking, steps, *text = reasoning("two")
+    assert thinking == "thinking" and steps.startswith("\n\nPolytropos router\n- ") and "".join(text) == "hi"
+    stored = {"role": "assistant", "content": "hi", "reasoning_content": thinking + steps}
+    assert client_mod._without_steps([stored]) == [{**stored, "reasoning_content": "thinking\n\n"}]
+
+
+@pytest.mark.parametrize("created, steps", [(1.5, 1), ("soon", 0)])
+def test_an_odd_upstream_chunk_costs_the_steps_and_never_the_reply(local, cloud, created, steps):
+    chunk = NS(id=7, created=created, model=None, choices=[NS(delta=NS(content="hi", tool_calls=None))])
+
+    class Upstream:  # the SDK builds chunks without checking their fields
+        def __init__(self, **kw):
+            self.chat = NS(completions=NS(create=self.create))
+
+        def create(self, **kw):
+            answer = NS(choices=[NS(message=NS(content="simple", tool_calls=None))])  # the classifier's
+            return iter([chunk]) if kw.get("stream") else answer
+
+    chunks = list(router(local, cloud, openai_factory=Upstream).chat.completions.create(
+        model="auto", messages=turn("hoi"), stream=True))
+    assert chunks[-1] is chunk and len(chunks) == 1 + steps
+    assert steps == 0 or (chunks[0].id, chunks[0].created, chunks[0].model) == ("7", 1, "auto")
+
+
 @pytest.mark.parametrize("show", [True, False])
 def test_show_steps_turns_the_steps_off(local, cloud, show):
     cloud.script(CLS, SIMPLE)
@@ -868,14 +904,17 @@ def test_show_steps_turns_the_steps_off(local, cloud, show):
 
 
 def test_the_steps_join_the_upstreams_own_reasoning_and_skip_an_empty_reply(local, cloud):
-    cloud.script(CLS, SIMPLE, SIMPLE)
-    local.script(MODEL, {"content": "hi", "reasoning": "thinking"}, {"content": ""})
+    cloud.script(CLS, SIMPLE, SIMPLE, SIMPLE)
+    local.script(MODEL, {"content": "hi", "reasoning": "thinking"}, {"content": ""},
+                 {"content": "hi", "reasoning": "same", "reasoning_content": "same"})
     create = router(local, cloud).chat.completions.create
     message = create(model="auto", messages=turn("one")).choices[0].message
     assert message.reasoning.startswith("Polytropos router\n- ")
     assert message.reasoning.endswith("\n- Model: ollama/llama3.2:3b\n\nthinking")
     assert getattr(message, "reasoning_content", None) is None
     assert getattr(create(model="auto", messages=turn("two")).choices[0].message, "reasoning_content", None) is None
+    both = create(model="auto", messages=turn("three")).choices[0].message  # Hermes shows equal fields once
+    assert both.reasoning == both.reasoning_content and both.reasoning.endswith("\n- Model: ollama/llama3.2:3b\n\nsame")
 
 
 def test_the_steps_never_reach_a_model(local, cloud):
@@ -885,11 +924,14 @@ def test_the_steps_never_reach_a_model(local, cloud):
                {"role": "assistant", "content": "a", "reasoning_content": f"{steps}\n\nreal thoughts"},
                {"role": "user", "content": "two"},
                {"role": "assistant", "content": "b", "reasoning_content": f"{steps}\n\n", "reasoning": steps},
-               {"role": "user", "content": "three"}]
+               {"role": "user", "content": "three"},
+               {"role": "assistant", "content": f"{steps}\n\nc", "reasoning_content": f"real\n\n\n{steps}\n\n"},
+               {"role": "user", "content": "four"}]
     router(local, cloud).chat.completions.create(model="auto", messages=history)
     replayed = [r["messages"] for r in local.requests if r.get("model") == MODEL][0]
     assert replayed[2] == {"role": "assistant", "content": "a", "reasoning_content": "real thoughts"}
     assert replayed[4] == {"role": "assistant", "content": "b"} and replayed[5] == history[5]
+    assert replayed[6] == {"role": "assistant", "content": "c", "reasoning_content": "real\n\n"}
     assert history[2]["reasoning_content"].startswith("Polytropos router")  # Hermes's own list stays as it was
 
 
