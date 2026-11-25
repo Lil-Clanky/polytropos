@@ -853,7 +853,7 @@ def test_commands_that_cannot_start_are_reported_and_keep_the_state(tmp_home, mo
 
 # --- setup ---
 
-UPSTREAM = {"base_url": f"http://127.0.0.1:{PORT}/v1", "api_key_env": "FREELLMAPI_API_KEY"}  # 31415 on Windows
+UPSTREAM = {"base_url": f"http://127.0.0.1:{PORT}/v1", "api_key_env": "FREELLMAPI_API_KEY"}  # the app's port on Windows
 USER_MODEL = {"provider": "openrouter", "default": "some/model", "api_key": "sk-user-test-key"}
 # What FreeLLMAPI's setup-hermes, which the setup of Polytropos 0.1.1 ran, left in the model block
 # (~/freellmapi/cli/src/tools.ts, function hermes).

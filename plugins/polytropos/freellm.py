@@ -22,7 +22,8 @@ from .services import ServiceManager, ServiceSpec
 from .state import load_state
 
 REPO_URL = "https://github.com/tashfeenahmed/freellmapi.git"
-# On Windows Polytropos uses FreeLLMAPI's desktop app on 127.0.0.1, at the port it saved (read once per process).
+# On Windows Polytropos uses FreeLLMAPI's desktop app on 127.0.0.1, at the port it saved, or 3001 without the app
+# (read once per process).
 DESKTOP_PORT = paths.FREELLMAPI_DESKTOP_PORT
 PORT = paths.freellmapi_port()
 _URL = f"http://127.0.0.1:{PORT}/v1/models"

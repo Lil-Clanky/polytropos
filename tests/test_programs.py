@@ -320,7 +320,7 @@ def test_npm_npx_and_uv_get_no_provider_keys(monkeypatch, tmp_path):
         assert env["HTTPS_PROXY"] == "http://proxy.test:3128" and env["ASDF_DATA_DIR"] == "/tmp/asdf"
     assert "FREELLMAPI_API_KEY" not in envs["npm"] and "FREELLMAPI_API_KEY" not in envs["uv"]
     assert envs["npx"]["FREELLMAPI_API_KEY"] == "sk-freellmapi-test-key"  # only FreeLLMAPI's setup-opencode gets it
-    assert envs["npx"]["FREELLMAPI_URL"] == f"http://127.0.0.1:{PORT}"  # 31415 on Windows, its default is 3001
+    assert envs["npx"]["FREELLMAPI_URL"] == f"http://127.0.0.1:{PORT}"  # the app's port on Windows; the CLI's default is 3001
     assert "FREELLMAPI_URL" not in envs["npm"]
     assert envs["hermes"] is None  # Hermes is the host and keeps its environment
     graphify = {k.upper(): v for k, v in envs["graphify"].items()}  # a uv-installed tool like the others

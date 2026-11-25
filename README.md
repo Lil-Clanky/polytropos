@@ -39,7 +39,7 @@ The programs are pinned in [versions.lock](versions.lock) and the plugins in [he
 ## Requirements
 
 - Hermes Agent v0.23.2, installed and working. The doctor warns when it finds another version.
-- macOS, Linux with systemd, or Windows. The FreeLLMAPI service runs as a LaunchAgent on macOS and as a systemd user unit on Linux. On Windows FreeLLMAPI is its own desktop app, which you install, see [On Windows](#on-windows).
+- macOS, Linux with systemd, or Windows. The FreeLLMAPI service runs as a LaunchAgent on macOS and as a systemd user unit on Linux. On Windows FreeLLMAPI is its own desktop app, which you install, or a FreeLLMAPI that you run yourself, see [On Windows](#on-windows).
 - A Mac on arm64 or x86_64, a Linux machine on x86_64 or aarch64, or a Windows PC on x86_64. rtk has release downloads for these machines only. On another machine `hermes polytropos install` stops with an error that names the platform and the machine, and `update` does the same when it reaches the programs.
 - git and [uv](https://docs.astral.sh/uv/).
 - Node.js `>=20.18.0 <25.0.0` with npm, to build and run FreeLLMAPI. Polytropos does not install Node, and the doctor checks its version. On Windows only the optional npm programs need Node.
@@ -97,7 +97,7 @@ Here is what each step does.
 
 ### On Windows
 
-On Windows Polytropos does not build or run FreeLLMAPI. Install FreeLLMAPI's desktop app from the [Microsoft Store](https://apps.microsoft.com/detail/9PBN6G8K2B7F), where it is signed and updates itself, or as the unsigned `.exe` installer from its [releases](https://github.com/tashfeenahmed/freellmapi/releases), and open it. `hermes polytropos install` records it in external mode and says the same. The app serves the API on `127.0.0.1:31415`, and a click on its tray icon opens the dashboard. There you add your provider keys, and the Keys page shows the unified API key for step 6. When that port was taken, the app uses the next free one and saves it in `%APPDATA%\FreeLLMAPI\config.json`, where Polytropos reads it. The Store app keeps its own copy of that file under `%LOCALAPPDATA%\Packages\TashAhmed.FreeLLMAPI_<id>\LocalCache\Roaming\`, and Polytropos reads that copy first. `setup` asks for FreeLLMAPI's URL and offers the one at that port. When the app moves to another port later, run `hermes polytropos setup` again, because setup writes that URL into the router settings, and restart the gateway. Install does not install Ollama on Windows either. It prints Ollama's PowerShell install command.
+On Windows Polytropos does not build or run FreeLLMAPI. Install FreeLLMAPI's desktop app from the [Microsoft Store](https://apps.microsoft.com/detail/9PBN6G8K2B7F), where it is signed and updates itself, or as the unsigned `.exe` installer from its [releases](https://github.com/tashfeenahmed/freellmapi/releases), and open it. `hermes polytropos install` records it in external mode and says the same. The app serves the API on `127.0.0.1:31415`, and a click on its tray icon opens the dashboard. There you add your provider keys, and the Keys page shows the unified API key for step 6. When that port was taken, the app uses the next free one and saves it in `%APPDATA%\FreeLLMAPI\config.json`, where Polytropos reads it. The Store app keeps its own copy of that file under `%LOCALAPPDATA%\Packages\TashAhmed.FreeLLMAPI_<id>\LocalCache\Roaming\`, and Polytropos reads that copy first. `setup` asks for FreeLLMAPI's URL and offers the one at that port. When the app moves to another port later, run `hermes polytropos setup` again, because setup writes that URL into the router settings, and restart the gateway. You can also run FreeLLMAPI yourself, for example from its source with `npm run dev`, which serves the API on `127.0.0.1:3001`. Polytropos uses the desktop app's port only when it finds the app's `config.json`, and `127.0.0.1:3001` otherwise. Install does not install Ollama on Windows either. It prints Ollama's PowerShell install command.
 
 ### From the plugin catalog
 
@@ -128,7 +128,7 @@ A running gateway keeps the old plugin code until it restarts. Hermes prints `he
 
 - The Hermes version.
 - The pack plugins, against the commits pinned in `versions.lock` and the commit of the installed polytropos plugin.
-- Whether FreeLLMAPI answers on 127.0.0.1:3001, or 127.0.0.1:31415 on Windows, whether it accepts the profile's `FREELLMAPI_API_KEY`, and in which mode Polytropos runs it.
+- Whether FreeLLMAPI answers on 127.0.0.1:3001, or on Windows at the desktop app's port when the app is installed, whether it accepts the profile's `FREELLMAPI_API_KEY`, and in which mode Polytropos runs it.
 - Whether the Node version fits FreeLLMAPI, unless FreeLLMAPI runs in external mode or on Windows.
 - The router settings, cloud models with a window below Hermes's minimum of 64,000 tokens, and upstreams that do not answer.
 - A leftover `router:` section from Hermes's closed router pull request, which Polytropos ignores.
