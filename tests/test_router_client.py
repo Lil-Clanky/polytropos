@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 import types
+from dataclasses import replace
 from types import SimpleNamespace as NS
 from unittest.mock import ANY
 
@@ -20,7 +21,7 @@ from polytropos_router import trace
 from polytropos_router._shared import bridge, guard
 from polytropos_router._shared.bridge import TurnInfo, remember_turn
 from polytropos_router._shared.canary import Cell, Matrix
-from polytropos_router.client import RouterClient, RouterError
+from polytropos_router.client import RouterClient, RouterError, UpstreamDown
 from polytropos_router.config import RouterConfig, Slot, Upstream
 from polytropos_router.decisions import DecisionCache
 
@@ -796,3 +797,53 @@ def test_a_request_as_it_came_that_the_local_model_rejects_goes_to_hermes(local,
     with pytest.raises(openai.BadRequestError):
         router(local, cloud).chat.completions.create(model="auto", messages=turn("hoi"))
     assert acted(cloud) == []
+
+
+def closed_port() -> int:
+    """A port where nothing listens."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def closed_url() -> str:
+    return f"http://127.0.0.1:{closed_port()}/v1"
+
+
+def down(cfg, *names):
+    """``cfg`` with nothing listening at the named upstreams."""
+    gone = {n: replace(cfg.upstreams[n], base_url=closed_url()) for n in names}
+    return replace(cfg, upstreams={**cfg.upstreams, **gone})
+
+
+def test_nothing_listening_ends_the_turn_with_the_url_and_the_fix(local, cloud):
+    cfg = down(config(local, cloud, classifier=None, default_route="simple"), "ollama")
+    port = closed_port()
+    cfg = replace(cfg, upstreams={**cfg.upstreams, "freellmapi": replace(
+        cfg.upstreams["freellmapi"], base_url=f"http://user:secret@127.0.0.1:{port}?token=abc")})
+    with pytest.raises(UpstreamDown) as e:
+        router(local, cloud, cfg).chat.completions.create(model="auto", messages=turn("hoi"))
+    assert str(e.value) == (
+        f"polytropos-router: no answer from Ollama at {cfg.upstreams['ollama'].base_url}; FreeLLMAPI at "
+        f"http://127.0.0.1:{port}. Start Ollama and FreeLLMAPI there, or run `hermes polytropos doctor` "
+        "to check the setup.")
+    assert isinstance(e.value.__cause__, openai.APIConnectionError)
+
+
+def test_a_refused_upstream_next_to_one_that_fails_otherwise_keeps_hermess_retries(local, cloud):
+    cloud.script(CLS, SIMPLE)
+    cloud.script("auto", {"status": 503})
+    with pytest.raises(openai.InternalServerError):
+        router(local, cloud, down(config(local, cloud), "ollama")).chat.completions.create(
+            model="auto", messages=turn("hoi"))
+
+
+def test_a_stream_retry_onto_a_refused_upstream_is_no_upstream_down(local, cloud):
+    cloud.script(CLS, SIMPLE)
+    local.script(MODEL, {"content": "lost", "fail_after": 1})
+    cfg = config(local, cloud)
+    cfg = replace(cfg, upstreams={**cfg.upstreams, "spare": Upstream("spare", closed_url())},
+                  routes={"simple": (Slot("ollama", MODEL),), "complex": (Slot("spare", "auto"),)})
+    stream = router(local, cloud, cfg).chat.completions.create(model="auto", messages=turn("hoi"), stream=True)
+    with pytest.raises(openai.APIConnectionError):
+        list(stream)  # the local model answered: Hermes may retry

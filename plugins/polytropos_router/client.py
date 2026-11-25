@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import openai
 
@@ -32,6 +33,7 @@ WATCHDOG_INTERVAL_S = 2.0
 MATRIX_TTL_S = 300.0  # a failed matrix fetch can take 10 s, so all clients together try at most this often
 HOOKS_MODULE = "polytropos_router_hooks"  # where other plugins, such as Polymetis, put request hooks
 VARIANT = re.compile(r"[A-Za-z0-9_.-]{1,32}")  # a hook's name for its request, as traces take it: no message text
+_NAMES = {"freellmapi": "FreeLLMAPI", "ollama": "Ollama"}  # upstream names as the default settings spell them
 logger = logging.getLogger("hermes_plugins.polytropos_router")
 _matrices: dict[Callable[[], canary.Matrix], tuple[float, canary.Matrix]] = {}  # loader -> (loaded at, matrix)
 _matrices_lock = threading.Lock()
@@ -39,6 +41,10 @@ _matrices_lock = threading.Lock()
 
 class RouterError(RuntimeError):
     pass
+
+
+class UpstreamDown(RouterError):
+    """Every model the router tried refused the connection: nothing listens at its upstream, so a retry fails too."""
 
 
 class _Refused(Exception):
@@ -60,6 +66,31 @@ class _Call:
 
 def _label(slot: Slot) -> str:
     return f"{slot.upstream}/{slot.model}"
+
+
+def _refused(error: BaseException | None) -> bool:
+    """The connection was refused: nothing listens there (the OpenAI SDK wraps httpx's ConnectError)."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, ConnectionRefusedError):
+            return True
+        seen.add(id(error))
+        error = error.__cause__ or error.__context__
+    return False
+
+
+def _down(cfg: RouterConfig, slots: list[Slot]) -> UpstreamDown:
+    """The error for an upstream that is not running, with the URL the router tried and the fix."""
+    names = {u: _NAMES.get(u, u) for u in dict.fromkeys(s.upstream for s in slots)}
+    where = "; ".join(f"{name} at {_shown(cfg.upstreams[u].base_url)}" for u, name in names.items())
+    return UpstreamDown(f"polytropos-router: no answer from {where}. Start {' and '.join(names.values())} there, "
+                        "or run `hermes polytropos doctor` to check the setup.")
+
+
+def _shown(url: str) -> str:
+    """A URL without the parts that can hold a secret: user info, query and fragment."""
+    parts = urlsplit(url)
+    return parts._replace(netloc=parts.netloc.rpartition("@")[2], query="", fragment="").geturl()
 
 
 def _need(kwargs: dict) -> int:
@@ -321,8 +352,11 @@ class RouterClient:
         return version is None or matrix().verdict(version, slot.model) != "fail"
 
     def _first(self, call: _Call, slots: list[Slot]) -> tuple[int, Any, contextlib.ExitStack | None]:
-        """Start the request on the first slot that takes it, or raise the last error."""
+        """Start the request on the first slot that takes it, or raise the last error. When every slot that was tried
+        refused the connection and no model answered earlier in this call, raise UpstreamDown, which Hermes does not
+        retry."""
         last: Exception | None = None
+        failed: list[tuple[Slot, Exception]] = []
         for i, slot in enumerate(slots):
             try:
                 return (i, *self._start(self._kwargs_for(call, slot), slot))
@@ -337,7 +371,10 @@ class RouterClient:
                 if self.is_closed or not (_falls_back(error) or changed):
                     raise
                 last = error
+                failed.append((slot, error))
                 call.fell_back_from.append(_label(slot))
+        if failed and call.slot is None and all(_refused(e) for _, e in failed):
+            raise _down(self.cfg, [s for s, _ in failed]) from last
         raise last or RouterError("polytropos-router: no model in the route can take this request")
 
     def _start(self, kwargs: dict, slot: Slot) -> tuple[Any, contextlib.ExitStack | None]:

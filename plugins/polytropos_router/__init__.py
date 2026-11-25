@@ -4,7 +4,7 @@ import logging
 from pathlib import Path
 
 from ._shared import paths
-from .client import RouterClient
+from .client import RouterClient, UpstreamDown
 from .config import load_config, reported_context
 
 logger = logging.getLogger("hermes_plugins.polytropos_router")
@@ -36,6 +36,14 @@ def _config():
     return cfg
 
 
+def classify_api_error(error, **_) -> dict | None:
+    """Hermes asks the provider how to treat its errors (agent/error_classifier.py, _profile_verdict). An upstream
+    that is not running is no reason to retry: Hermes then tries its fallback providers, or shows the message."""
+    if isinstance(error, UpstreamDown):
+        return {"reason": "unknown", "retryable": False, "should_fallback": True}
+    return None
+
+
 class PolytroposRouterProfile(ProviderProfile):
     def create_client(self, **client_kwargs) -> RouterClient:
         extra = {}
@@ -58,4 +66,4 @@ register_provider(PolytroposRouterProfile(
     name="polytropos-router", display_name="Polytropos router",
     description="Routes each turn to a local or free cloud model", base_url="polytropos://router",
     env_vars=("FREELLMAPI_API_KEY",), fallback_models=("auto",), supports_streaming=True,
-    supports_health_check=False, supports_model_listing=False))
+    supports_health_check=False, supports_model_listing=False, classify_api_error=classify_api_error))

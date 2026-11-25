@@ -7,6 +7,7 @@ import yaml
 
 import polytropos_router
 from polytropos_router import PolytroposRouterProfile
+from polytropos_router.client import RouterError, UpstreamDown
 
 
 def _profile():
@@ -24,6 +25,14 @@ def test_profile_fields():
     assert (p.name, p.base_url, p.env_vars, p.fallback_models) == (
         "polytropos-router", "polytropos://router", ("FREELLMAPI_API_KEY",), ("auto",))
     assert p.fetch_models() == ["auto"]
+
+
+def test_hermes_does_not_retry_an_upstream_that_is_not_running():
+    # Hermes calls the profile's classify_api_error with these keywords (agent/error_classifier.py, _profile_verdict)
+    asked = dict(status_code=None, error_code="", message="", body={}, model="auto")
+    assert _profile().classify_api_error(UpstreamDown("polytropos-router: no answer"), **asked) == {
+        "reason": "unknown", "retryable": False, "should_fallback": True}
+    assert _profile().classify_api_error(RouterError("closed"), **asked) is None  # Hermes classifies the rest itself
 
 
 def test_create_client_uses_hermes_home_config(tmp_home, fake_openai):

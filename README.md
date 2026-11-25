@@ -122,6 +122,10 @@ A running gateway keeps the old plugin code until it restarts. Hermes prints `he
 
 `hermes polytropos` works on the active Hermes profile. Plugins, settings and the FreeLLMAPI key belong to a profile, so run the install steps in each profile that should use Polytropos, for example `hermes --profile <name> polytropos setup`. FreeLLMAPI and the programs are shared by the whole machine. Polytropos records which profiles use each shared part, and an uninstall from one profile removes a shared part only when no other profile uses it. In a second profile, `hermes polytropos install` adds the Hermes skills, rtk's Hermes plugin and the MCP entries that this profile lacks, and records them for this profile, so that its uninstall removes only those.
 
+## What the router shows
+
+When nothing listens at the URL of any model that the router tried for a turn, for example because FreeLLMAPI is not running, the turn ends at once with a message that names that URL, instead of Hermes retrying for minutes. When you set fallback providers with `hermes fallback`, Hermes tries those first.
+
 ## What the doctor checks
 
 `hermes polytropos doctor` prints one line per finding, marked `ok`, `warn`, `fail` or `info`, with a fix on the next line where it has one. It exits with status 1 when a check fails. It looks at the following.
