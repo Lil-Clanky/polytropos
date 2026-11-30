@@ -10,10 +10,10 @@ author: Lil-Clanky
 version: 0.3.2
 plugins:
   - repo: Lil-Clanky/polytropos
-    ref: 6accf55388df0d505d0bb49290bb93a396774dbf
+    ref: 385ad3cf0f25839219b2a735bf9f5fbc00be21b0
     subdir: plugins/polytropos
   - repo: Lil-Clanky/polytropos
-    ref: 6accf55388df0d505d0bb49290bb93a396774dbf
+    ref: 385ad3cf0f25839219b2a735bf9f5fbc00be21b0
     subdir: plugins/polytropos_router
   - repo: Lil-Clanky/polymetis
     ref: 0885db43f32d7d1db7558add410708532ed058f5
