@@ -15,6 +15,12 @@ def pytest_sessionstart(session):
     sync(ROOT)
 
 
+@pytest.fixture(autouse=True)
+def _traces_in_tmp(tmp_path_factory, monkeypatch):
+    """Router traces are on by default: no test writes them into your own state folder."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("state")))
+
+
 @pytest.fixture
 def fake_openai():
     with FakeOpenAI() as fake:

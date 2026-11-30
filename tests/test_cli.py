@@ -989,6 +989,21 @@ def test_slash_shows_health_guard_and_last_decision(tmp_home, monkeypatch):
     assert FakeSlashFreeLLM.keys == ["sk-test-secret"] and "sk-test-secret" not in out
 
 
+def test_slash_shows_the_last_decision_of_this_profile(tmp_home, monkeypatch):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    (home / "config.yaml").write_text("plugins:\n  entries:\n    polytropos-router:\n      save_traces: true\n")
+    traces = paths.state_dir() / "router-traces.jsonl"
+    traces.parent.mkdir(parents=True)
+    mine = {"profile": str(home), "tier": "simple", "reason": "classifier", "slot": "ollama/qwen3:4b"}
+    other = {"profile": str(tmp_home / "other"), "tier": "complex", "reason": "default", "slot": "spare/auto"}
+    traces.write_text(json.dumps(mine) + "\n" + json.dumps(other) + "\n" + '{"profile": "cut off')
+    monkeypatch.setattr(slash, "FreeLLM", FakeSlashFreeLLM)
+    monkeypatch.setattr(guard, "read_signals", lambda **kw: guard.Signals("normal", 0, 100 * GB))
+    out = slash.handle("")
+    assert "ollama/qwen3:4b" in out and "spare/auto" not in out
+
+
 def test_uninstall_deletes_rtk_exe_on_windows(tmp_home):
     rtk = {p.name: p for p in cli.programs.programs(LOCK, platform="win32", machine="AMD64")}["rtk"]
     exe = tmp_home / ".local" / "bin" / "rtk.exe"

@@ -162,6 +162,11 @@ class _Handler(BaseHTTPRequestHandler):
                 time.sleep(reply["delay"])
             send(chunk(delta))
         send(chunk({}, finish))
+        if (body.get("stream_options") or {}).get("include_usage"):  # OpenAI's last chunk: no choices, the usage
+            send("data: " + json.dumps({"id": "chatcmpl-fake", "object": "chat.completion.chunk", "created": 0,
+                                        "model": model, "choices": [],
+                                        "usage": {"prompt_tokens": 3, "completion_tokens": 2,
+                                                  "total_tokens": 5}}) + "\n\n")
         send("data: [DONE]\n\n")
         self.wfile.write(b"0\r\n\r\n")
         self.wfile.flush()

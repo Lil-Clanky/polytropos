@@ -1,10 +1,10 @@
 import hashlib
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
-from ._shared.bridge import lookup_turn, message_text
+from ._shared.bridge import TurnInfo, lookup_turn, message_text
 from .config import RouterConfig, Slot
 
 
@@ -13,6 +13,7 @@ class Decision:
     tier: str
     reason: str  # "classifier" | "default" | "classifier_error" | "hint:<platform>"
     pinned: Slot | None = None
+    turn: TurnInfo | None = field(default=None, compare=False)  # the session and platform the hooks saw, for traces
 
 
 def last_user(messages: list) -> tuple[int, str] | None:
@@ -61,10 +62,10 @@ def decide(cfg: RouterConfig, messages: list, *, classify_fn: Callable[[str], st
     text = found[1] if found else ""
     info = lookup_turn(text)
     if info and info.platform in cfg.channel_hints:
-        return Decision(cfg.channel_hints[info.platform], f"hint:{info.platform}")
+        return Decision(cfg.channel_hints[info.platform], f"hint:{info.platform}", turn=info)
     if cfg.classifier is None:
-        return Decision(cfg.default_route, "default")
+        return Decision(cfg.default_route, "default", turn=info)
     verdict = classify_fn(text)
     if verdict in cfg.routes:
-        return Decision(verdict, "classifier")
-    return Decision(cfg.default_route, "classifier_error")
+        return Decision(verdict, "classifier", turn=info)
+    return Decision(cfg.default_route, "classifier_error", turn=info)

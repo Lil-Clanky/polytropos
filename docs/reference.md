@@ -145,7 +145,7 @@ The command prints one line per model. It exits with status 1 when a model fails
 
 - FreeLLMAPI on 127.0.0.1:3001, or on Windows at the desktop app's port when the app is installed, checked with the profile's `FREELLMAPI_API_KEY`.
 - The memory guard verdict for local models.
-- The last router decision, when `save_traces` is on.
+- The last router decision of this profile, when `save_traces` is on, which it is by default.
 
 ### uninstall
 
@@ -202,9 +202,27 @@ store = sys.modules.setdefault("polytropos_router_hooks", types.ModuleType("poly
 store.__dict__.setdefault("local_request", {})["my-plugin"] = my_hook
 ```
 
-For each local model in the chain, the router calls the hooks in the order they were registered, with a copy of the request and a dict of `upstream`, `model`, `window` (the model's `context_window`) and `fits`. `fits(request)` tells whether a request fits that window by the router's own estimate. A hook returns `None` to leave the request alone, or `{"request": ..., "variant": ...}` with a new request and a short name for it. The first hook that returns a request wins. The window fit and the request sent to that model then use it, with the `stream` setting of the request the router received, and the trace names the variant: a name of up to 32 letters, digits, `.`, `_` or `-`, else the hook's key. A hook that raises, or returns a request whose messages the router cannot read, is skipped, and the router logs the error type once, without the message. What a hook changes in its copy reaches no other model, so cloud models get the request as the router received it. Without hooks nothing changes.
+For each local model in the chain, the router calls the hooks in the order they were registered, with a copy of the request and a dict of `upstream`, `model`, `window` (the model's `context_window`) and `fits`. `fits(request)` tells whether a request fits that window by the router's own estimate. A hook returns `None` to leave the request alone, or `{"request": ..., "variant": ...}` with a new request and a short name for it. The first hook that returns a request wins. The window fit and the request sent to that model then use it, with the `stream` setting of the request the router received, and the trace names the variant: a name of up to 32 letters, digits, `.`, `_` or `-`, else the hook's key. A hook that raises, or returns a request whose messages the router cannot read, is skipped, and the router logs the error type once, without the message. What a hook changes in its copy reaches no other model, so cloud models get the request as the router received it, apart from stored memories (see [Stored memories and cloud models](#stored-memories-and-cloud-models)). Without hooks nothing changes.
 
 The memory guard, the fit check and the canary filter work as before. The router judges broken tool calls against the tools of the request it received, because Hermes can run each of those.
+
+### Stored memories and cloud models
+
+With `memory_to_cloud: strip`, the default, stored memories stay on this machine. For a request to a cloud model, the router takes out:
+
+- every `<memory-context>` block in every user message. Hermes puts what a memory provider such as Holographic recalls in this block, at the end of the user message, and sends it again with every later request of the session (`agent/memory_context.py` and `agent/turn_context.py` in Hermes's source). A block without its end tag runs to the end of the message.
+- the results of the memory tools `fact_store`, `fact_feedback` and `fact_experience`, and of the vault tools `vault_search` and `vault_read`, which become `[Polytropos kept this result on this machine: stored memories do not go to cloud models.]`. The arguments of those tool calls become `{}`. The tools stay available, so a cloud model can still save a memory.
+
+A model on a local upstream counts as a cloud model here when its name ends in `-cloud`, as Ollama's cloud models such as `gpt-oss:120b-cloud` do. The classifier never gets a `<memory-context>` block. The router builds new messages and leaves the ones Hermes keeps unchanged, and the steps then say `Stored memories stayed on this machine`. With `memory_to_cloud: allow` cloud models get the request as Hermes sent it.
+
+Hermes's built-in memory, `MEMORY.md` and `USER.md` in the profile's `memories/` folder, is part of every system prompt, and the router leaves it there: it is the short profile that every model gets. Keep secrets out of it.
+
+What the router cannot see:
+
+- Context compression writes the conversation as plain text for the model that summarizes it, with tool results in it, so a cloud model that summarizes can get memory tool results. The summary then stays in the session.
+- Hermes's background review, and auxiliary tasks with a provider of their own (`auxiliary.<task>.provider`), do not pass through the router when you point them at another provider.
+
+A local model whose window is too small for a request with recalled memory gets the request without it, oldest block first, before the router passes the model over. The request hooks of [Request hooks for local models](#request-hooks-for-local-models) see the request with the memory, because Polymetis knows its session by the full text of the user messages. The steps then say `Recalled memory left out to fit the window`.
 
 ### Fallback
 
@@ -236,7 +254,31 @@ For an upstream with `api_key_env: FREELLMAPI_API_KEY`, the router uses the key 
 
 ### Traces
 
-With `save_traces: true` the router appends one JSON line per request to `~/.local/state/polytropos/router-traces.jsonl`, a file it creates with mode 0600. Each line has `time`, `tier`, `reason`, `slot` (the model that answered), `retried`, `fell_back_from` (the models tried before it), `skipped`, `tokens_est` and `duration_ms`, and no message text. `skipped` lists the local models that the hard filters left out, each with `window`, `guard` or `fit`, and the models that moved to the end of the chain for their tool checks, with `canary`. `tokens_est` is the router's estimate of the request that the answering model got, without the room for the reply. `duration_ms` runs from the start of the request to the answer, or to the end of the stream. When a request hook changed the answering model's request, `shaped` names the variant. At 5 MB the file moves to `router-traces.jsonl.1`, which replaces the older one. `status` and `/polytropos` show the last line.
+With `save_traces: true`, the default, the router appends one JSON line per request to `~/.local/state/polytropos/router-traces.jsonl`, or `%LOCALAPPDATA%\polytropos\router-traces.jsonl` on Windows, a file it creates with mode 0600. The lines hold no message text and no keys. Every profile writes to this one file, and each line names its profile. A line has:
+
+| Field | Meaning |
+|---|---|
+| `time` | Unix time of the line |
+| `v` | The router's version, from its `plugin.yaml` |
+| `profile` | The profile's Hermes home, as `state.json` keys it |
+| `session`, `platform`, `turn` | Hermes's session id, gateway platform and turn id, which the polytropos plugin hands over; empty without it |
+| `tier`, `reason` | The route and how the turn got it, see [One decision per turn](#one-decision-per-turn) |
+| `slot` | The model that answered, empty when no model did |
+| `served_by` | FreeLLMAPI's `X-Routed-Via`: the provider and model behind `auto` |
+| `retried` | The router sent the request once more after a broken tool call or a failed stream |
+| `fell_back_from` | The models tried before the one that answered |
+| `failed` | Each model that failed, with `HTTP <status>`, `connection refused`, `timed out` or an error type |
+| `skipped` | The local models that the hard filters left out, with `window` (and its `need` and `window` in tokens), `guard` or `fit`, and the models that moved to the end for their tool checks, with `canary` |
+| `memory_mode` | The `memory_to_cloud` setting the router ran with |
+| `memory` | `stripped` when stored memories stayed out of the answering model's request, `dropped` when recalled memory was left out to fit a local window |
+| `tokens_est` | The router's estimate of the request the answering model got, without the room for the reply |
+| `usage` | The upstream's token counts, `in` and `out`, when it sent them; for a stream when Hermes asked for them |
+| `classifier_ms` | How long the classifier took, on the first request of a turn |
+| `shaped` | The variant, when a request hook changed the answering model's request |
+| `duration_ms` | From the start of the request to the answer, or to the end of the stream |
+| `error` | Why a request failed that no model took: `UpstreamDown`, `RouterError`, or the last model's failure |
+
+At 5 MB the file moves to `router-traces.jsonl.1`, which replaces the older one, so the traces take at most about 10 MB. `status` and `/polytropos` show this profile's last line. Set `save_traces: false` to stop writing them.
 
 ### Steps
 
@@ -249,7 +291,7 @@ Polytropos router
 - Model: freellmapi/auto → groq/llama-3.3-70b
 ```
 
-The first line after the title says how the turn got its route: the classifier's answer and how long the choice took, `Classifier gave no answer`, `Default route` when the classifier is off, or `Route <route> for turns from <platform>` for a channel hint. Later requests of the same turn reuse the decision and leave this line out. Then come the models the router passed over: `skipped` with the window, the memory guard or the fit check, `moved to the end` for a failed tool check, `failed` with the HTTP status, `connection refused` or `timed out`, `sent a broken tool call`, and `gave no usable answer` for a stream that failed before any output. `Tried again after 2 s` follows models that all refused the connection, see [Fallback](#fallback). The last line names the model that answered. For FreeLLMAPI it adds the provider and model from its `X-Routed-Via` header, or `cache` for an answer from its cache.
+The first line after the title says how the turn got its route: the classifier's answer and how long the choice took, `Classifier gave no answer`, `Default route` when the classifier is off, or `Route <route> for turns from <platform>` for a channel hint. Later requests of the same turn reuse the decision and leave this line out. Then come the models the router passed over: `skipped` with the window, the memory guard or the fit check, `moved to the end` for a failed tool check, `failed` with the HTTP status, `connection refused` or `timed out`, `sent a broken tool call`, and `gave no usable answer` for a stream that failed before any output. `Tried again after 2 s` follows models that all refused the connection, see [Fallback](#fallback). `Stored memories stayed on this machine` and `Recalled memory left out to fit the window` say what happened to memory, see [Stored memories and cloud models](#stored-memories-and-cloud-models). The last line names the model that answered. For FreeLLMAPI it adds the provider and model from its `X-Routed-Via` header, or `cache` for an answer from its cache.
 
 In a stream the block arrives as one reasoning chunk right before the first text or tool call of the answer, after the model's own reasoning when the model reasons first, so it also names a model that the router moved to after a failed stream. A reply without a stream gets the block in front of each reasoning field that the model filled, `reasoning_content` and `reasoning`, and in `reasoning_content` when it filled neither. A reply with neither text nor tool calls gets no block, in a stream or without one, because Hermes's auxiliary tasks, such as context compaction, then take the reasoning as the answer (`extract_content_or_reasoning` in Hermes's `agent/auxiliary_client.py`).
 
@@ -259,7 +301,7 @@ Hermes stores the block with the reply's reasoning in the session and sends that
 
 ## The classifier's extra call
 
-With the classifier on, each new user message costs one extra request before the turn starts. By default it goes to `freellmapi/auto` with a fixed system prompt, which is in `plugins/polytropos_router/classifier.py`, and the text of the last user message. A message longer than 2,000 characters is cut to its first 1,000 and its last 1,000 characters. It asks for at most 16 output tokens, with `temperature` 0 and a timeout of 8 seconds. Requests later in the same turn reuse the decision, so a tool loop does not repeat the call.
+With the classifier on, each new user message costs one extra request before the turn starts. By default it goes to `freellmapi/auto` with a fixed system prompt, which is in `plugins/polytropos_router/classifier.py`, and the text of the last user message, without the `<memory-context>` block that Hermes appends. A message longer than 2,000 characters is cut to its first 1,000 and its last 1,000 characters. It asks for at most 16 output tokens, with `temperature` 0 and a timeout of 8 seconds. Requests later in the same turn reuse the decision, so a tool loop does not repeat the call.
 
 Hermes's auxiliary calls also pass through the router, because Hermes tries the main provider first for them. Titles, context compression and smart approvals each have a user message of their own, so each of these calls costs one classifier call. The user message of a compression call holds the conversation being summarized, so the classifier gets the start and the end of that conversation.
 
@@ -284,9 +326,10 @@ The router reads its settings from `plugins.entries.polytropos-router` in the pr
 | `classifier.timeout_s` | `8.0` | Timeout of the classifier call in seconds |
 | `default_route` | `complex` | Route used when the classifier is off or gives no usable answer |
 | `channel_hints.<platform>` | none | Route for turns from a gateway platform, such as `whatsapp: simple`. These turns skip the classifier. |
-| `save_traces` | `false` | Write a trace line per request |
+| `save_traces` | `true` | Write a trace line per request, see [Traces](#traces) |
 | `cloud_window_default` | `128000` | Window assumed for a cloud upstream without `context_window` |
 | `show_steps` | `true` | Show the router's steps as the reasoning of each reply, see [Steps](#steps) |
+| `memory_to_cloud` | `strip` | `strip` keeps stored memories out of requests to cloud models, `allow` sends them, see [Stored memories and cloud models](#stored-memories-and-cloud-models) |
 
 Without an `upstreams` key the router has one upstream, `freellmapi`, with `base_url: http://127.0.0.1:3001/v1`, or on Windows with FreeLLMAPI's desktop app the app's port, `http://127.0.0.1:31415/v1` unless the app saved another one, and `api_key_env: FREELLMAPI_API_KEY`. A missing `routes` then means `simple` and `complex` both `[freellmapi/auto]`, and a missing `classifier` means `freellmapi/auto`. Once you set `upstreams`, it replaces the default upstream, `routes` is required and a missing `classifier` means no classifier.
 
@@ -310,7 +353,7 @@ plugins:
         complex: [freellmapi/auto]
       channel_hints:
         whatsapp: simple
-      save_traces: false
+      memory_to_cloud: strip
 ```
 
 The pack seeds `default_route: complex` when that key is absent. Hermes refuses pack seeds whose names look like secrets, which rules out keys such as `max_tokens` and `api_key_env`, so `hermes polytropos setup` writes the other keys.
@@ -532,7 +575,7 @@ The file holds no B6 cells and no results of `--openai-endpoint` runs. Polytropo
 | `~/.local/share/polytropos/canary/openai-results.json` | Results of `canary run` |
 | `~/.local/state/polytropos/state.json` | What Polytropos installed and changed, mode 0600 |
 | `~/.local/state/polytropos/freellmapi.log` | FreeLLMAPI's output on macOS |
-| `~/.local/state/polytropos/router-traces.jsonl` | Router traces when `save_traces` is on, mode 0600 |
+| `~/.local/state/polytropos/router-traces.jsonl` | Router traces of every profile, on by default (`save_traces`), mode 0600, with one older file `.1` |
 | `~/.cache/polytropos/canary-matrix.json` | Cached stack-canary matrix |
 | `~/.cache/polytropos/canary-matrix.json.failed` | Stamp of a failed matrix download, see [The published matrix](#the-published-matrix) |
 | `~/Library/LaunchAgents/io.github.lil-clanky.polytropos.freellmapi.plist` | FreeLLMAPI service on macOS |

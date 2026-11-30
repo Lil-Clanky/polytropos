@@ -78,7 +78,8 @@ def _session_is_local(session_id: str, model) -> bool:
 
 def on_pre_llm_call(session_id, user_message, conversation_history, is_first_turn, model, platform, **kwargs):
     try:
-        bridge.remember_turn(bridge.TurnInfo(session_id, platform, bridge.message_text(user_message), time.time()))
+        bridge.remember_turn(bridge.TurnInfo(session_id, platform, bridge.message_text(user_message), time.time(),
+                                             str(kwargs.get("turn_id") or "")))
         if _enabled("guard_hook") and _session_is_local(session_id, model):
             verdict = guard.judge(guard.read_signals())
             if not verdict.allowed:

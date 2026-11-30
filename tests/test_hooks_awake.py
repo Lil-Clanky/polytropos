@@ -284,7 +284,13 @@ def test_raising_guard_returns_none(env, tmp_home, monkeypatch, caplog):
 def test_bridge_has_turn_and_list_content(env, tmp_home):
     config(tmp_home, "polytropos-router", ROUTER_URL)
     hooks.on_pre_llm_call("s1", [{"type": "text", "text": "hello"}], [], True, "m", "cli")
-    assert bridge.lookup_turn("hello").session_id == "s1"
+    assert bridge.lookup_turn("hello").session_id == "s1" and bridge.lookup_turn("hello").turn_id == ""
+
+
+def test_bridge_keeps_the_turn_id_for_the_router_traces(env, tmp_home):
+    config(tmp_home, "polytropos-router", ROUTER_URL)
+    hooks.on_pre_llm_call("s1", "hello", [], True, "m", "cli", turn_id="t-1")
+    assert bridge.lookup_turn("hello").turn_id == "t-1"
 
 
 def test_release_on_post_call_and_session_end(env, tmp_home):
