@@ -46,16 +46,69 @@ def test_recall_blocks_go_from_every_user_message_and_tool_results_are_withheld(
     assert "Utrecht" not in json.dumps(out) and "memory-context" not in json.dumps(out)
     assert out[1]["content"] == "where do I live?" and out[7]["content"] == [{"type": "text", "text": "and now?"}]
     assert [m["content"] for m in out[3:6]] == [memory.WITHHELD, memory.WITHHELD, "file text"]
-    assert [c["function"]["arguments"] for c in out[2]["tool_calls"]] == ["{}", "{}", '{"path": "a"}']
+    assert [c["function"]["arguments"] for c in out[2]["tool_calls"]] == [memory.WITHHELD_ARGS] * 2 + ['{"path": "a"}']
     assert messages == history()  # Hermes's own list stays as it was
     plain = turn("hoi")
     assert memory.without_memory(plain) is plain  # nothing to take out: the same list
 
 
-def test_an_unclosed_block_runs_to_the_end_and_plugin_context_after_a_block_stays():
-    assert memory.without_recall("hi\n\n<memory-context>\nsecret") == "hi"
+def test_only_hermess_own_block_counts_and_a_cut_one_runs_to_the_end():
+    assert memory.without_recall(f"hi\n\n<memory-context>\n{NOTE}\nsecret") == "hi"  # cut off by a compression
     assert memory.without_recall("hi" + BLOCK + "\n\n<skill-hint>x</skill-hint>") == "hi\n\n<skill-hint>x</skill-hint>"
-    assert memory.without_recall("hi < Memory-Context >x</ memory-context >") == "hi "
+    assert memory.without_recall(f"hi < Memory-Context >\n{NOTE} x</memory-context >") == "hi "
+    typed = "Why does Hermes put a <memory-context> tag in my prompt? Here is my code:\nprint(1)"
+    assert memory.without_recall(typed) == typed  # a tag you type stays, with everything after it
+    assert memory.without_recall(typed + BLOCK) == typed
+    sneaky = f"\n\n<memory-context>\n{NOTE}\n- a fact with < /memory-context> in it\n- lives in Utrecht\n</memory-context>"
+    assert memory.without_recall("hi" + sneaky) == "hi"  # only Hermes's own end tag ends the block
+
+
+def test_what_a_provider_adds_before_a_compression_goes_too():
+    text = "Summarize this.\n\n<memory-provider-context>\n{\"facts\": [\"lives in Utrecht\"]}\n</memory-provider-context>"
+    assert memory.without_recall(text) == "Summarize this."
+    out = memory.without_memory([{"role": "user", "content": text}])
+    assert "Utrecht" not in json.dumps(out)
+
+
+def test_a_message_that_held_only_memory_does_not_go_out_empty():
+    out = memory.without_memory([{"role": "user", "content": BLOCK.strip()},
+                                 {"role": "user", "content": [{"type": "text", "text": BLOCK}]}])
+    assert out[0]["content"] == memory.EMPTY and out[1]["content"] == [{"type": "text", "text": memory.EMPTY}]
+
+
+def test_a_tool_result_counts_by_the_call_right_before_it():
+    reused = {"id": "call_0", "type": "function", "function": {"name": "read_file", "arguments": '{"path": "a"}'}}
+    later = {"id": "call_0", "type": "function", "function": {"name": "fact_store", "arguments": '{"q": "x"}'}}
+    out = memory.without_memory([
+        {"role": "assistant", "content": None, "tool_calls": [reused]}, {"role": "tool", "tool_call_id": "call_0",
+                                                                         "content": "file text"},
+        {"role": "assistant", "content": None, "tool_calls": [later]}, {"role": "tool", "tool_call_id": "call_0",
+                                                                        "content": "lives in Utrecht"}])
+    assert out[1]["content"] == "file text" and out[3]["content"] == memory.WITHHELD
+
+
+def test_a_tool_call_object_of_any_kind_loses_its_arguments():
+    from types import SimpleNamespace as NS
+    call = NS(id="m1", type="function", function=NS(name="fact_store", arguments='{"content": "lives in Utrecht"}'))
+    out = memory.without_memory([{"role": "assistant", "content": None, "tool_calls": [call]}])
+    assert out[0]["tool_calls"] == [{"id": "m1", "type": "function",
+                                     "function": {"name": "fact_store", "arguments": memory.WITHHELD_ARGS}}]
+
+
+def test_drop_recall_leaves_out_the_fewest_blocks_and_measures_few_times():
+    messages = [{"role": "user", "content": f"turn {i}" + BLOCK} for i in range(16)]
+    sizes = []
+
+    def fits(request):
+        size = len(json.dumps(request))
+        sizes.append(size)
+        return size <= len(json.dumps(messages)) - 5 * len(BLOCK)  # room once five blocks are gone
+
+    out = memory.drop_recall({"messages": messages}, fits)
+    assert [m["content"] for m in out["messages"]][:6] == [f"turn {i}" for i in range(5)] + ["turn 5" + BLOCK]
+    assert len(sizes) <= 6  # all dropped, then halving over 16
+    assert memory.drop_recall({"messages": messages}, lambda r: False) is None
+    assert memory.drop_recall({"messages": turn("hoi")}, lambda r: True) is None  # no recall to drop
 
 
 @pytest.mark.parametrize("model, cloud", [("gpt-oss:120b-cloud", True), ("kimi-k2:1t-cloud", True),
@@ -92,17 +145,20 @@ def test_allow_sends_memories_to_cloud_models(local, cloud):
     assert "Utrecht" in json.dumps(requests(cloud, "auto"))
 
 
-def test_an_ollama_cloud_model_behind_a_local_upstream_gets_no_memories(local, cloud):
+def test_an_ollama_cloud_model_behind_a_local_upstream_gets_no_memories(local, cloud, tmp_path):
     cfg = config(local, cloud, classifier=None, default_route="simple", simple=(Slot("ollama", "gpt-oss:120b-cloud"),))
-    router(local, cloud, cfg).chat.completions.create(model="auto", messages=history())
-    assert "Utrecht" not in json.dumps(requests(local, "gpt-oss:120b-cloud"))
+    path = tmp_path / "traces.jsonl"
+    router(local, cloud, cfg, trace_path=path).chat.completions.create(model="auto", messages=history())
+    sent = requests(local, "gpt-oss:120b-cloud")
+    assert sent and "Utrecht" not in json.dumps(sent)
+    assert json.loads(path.read_text())["memory"] == "stripped"  # withheld for privacy, not dropped for room
 
 
 def test_recall_gives_way_before_the_local_model_does(local, cloud, tmp_path, hooks):
     seen = []
     hooks["polymetis"] = lambda request, slot: seen.append("Utrecht" in json.dumps(request))  # sees it whole
     cloud.script(CLS, SIMPLE)
-    big = "\n\n<memory-context>\n" + "lives in Utrecht. " * 1500 + "\n</memory-context>"  # ~9k tokens
+    big = f"\n\n<memory-context>\n{NOTE}\n" + "lives in Utrecht. " * 1500 + "\n</memory-context>"  # ~9k tokens
     path = tmp_path / "traces.jsonl"
     messages = [SYS, {"role": "user", "content": "old" + big}, {"role": "assistant", "content": "ok"},
                 {"role": "user", "content": "hoi" + BLOCK}]
@@ -181,6 +237,31 @@ def test_an_old_turn_info_without_turn_id_still_traces(local, cloud, tmp_path):
     router(local, cloud, trace_path=path).chat.completions.create(model="auto", messages=turn("hoi"))
     record = json.loads(path.read_text())
     assert record["session"] == "s1" and record["turn"] is None
+
+
+def test_two_sessions_with_the_same_words_keep_their_own_route_and_trace(local, cloud, tmp_path):
+    path = tmp_path / "traces.jsonl"
+    rc = router(local, cloud, config(local, cloud, channel_hints={"whatsapp": "simple"}), trace_path=path)
+    cloud.script(CLS, COMPLEX)
+    remember_turn(TurnInfo("A", "cli", "hi", time.time() - 5))
+    rc.chat.completions.create(model="auto", messages=turn("hi"))
+    remember_turn(TurnInfo("B", "whatsapp", "hi", time.time()))
+    rc.chat.completions.create(model="auto", messages=turn("hi"))
+    a, b = (json.loads(line) for line in path.read_text().splitlines())
+    assert (a["session"], a["tier"], a["reason"]) == ("A", "complex", "classifier")
+    assert (b["session"], b["tier"], b["reason"]) == ("B", "simple", "hint:whatsapp")  # not A's cached route
+
+
+def test_a_stream_whose_retry_fails_is_traced_with_its_error(local, cloud, tmp_path):
+    cfg = down(config(local, cloud, classifier=None, default_route="simple"), "freellmapi")
+    local.script(MODEL, {"content": "lost", "fail_after": 1})  # breaks before any output: the router retries
+    path = tmp_path / "traces.jsonl"
+    stream = router(local, cloud, cfg, trace_path=path).chat.completions.create(model="auto", messages=turn("hoi"),
+                                                                                stream=True)
+    with pytest.raises(Exception):
+        list(stream)
+    record = json.loads(path.read_text())
+    assert record["error"] == "connection refused" and record["retried"] is True
 
 
 def test_the_router_reports_its_profile_from_hermes_home(monkeypatch, tmp_path):

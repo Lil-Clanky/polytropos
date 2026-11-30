@@ -1,10 +1,10 @@
 import hashlib
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable
 
-from ._shared.bridge import TurnInfo, lookup_turn, message_text
+from ._shared.bridge import lookup_turn, message_text
 from .config import RouterConfig, Slot
 
 
@@ -13,7 +13,6 @@ class Decision:
     tier: str
     reason: str  # "classifier" | "default" | "classifier_error" | "hint:<platform>"
     pinned: Slot | None = None
-    turn: TurnInfo | None = field(default=None, compare=False)  # the session and platform the hooks saw, for traces
 
 
 def last_user(messages: list) -> tuple[int, str] | None:
@@ -37,10 +36,13 @@ class DecisionCache:
         with self._lock:
             return len(self._data)
 
-    def key_for(self, messages: list) -> str | None:
-        # every user message up to the last one, so two chats that end alike do not share a decision
+    def key_for(self, messages: list, session: str = "") -> str | None:
+        # every user message up to the last one, so two chats that end alike do not share a decision; with the session
+        # when the hooks named it, so two sessions with the same words do not either
         pairs = [f"{i}:{message_text(m.get('content'))}" for i, m in enumerate(messages) if m.get("role") == "user"]
-        return hashlib.sha256("\0".join(pairs).encode()).hexdigest() if pairs else None
+        if not pairs:
+            return None
+        return hashlib.sha256("\0".join(([f"session:{session}"] if session else []) + pairs).encode()).hexdigest()
 
     def get(self, key: str) -> Decision | None:
         with self._lock:
@@ -62,10 +64,10 @@ def decide(cfg: RouterConfig, messages: list, *, classify_fn: Callable[[str], st
     text = found[1] if found else ""
     info = lookup_turn(text)
     if info and info.platform in cfg.channel_hints:
-        return Decision(cfg.channel_hints[info.platform], f"hint:{info.platform}", turn=info)
+        return Decision(cfg.channel_hints[info.platform], f"hint:{info.platform}")
     if cfg.classifier is None:
-        return Decision(cfg.default_route, "default", turn=info)
+        return Decision(cfg.default_route, "default")
     verdict = classify_fn(text)
     if verdict in cfg.routes:
-        return Decision(verdict, "classifier", turn=info)
-    return Decision(cfg.default_route, "classifier_error", turn=info)
+        return Decision(verdict, "classifier")
+    return Decision(cfg.default_route, "classifier_error")

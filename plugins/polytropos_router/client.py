@@ -21,10 +21,11 @@ from openai.types.chat import ChatCompletionChunk
 
 from . import memory, trace
 from ._shared import canary, guard
+from ._shared.bridge import lookup_turn
 from ._shared.paths import state_dir
 from .classifier import classify
 from .config import RouterConfig, Slot, Upstream, window
-from .decisions import Decision, DecisionCache, decide
+from .decisions import Decision, DecisionCache, decide, last_user
 from .streams import GuardedStream
 from .tokens import estimate_tokens
 from .toolcheck import _get, broken_tool_calls
@@ -44,10 +45,11 @@ _matrices_lock = threading.Lock()
 
 def _version() -> str:
     """The router's version from its plugin.yaml, for traces: the dashboard shows which router wrote them."""
-    try:
-        found = re.search(r"^version:\s*['\"]?([^'\"\s]+)", (Path(__file__).parent / "plugin.yaml").read_text(), re.M)
-    except OSError:
+    try:  # runs when the router loads, so nothing here may raise
+        text = (Path(__file__).parent / "plugin.yaml").read_text(encoding="utf-8")
+    except (OSError, ValueError):
         return "?"
+    found = re.search(r"^version:\s*['\"]?([^'\"\s]+)", text, re.M)
     return found.group(1) if found else "?"
 
 
@@ -79,6 +81,8 @@ class _Call:
     started: float = field(default_factory=time.monotonic)
     notes: list[str] = field(default_factory=list)  # the steps so far, one short line each, no message text
     via: str | None = None  # FreeLLMAPI's X-Routed-Via of the answer: the provider and model behind `auto`
+    turn: Any = None  # the TurnInfo the hooks left for this request's last user message: session, platform, turn
+    error: Exception | None = None  # what ended a stream whose retry failed
     failed: list[dict] = field(default_factory=list)  # {slot, why} of each model that failed, why without message text
     usage: dict | None = None  # the tokens the upstream counted: {"in", "out"}
     classifier_ms: int | None = None
@@ -355,8 +359,11 @@ class RouterClient:
         started = time.monotonic()  # the trace's duration counts the choice of the tier too
         if isinstance(kwargs.get("messages"), list):
             kwargs["messages"] = _without_steps(kwargs["messages"])
-        decision, fresh = self._decision(kwargs.get("messages") or [])
-        call = _Call(decision, kwargs, started=started)
+        messages = kwargs.get("messages") or []
+        found = last_user(messages)
+        turn = lookup_turn(found[1]) if found else None  # per request: two sessions can send the same text
+        decision, fresh = self._decision(messages, turn)
+        call = _Call(decision, kwargs, started=started, turn=turn)
         if fresh:
             seconds = time.monotonic() - started
             call.notes.append(_decided(decision, seconds))
@@ -395,7 +402,11 @@ class RouterClient:
             call.retried = True
             call.fell_back_from.append(_label(call.slot))
             call.notes.append(f"{_label(call.slot)} gave no usable answer")
-            i, stream, retry_watchdog = self._first(call, rest)
+            try:
+                i, stream, retry_watchdog = self._first(call, rest)
+            except Exception as error:
+                call.error = error  # the trace that on_close writes says how the stream ended
+                raise
             call.slot = call.decision.pinned = rest[i]
             # its own close stops its watchdog, also when the outer stream was closed during the retry
             return GuardedStream(stream, tools=None, retry=None, on_close=retry_watchdog.close)
@@ -414,9 +425,10 @@ class RouterClient:
         return GuardedStream(result, tools=call.kwargs.get("tools"), retry=retry if rest else None,
                              on_close=on_close, lead=lead if self.cfg.show_steps else None, on_usage=on_usage)
 
-    def _decision(self, messages: list) -> tuple[Decision, bool]:
-        """The turn's decision, and whether it was made now rather than taken from the cache."""
-        key = DECISIONS.key_for(messages)
+    def _decision(self, messages: list, turn: Any = None) -> tuple[Decision, bool]:
+        """The turn's decision, and whether it was made now rather than taken from the cache. A turn from another
+        session with the same words gets its own, so its channel hint counts."""
+        key = DECISIONS.key_for(messages, session=getattr(turn, "session_id", "") or "")
         decision = DECISIONS.get(key) if key else None
         if decision is not None:
             return decision, False
@@ -476,18 +488,21 @@ class RouterClient:
         """The request a slot gets: for a local slot, what the ``local_request`` hooks made of it, with recalled memory
         left out when only that makes it fit; for a cloud model, without stored memories (``memory_to_cloud``)."""
         up, label = self.cfg.upstreams[slot.upstream], _label(slot)
+        private = self.cfg.memory_to_cloud == "strip" and (not up.local or memory.cloud_model(slot.model))
         request = call.kwargs
         if up.local:
             if label not in call.shaped:
                 # The hooks see the request whole: Polymetis knows its session by the full text of the user messages.
                 size = window(self.cfg, slot)
                 shaped, variant = _shape(call.kwargs, slot, size)
-                if _need(shaped) > size and (lighter := memory.drop_recall(shaped, lambda r: _need(r) <= size)):
+                # A model whose memories are stripped anyway needs no drop; a window of 0 takes nothing at all.
+                if (not private and size > 0 and _need(shaped) > size
+                        and (lighter := memory.drop_recall(shaped, lambda r: _need(r) <= size))):
                     shaped = lighter
                     call.dropped.add(label)
                 call.shaped[label] = (shaped, variant)
             request = call.shaped[label][0]
-        if self.cfg.memory_to_cloud == "strip" and (not up.local or memory.cloud_model(slot.model)):
+        if private:
             if label not in call.private:
                 messages = request.get("messages")
                 private = memory.without_memory(messages) if isinstance(messages, list) else messages
@@ -578,7 +593,7 @@ class RouterClient:
         if not self.cfg.save_traces:
             return
         try:  # a trace must never fail the turn, nor replace the error that ended it
-            label, turn = (_label(call.slot) if call.slot else None), call.decision.turn
+            label, turn, error = (_label(call.slot) if call.slot else None), call.turn, error or call.error
             record = {"time": time.time(), "v": VERSION, "profile": self._profile,
                       "session": turn.session_id if turn else None, "platform": turn.platform if turn else None,
                       "turn": (getattr(turn, "turn_id", "") or None) if turn else None,
