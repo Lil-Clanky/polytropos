@@ -39,6 +39,7 @@ class RouterConfig:
     channel_hints: dict[str, str] = field(default_factory=dict)
     save_traces: bool = False
     cloud_window_default: int = 128_000
+    show_steps: bool = True
 
 
 _AUTO = Slot("freellmapi", "auto")
@@ -149,6 +150,7 @@ def parse_config(raw: dict) -> RouterConfig:
         channel_hints=dict(hints),
         save_traces=_typed(raw.get("save_traces", False), bool, "save_traces"),
         cloud_window_default=_typed(raw.get("cloud_window_default", 128_000), int, "cloud_window_default"),
+        show_steps=_typed(raw.get("show_steps", True), bool, "show_steps"),
     )
 
 

@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 BLOCK_TEXT = ("Polytropos paused this turn because {reason}. A local model can freeze this machine "
               "at this level. Switch to a cloud model with /model, or wait and try again.")
 ROUTER = "polytropos-router"
-ROUTER_PORT = PORT  # FreeLLMAPI: loopback, but its models are in the cloud (31415 on Windows)
+ROUTER_PORT = PORT  # FreeLLMAPI: loopback, but its models are in the cloud (the desktop app's port on Windows)
 MAX_RECORDS = 256
 
 

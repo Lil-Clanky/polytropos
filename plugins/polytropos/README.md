@@ -17,7 +17,7 @@ hermes polytropos setup
 
 The doctor reports what is still missing. `install` builds FreeLLMAPI at its pinned tag, runs it on `127.0.0.1:3001` and installs the programs. It asks before it installs ponytail and before each optional program. Before `setup`, open FreeLLMAPI's dashboard at http://127.0.0.1:3001, add your provider keys and copy its unified API key. `hermes config set` stores it in the profile's `.env`, and `setup` stops without it. Run the doctor again afterwards. It can ask whether to make the router the default model.
 
-On Windows `install` builds no FreeLLMAPI. Install FreeLLMAPI's desktop app from the [Microsoft Store](https://apps.microsoft.com/detail/9PBN6G8K2B7F) or its [releases](https://github.com/tashfeenahmed/freellmapi/releases) and open it. It serves the API on `127.0.0.1:31415`, and a click on its tray icon opens the dashboard, whose Keys page shows the unified API key.
+On Windows `install` builds no FreeLLMAPI. Install FreeLLMAPI's desktop app from the [Microsoft Store](https://apps.microsoft.com/detail/9PBN6G8K2B7F) or its [releases](https://github.com/tashfeenahmed/freellmapi/releases) and open it. It serves the API on `127.0.0.1:31415`, and a click on its tray icon opens the dashboard, whose Keys page shows the unified API key. A FreeLLMAPI that you run yourself, for example from its source with `npm run dev`, serves it on `127.0.0.1:3001`, where Polytropos looks when the desktop app is not installed.
 
 ## Requirements
 

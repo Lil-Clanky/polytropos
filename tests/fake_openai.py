@@ -1,7 +1,7 @@
 """Loopback fake of the OpenAI chat API, scripted per model.
 
-A streamed reply is a list of chunks: the initial role delta counts as chunk 1, then the text or
-tool-call deltas. `fail_after: n` sends n chunks and then drops the connection.
+A streamed reply is a list of chunks: the initial role delta counts as chunk 1, then the reasoning,
+text or tool-call deltas. `fail_after: n` sends n chunks and then drops the connection.
 """
 
 import json
@@ -29,12 +29,15 @@ class _Server(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
 
+REASONING = ("reasoning", "reasoning_content")  # a scripted reply's reasoning: Ollama's name and the common one
+
+
 class FakeOpenAI:
-    def __init__(self):
+    def __init__(self, port: int = 0):
         self.requests: list[dict] = []
         self._queues: dict[str, deque] = defaultdict(deque)
         self._lock = Lock()
-        self._server = _Server(("127.0.0.1", 0), _Handler)
+        self._server = _Server(("127.0.0.1", port), _Handler)
         self._server.fake = self
         self._thread = Thread(target=self._server.serve_forever, daemon=True)
 
@@ -71,11 +74,13 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def _json(self, status: int, body: dict) -> None:
+    def _json(self, status: int, body: dict, headers: dict | None = None) -> None:
         data = json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
 
@@ -101,6 +106,7 @@ class _Handler(BaseHTTPRequestHandler):
         if body.get("stream"):
             return self._stream(body, reply)
         message = {"role": "assistant", "content": reply.get("content")}
+        message.update({k: reply[k] for k in REASONING if k in reply})
         finish = "stop"
         if reply.get("tool_calls"):
             message["tool_calls"] = [_tool_call(i, tc) for i, tc in enumerate(reply["tool_calls"])]
@@ -110,11 +116,11 @@ class _Handler(BaseHTTPRequestHandler):
             "model": body.get("model"),
             "choices": [{"index": 0, "message": message, "finish_reason": finish}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-        })
+        }, reply.get("headers"))
 
     def _stream(self, body, reply):
         model = body.get("model")
-        deltas = [{"role": "assistant", "content": ""}]
+        deltas = [{"role": "assistant", "content": ""}] + [{k: reply[k]} for k in REASONING if reply.get(k)]
         finish = "stop"
         content = reply.get("content")
         if content:
@@ -131,6 +137,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Transfer-Encoding", "chunked")
+        for name, value in (reply.get("headers") or {}).items():
+            self.send_header(name, value)
         self.end_headers()
 
         def send(payload: str) -> None:

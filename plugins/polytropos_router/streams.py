@@ -1,5 +1,5 @@
 import threading
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
 
 from .toolcheck import broken_tool_calls, _get
 
@@ -13,14 +13,18 @@ def _delta(chunk):
 
 
 class GuardedStream:
-    """Pass text through, hold tool calls until the end, and retry once when they are broken."""
+    """Pass text through, hold tool calls until the end, and retry once when they are broken. ``lead`` gets the first
+    chunk with text or tool calls, and whether reasoning went out before it, and returns chunks to send before that
+    chunk: the router's steps, made once the model is known. A stream of reasoning alone gets none."""
 
     def __init__(self, upstream: Iterable, *, tools: list[dict] | None,
-                 retry: Callable[[], Iterable] | None, on_close: Callable[[], None] | None = None):
+                 retry: Callable[[], Iterable] | None, on_close: Callable[[], None] | None = None,
+                 lead: Callable[[Any, bool], list] | None = None):
         self._upstream = upstream
         self._tools = tools
         self._retry = retry
         self._on_close = on_close
+        self._lead = lead
         self._closed = threading.Lock()
         self._done = False
         self.retried = False
@@ -44,8 +48,17 @@ class GuardedStream:
         self.close()
 
     def __iter__(self):
+        lead, reasoned = self._lead, False
         try:
-            yield from self._run()
+            for chunk in self._run():
+                delta = _delta(chunk)
+                if lead is not None and delta is not None:
+                    if _get(delta, "content") or _get(delta, "tool_calls"):  # an answer, not reasoning alone
+                        yield from lead(chunk, reasoned)
+                        lead = None
+                    else:
+                        reasoned = reasoned or any(_get(delta, k) for k in _PAYLOAD)
+                yield chunk
         finally:
             self.close()
 

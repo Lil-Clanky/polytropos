@@ -52,16 +52,19 @@ def test_freellmapi_port_is_the_one_the_desktop_app_saved_on_windows(tmp_home, m
     assert paths.freellmapi_port() == 3001  # the service Polytropos runs
     monkeypatch.setattr(paths.sys, "platform", "win32")
     monkeypatch.delenv("APPDATA", raising=False)
-    assert paths.freellmapi_port() == 31415
+    assert paths.freellmapi_port() == 3001  # no desktop app: FreeLLMAPI run from its source (npm run dev)
     monkeypatch.setenv("APPDATA", str(tmp_home))
-    assert paths.freellmapi_port() == 31415  # the app has not run yet
+    assert paths.freellmapi_port() == 3001
     config = tmp_home / "FreeLLMAPI" / "config.json"
     config.parent.mkdir()
     config.write_text('{"theme": "dark", "port": 31416}', encoding="utf-8")  # as desktop/src/config.ts writes it
     assert paths.freellmapi_port() == 31416
     for other in ('{"port": "31416"}', '{"port": 0}', '{"theme": "dark"}', "[]", "{"):
         config.write_text(other, encoding="utf-8")
-        assert paths.freellmapi_port() == 31415
+        assert paths.freellmapi_port() == 31415  # the app's own default
+    config.unlink()
+    config.mkdir()  # a folder by that name is no config
+    assert paths.freellmapi_port() == 3001
 
 
 def test_freellmapi_port_of_the_store_app_comes_from_its_package_folder_first(tmp_home, monkeypatch):
@@ -94,7 +97,7 @@ def test_freellmapi_port_of_the_store_app_comes_from_its_package_folder_first(tm
         raise RuntimeError("Could not determine home directory.")
 
     monkeypatch.setattr(paths.Path, "home", no_home)
-    assert paths.freellmapi_port() == 31415  # this runs when the plugins load, so it never raises
+    assert paths.freellmapi_port() == 3001  # this runs when the plugins load, so it never raises
 
 
 def test_message_text_handles_parts():

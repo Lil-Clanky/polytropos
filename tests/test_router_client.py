@@ -1,11 +1,13 @@
 import json
 import logging
+import re
 import socket
 import stat
 import sys
 import threading
 import time
 import types
+from dataclasses import replace
 from types import SimpleNamespace as NS
 from unittest.mock import ANY
 
@@ -20,7 +22,7 @@ from polytropos_router import trace
 from polytropos_router._shared import bridge, guard
 from polytropos_router._shared.bridge import TurnInfo, remember_turn
 from polytropos_router._shared.canary import Cell, Matrix
-from polytropos_router.client import RouterClient, RouterError
+from polytropos_router.client import RouterClient, RouterError, UpstreamDown
 from polytropos_router.config import RouterConfig, Slot, Upstream
 from polytropos_router.decisions import DecisionCache
 
@@ -76,7 +78,7 @@ def config(local, cloud, *, simple=(Slot("ollama", MODEL), Slot("freellmapi", "a
 def router(local, cloud, cfg=None, **kw):
     defaults = {"guard_read": lambda: NORMAL, "matrix_loader": lambda: Matrix([]), "local_results": dict,
                 "runtime_version": lambda up: "0.40.16", "fit_check": lambda up, model: None,
-                "env_lookup": {}.get}
+                "env_lookup": {}.get, "sleep": lambda seconds: None}
     return RouterClient(cfg or config(local, cloud), **{**defaults, **kw})
 
 
@@ -796,3 +798,203 @@ def test_a_request_as_it_came_that_the_local_model_rejects_goes_to_hermes(local,
     with pytest.raises(openai.BadRequestError):
         router(local, cloud).chat.completions.create(model="auto", messages=turn("hoi"))
     assert acted(cloud) == []
+
+
+def closed_port() -> int:
+    """A port where nothing listens."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def closed_url() -> str:
+    return f"http://127.0.0.1:{closed_port()}/v1"
+
+
+def down(cfg, *names):
+    """``cfg`` with nothing listening at the named upstreams."""
+    gone = {n: replace(cfg.upstreams[n], base_url=closed_url()) for n in names}
+    return replace(cfg, upstreams={**cfg.upstreams, **gone})
+
+
+def steps_of(text):
+    """The step lines of the router's block at the start of a reasoning text."""
+    head, *lines = text.lstrip("\n").split("\n\n")[0].split("\n- ")
+    assert head == "Polytropos router"
+    return lines
+
+
+ROUTED = {"X-Routed-Via": "groq/llama-3.3-70b"}
+ANSWERED = "Model: freellmapi/auto → groq/llama-3.3-70b"
+
+
+def test_the_steps_say_how_the_router_chose_the_model(local, cloud):
+    cloud.script(CLS, SIMPLE)
+    cloud.script("auto", {"content": "from cloud", "headers": ROUTED})
+    message = router(local, cloud, down(config(local, cloud), "ollama")).chat.completions.create(
+        model="auto", messages=turn("hoi")).choices[0].message
+    lines = steps_of(message.reasoning_content)
+    assert message.content == "from cloud" and re.fullmatch(r"Classifier: simple \(\d+\.\d s\)", lines[0])
+    assert lines[1:] == ["ollama/llama3.2:3b failed: connection refused", ANSWERED]
+
+
+def test_a_stream_sends_the_steps_once_right_before_the_first_text(local, cloud):
+    cloud.script(CLS, SIMPLE)
+    local.script(MODEL, {"content": "lost", "fail_after": 1})
+    cloud.script("auto", {"content": "recovered", "headers": ROUTED})
+    stream = router(local, cloud).chat.completions.create(model="auto", messages=turn("hoi"), stream=True)
+    deltas = [c.choices[0].delta for c in stream if c.choices]
+    reasoning = [i for i, d in enumerate(deltas) if getattr(d, "reasoning_content", None)]
+    assert reasoning == [next(i for i, d in enumerate(deltas) if d.content) - 1]
+    text = deltas[reasoning[0]].reasoning_content
+    assert text.endswith("\n\n") and "".join(d.content or "" for d in deltas) == "recovered"
+    assert steps_of(text)[1:] == ["ollama/llama3.2:3b gave no usable answer", ANSWERED]
+
+
+def test_the_steps_wait_for_text_and_follow_the_models_own_reasoning(local, cloud):
+    cloud.script(CLS, SIMPLE, SIMPLE)
+    local.script(MODEL, {"reasoning_content": "thinking"}, {"reasoning_content": "thinking", "content": "hi"})
+    create = router(local, cloud).chat.completions.create
+
+    def reasoning(text):
+        deltas = [c.choices[0].delta for c in create(model="auto", messages=turn(text), stream=True) if c.choices]
+        return [d.reasoning_content if getattr(d, "reasoning_content", None) else d.content for d in deltas
+                if getattr(d, "reasoning_content", None) or d.content]
+
+    # Hermes's compaction takes the reasoning of a reply without text as its summary: no steps there
+    assert reasoning("one") == ["thinking"]
+    thinking, steps, *text = reasoning("two")
+    assert thinking == "thinking" and steps.startswith("\n\nPolytropos router\n- ") and "".join(text) == "hi"
+    stored = {"role": "assistant", "content": "hi", "reasoning_content": thinking + steps}
+    assert client_mod._without_steps([stored]) == [{**stored, "reasoning_content": "thinking\n\n"}]
+
+
+@pytest.mark.parametrize("created, steps", [(1.5, 1), ("soon", 0)])
+def test_an_odd_upstream_chunk_costs_the_steps_and_never_the_reply(local, cloud, created, steps):
+    chunk = NS(id=7, created=created, model=None, choices=[NS(delta=NS(content="hi", tool_calls=None))])
+
+    class Upstream:  # the SDK builds chunks without checking their fields
+        def __init__(self, **kw):
+            self.chat = NS(completions=NS(create=self.create))
+
+        def create(self, **kw):
+            answer = NS(choices=[NS(message=NS(content="simple", tool_calls=None))])  # the classifier's
+            return iter([chunk]) if kw.get("stream") else answer
+
+    chunks = list(router(local, cloud, openai_factory=Upstream).chat.completions.create(
+        model="auto", messages=turn("hoi"), stream=True))
+    assert chunks[-1] is chunk and len(chunks) == 1 + steps
+    assert steps == 0 or (chunks[0].id, chunks[0].created, chunks[0].model) == ("7", 1, "auto")
+
+
+@pytest.mark.parametrize("show", [True, False])
+def test_show_steps_turns_the_steps_off(local, cloud, show):
+    cloud.script(CLS, SIMPLE)
+    create = router(local, cloud, config(local, cloud, show_steps=show)).chat.completions.create
+    message = create(model="auto", messages=turn("x" * 40_000)).choices[0].message
+    stream = create(model="auto", messages=turn("x" * 40_000), stream=True)  # the decision is cached now
+    streamed = [c.choices[0].delta.reasoning_content for c in stream
+                if c.choices and getattr(c.choices[0].delta, "reasoning_content", None)]
+    if not show:
+        assert getattr(message, "reasoning_content", None) is None and streamed == []
+        return
+    skipped = steps_of(message.reasoning_content)[1]
+    assert re.fullmatch(r"ollama/llama3\.2:3b skipped: needs \d+k tokens, window 8k", skipped)
+    assert steps_of(streamed[0])[0].startswith("ollama/llama3.2:3b skipped") and len(streamed) == 1
+
+
+def test_the_steps_join_the_upstreams_own_reasoning_and_skip_an_empty_reply(local, cloud):
+    cloud.script(CLS, SIMPLE, SIMPLE, SIMPLE)
+    local.script(MODEL, {"content": "hi", "reasoning": "thinking"}, {"content": ""},
+                 {"content": "hi", "reasoning": "same", "reasoning_content": "same"})
+    create = router(local, cloud).chat.completions.create
+    message = create(model="auto", messages=turn("one")).choices[0].message
+    assert message.reasoning.startswith("Polytropos router\n- ")
+    assert message.reasoning.endswith("\n- Model: ollama/llama3.2:3b\n\nthinking")
+    assert getattr(message, "reasoning_content", None) is None
+    assert getattr(create(model="auto", messages=turn("two")).choices[0].message, "reasoning_content", None) is None
+    both = create(model="auto", messages=turn("three")).choices[0].message  # Hermes shows equal fields once
+    assert both.reasoning == both.reasoning_content and both.reasoning.endswith("\n- Model: ollama/llama3.2:3b\n\nsame")
+
+
+def test_the_steps_never_reach_a_model(local, cloud):
+    cloud.script(CLS, SIMPLE)
+    steps = "Polytropos router\n- Classifier: simple (0.4 s)\n- Model: ollama/llama3.2:3b"
+    history = [SYS, {"role": "user", "content": "one"},
+               {"role": "assistant", "content": "a", "reasoning_content": f"{steps}\n\nreal thoughts"},
+               {"role": "user", "content": "two"},
+               {"role": "assistant", "content": "b", "reasoning_content": f"{steps}\n\n", "reasoning": steps},
+               {"role": "user", "content": "three"},
+               {"role": "assistant", "content": f"{steps}\n\nc", "reasoning_content": f"real\n\n\n{steps}\n\n"},
+               {"role": "user", "content": "four"}]
+    router(local, cloud).chat.completions.create(model="auto", messages=history)
+    replayed = [r["messages"] for r in local.requests if r.get("model") == MODEL][0]
+    assert replayed[2] == {"role": "assistant", "content": "a", "reasoning_content": "real thoughts"}
+    assert replayed[4] == {"role": "assistant", "content": "b"} and replayed[5] == history[5]
+    assert replayed[6] == {"role": "assistant", "content": "c", "reasoning_content": "real\n\n"}
+    assert history[2]["reasoning_content"].startswith("Polytropos router")  # Hermes's own list stays as it was
+
+
+def test_nothing_listening_ends_the_turn_with_the_url_and_the_fix(local, cloud):
+    cfg = down(config(local, cloud, classifier=None, default_route="simple"), "ollama")
+    port = closed_port()
+    cfg = replace(cfg, upstreams={**cfg.upstreams, "freellmapi": replace(
+        cfg.upstreams["freellmapi"], base_url=f"http://user:secret@127.0.0.1:{port}?token=abc")})
+    waits = []
+    with pytest.raises(UpstreamDown) as e:
+        router(local, cloud, cfg, sleep=waits.append).chat.completions.create(model="auto", messages=turn("hoi"))
+    assert waits == [client_mod.RESTART_WAIT_S]  # one more try, in case the upstream was restarting
+    assert str(e.value) == (
+        f"polytropos-router: no answer from Ollama at {cfg.upstreams['ollama'].base_url}; FreeLLMAPI at "
+        f"http://127.0.0.1:{port}. Start Ollama and FreeLLMAPI there, or run `hermes polytropos doctor` "
+        "to check the setup.")
+    assert isinstance(e.value.__cause__, openai.APIConnectionError)
+
+
+def test_an_upstream_that_restarts_gets_the_request_on_the_second_try(local, cloud):
+    port = closed_port()
+    cfg = config(local, cloud, classifier=None)  # the complex route: freellmapi/auto only
+    cfg = replace(cfg, upstreams={**cfg.upstreams, "freellmapi": replace(
+        cfg.upstreams["freellmapi"], base_url=f"http://127.0.0.1:{port}/v1")})
+    restarted = []
+
+    def restart(seconds):  # FreeLLMAPI comes back while the router waits
+        restarted.append(FakeOpenAI(port).__enter__())
+
+    try:
+        reply = router(local, cloud, cfg, sleep=restart).chat.completions.create(model="auto", messages=turn("hoi"))
+    finally:
+        for fake in restarted:
+            threading.Thread(target=fake.__exit__, args=(None, None, None), daemon=True).start()
+    lines = steps_of(reply.choices[0].message.reasoning_content)
+    assert reply.choices[0].message.content == "ok" and len(restarted) == 1
+    assert lines == ["Default route: complex", "freellmapi/auto failed: connection refused", "Tried again after 2 s",
+                     "Model: freellmapi/auto"]
+
+
+def test_no_wait_for_a_refused_upstream_once_a_model_answered(local, cloud):
+    local.script(MODEL, {"tool_calls": [{"name": "write_file", "arguments": "{bad"}]})
+    cfg = down(config(local, cloud, classifier=None, default_route="simple"), "freellmapi")
+    waits = []
+    reply = router(local, cloud, cfg, sleep=waits.append).chat.completions.create(
+        model="auto", messages=turn("save"), tools=TOOLS)
+    assert reply.choices[0].message.tool_calls[0].function.arguments == "{bad" and waits == []
+
+
+def test_a_refused_upstream_next_to_one_that_fails_otherwise_keeps_hermess_retries(local, cloud):
+    cloud.script(CLS, SIMPLE)
+    cloud.script("auto", {"status": 503})
+    with pytest.raises(openai.InternalServerError):
+        router(local, cloud, down(config(local, cloud), "ollama")).chat.completions.create(
+            model="auto", messages=turn("hoi"))
+
+
+def test_a_stream_retry_onto_a_refused_upstream_is_no_upstream_down(local, cloud):
+    cloud.script(CLS, SIMPLE)
+    local.script(MODEL, {"content": "lost", "fail_after": 1})
+    cfg = config(local, cloud)
+    cfg = replace(cfg, upstreams={**cfg.upstreams, "spare": Upstream("spare", closed_url())},
+                  routes={"simple": (Slot("ollama", MODEL),), "complex": (Slot("spare", "auto"),)})
+    stream = router(local, cloud, cfg).chat.completions.create(model="auto", messages=turn("hoi"), stream=True)
+    with pytest.raises(openai.APIConnectionError):
+        list(stream)  # the local model answered: Hermes may retry
