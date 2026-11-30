@@ -36,10 +36,13 @@ class DecisionCache:
         with self._lock:
             return len(self._data)
 
-    def key_for(self, messages: list) -> str | None:
-        # every user message up to the last one, so two chats that end alike do not share a decision
+    def key_for(self, messages: list, session: str = "") -> str | None:
+        # every user message up to the last one, so two chats that end alike do not share a decision; with the session
+        # when the hooks named it, so two sessions with the same words do not either
         pairs = [f"{i}:{message_text(m.get('content'))}" for i, m in enumerate(messages) if m.get("role") == "user"]
-        return hashlib.sha256("\0".join(pairs).encode()).hexdigest() if pairs else None
+        if not pairs:
+            return None
+        return hashlib.sha256("\0".join(([f"session:{session}"] if session else []) + pairs).encode()).hexdigest()
 
     def get(self, key: str) -> Decision | None:
         with self._lock:

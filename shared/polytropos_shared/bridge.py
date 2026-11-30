@@ -19,6 +19,7 @@ class TurnInfo:
     platform: str
     user_text: str
     created: float
+    turn_id: str = ""  # last and with a default: the other plugin's copy of this module may be older
 
 
 def _store() -> types.ModuleType:

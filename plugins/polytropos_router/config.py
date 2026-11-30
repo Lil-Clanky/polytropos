@@ -37,9 +37,13 @@ class RouterConfig:
     classifier_timeout_s: float = 8.0
     default_route: str = "complex"
     channel_hints: dict[str, str] = field(default_factory=dict)
-    save_traces: bool = False
+    save_traces: bool = True
     cloud_window_default: int = 128_000
     show_steps: bool = True
+    memory_to_cloud: str = "strip"  # "strip": stored memories stay out of requests to cloud models; "allow"
+
+
+MEMORY_MODES = ("strip", "allow")
 
 
 _AUTO = Slot("freellmapi", "auto")
@@ -140,6 +144,9 @@ def parse_config(raw: dict) -> RouterConfig:
         if _typed(tier, str, f"channel_hints.{platform}") not in routes:
             raise ConfigError(f"channel_hints.{platform}: no route has that name")
     classifier, max_tokens, timeout_s = _classifier(raw.get("classifier", _ABSENT), upstreams, use_defaults)
+    memory_to_cloud = _typed(raw.get("memory_to_cloud", "strip"), str, "memory_to_cloud")
+    if memory_to_cloud not in MEMORY_MODES:
+        raise ConfigError("memory_to_cloud: expected strip or allow")
     return RouterConfig(
         upstreams=upstreams,
         routes=routes,
@@ -148,9 +155,10 @@ def parse_config(raw: dict) -> RouterConfig:
         classifier_timeout_s=timeout_s,
         default_route=default_route,
         channel_hints=dict(hints),
-        save_traces=_typed(raw.get("save_traces", False), bool, "save_traces"),
+        save_traces=_typed(raw.get("save_traces", True), bool, "save_traces"),
         cloud_window_default=_typed(raw.get("cloud_window_default", 128_000), int, "cloud_window_default"),
         show_steps=_typed(raw.get("show_steps", True), bool, "show_steps"),
+        memory_to_cloud=memory_to_cloud,
     )
 
 

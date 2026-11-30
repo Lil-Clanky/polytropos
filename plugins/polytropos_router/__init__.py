@@ -52,7 +52,8 @@ class PolytroposRouterProfile(ProviderProfile):
             extra["env_lookup"] = get_secret
         except ImportError:
             pass
-        return RouterClient(_config(), api_key=client_kwargs.get("api_key"),
+        # profile: the same key as state.json's (str of the Hermes home), as the trace file is shared by all profiles
+        return RouterClient(_config(), api_key=client_kwargs.get("api_key"), profile=str(_home()),
                             trace_path=paths.state_dir() / "router-traces.jsonl", **extra)
 
     def get_model_context_length(self, model: str) -> int:

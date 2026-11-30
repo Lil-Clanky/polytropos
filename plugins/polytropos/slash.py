@@ -30,17 +30,28 @@ def _guard() -> str:
 
 
 def _last_decision() -> str | None:
-    cfg, _ = doctor._router().load_config(hermes_home())
+    home = hermes_home()
+    cfg, _ = doctor._router().load_config(home)
     if not cfg.save_traces:
         return None
     try:
         with open(paths.state_dir() / "router-traces.jsonl", "rb") as f:
             f.seek(0, os.SEEK_END)
-            f.seek(max(0, f.tell() - 65536))  # the last record is near the end of the file
-            trace = json.loads(f.read().splitlines()[-1])
-    except (OSError, IndexError, ValueError):
-        trace = None
-    if not isinstance(trace, dict):
+            # the last records are near the end; 1 MB holds this profile's last one also while others are busy
+            f.seek(max(0, f.tell() - 1_048_576))
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    trace = None
+    for line in reversed(lines):  # every profile writes to this file: the newest line of this one
+        try:
+            record = json.loads(line)
+        except ValueError:  # the first line of the chunk is cut off, or a write is under way
+            continue
+        if isinstance(record, dict) and record.get("profile") in (None, str(home)):
+            trace = record
+            break
+    if trace is None:
         return "Last router decision: none saved yet"
     text = f"Last router decision: {trace.get('tier')} tier ({trace.get('reason')}), {trace.get('slot')}"
     if trace.get("retried"):

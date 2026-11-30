@@ -226,11 +226,14 @@ def test_stream_result_has_no_choices(local, cloud):
     assert [r["stream_options"] for r in local.requests] == [{"include_usage": True}]
 
 
-def test_traces_off_by_default(local, cloud, tmp_path):
-    rc = router(local, cloud, trace_path=tmp_path / "traces.jsonl")
+def test_traces_are_on_by_default_and_can_be_turned_off(local, cloud, tmp_path):
+    rc = router(local, cloud, trace_path=tmp_path / "on.jsonl")
     rc.chat.completions.create(model="auto", messages=turn("hoi"))
     list(rc.chat.completions.create(model="auto", messages=turn("hoi"), stream=True))
-    assert list(tmp_path.iterdir()) == []
+    assert len((tmp_path / "on.jsonl").read_text().splitlines()) == 2
+    rc = router(local, cloud, config(local, cloud, save_traces=False), trace_path=tmp_path / "off.jsonl")
+    rc.chat.completions.create(model="auto", messages=turn("hoi"))
+    assert not (tmp_path / "off.jsonl").exists()
 
 
 def test_trace_file_mode(local, cloud, tmp_path):
@@ -241,10 +244,13 @@ def test_trace_file_mode(local, cloud, tmp_path):
     rc.chat.completions.create(model="auto", messages=turn("private words"))
     list(rc.chat.completions.create(model="auto", messages=turn("private words") + TOOL_STEP, stream=True))
     assert sys.platform == "win32" or stat.S_IMODE(path.stat().st_mode) == 0o600  # Windows keeps no mode bits
-    expected = {"time": ANY, "tier": "simple", "reason": "classifier", "slot": "ollama/llama3.2:3b",
-                "retried": False, "fell_back_from": [], "skipped": [], "tokens_est": ANY, "duration_ms": ANY}
-    assert [json.loads(line) for line in path.read_text().splitlines()] == [expected, expected]
-    assert "private" not in path.read_text()
+    expected = {"time": ANY, "v": client_mod.VERSION, "profile": None, "session": None, "platform": None,
+                "turn": None, "tier": "simple", "reason": "classifier", "slot": "ollama/llama3.2:3b",
+                "served_by": None, "retried": False, "fell_back_from": [], "failed": [], "skipped": [],
+                "memory_mode": "strip", "tokens_est": ANY, "duration_ms": ANY}
+    first = {**expected, "usage": {"in": 1, "out": 1}, "classifier_ms": ANY}  # the second reuses the decision
+    assert [json.loads(line) for line in path.read_text().splitlines()] == [first, expected]
+    assert "private" not in path.read_text() and re.fullmatch(r"\d+\.\d+\.\d+", client_mod.VERSION)
 
 
 def test_watchdog_trip_aborts_local_and_falls_back(local, cloud, monkeypatch):
@@ -621,7 +627,9 @@ def test_traces_say_why_a_local_slot_was_skipped(local, cloud, tmp_path, kw, tex
     rc = router(local, cloud, config(local, cloud, save_traces=True), trace_path=path, **kw)
     rc.chat.completions.create(model="auto", messages=turn(text))
     record = json.loads(path.read_text())
-    assert record["skipped"] == [{"slot": "ollama/llama3.2:3b", "why": why}] and record["slot"] == "freellmapi/auto"
+    sizes = {"need": ANY, "window": 8192} if why == "window" else {}
+    assert record["skipped"] == [{"slot": "ollama/llama3.2:3b", "why": why, **sizes}]
+    assert record["slot"] == "freellmapi/auto" and record["skipped"][0].get("need", 9000) > 8192
     assert record["tokens_est"] > 0 and record["duration_ms"] >= 0 and "shaped" not in record
 
 

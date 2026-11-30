@@ -19,12 +19,13 @@ from urllib.parse import urlsplit
 import openai
 from openai.types.chat import ChatCompletionChunk
 
-from . import trace
+from . import memory, trace
 from ._shared import canary, guard
+from ._shared.bridge import lookup_turn
 from ._shared.paths import state_dir
 from .classifier import classify
 from .config import RouterConfig, Slot, Upstream, window
-from .decisions import Decision, DecisionCache, decide
+from .decisions import Decision, DecisionCache, decide, last_user
 from .streams import GuardedStream
 from .tokens import estimate_tokens
 from .toolcheck import _get, broken_tool_calls
@@ -40,6 +41,19 @@ _NAMES = {"freellmapi": "FreeLLMAPI", "ollama": "Ollama"}  # upstream names as t
 logger = logging.getLogger("hermes_plugins.polytropos_router")
 _matrices: dict[Callable[[], canary.Matrix], tuple[float, canary.Matrix]] = {}  # loader -> (loaded at, matrix)
 _matrices_lock = threading.Lock()
+
+
+def _version() -> str:
+    """The router's version from its plugin.yaml, for traces: the dashboard shows which router wrote them."""
+    try:  # runs when the router loads, so nothing here may raise
+        text = (Path(__file__).parent / "plugin.yaml").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return "?"
+    found = re.search(r"^version:\s*['\"]?([^'\"\s]+)", text, re.M)
+    return found.group(1) if found else "?"
+
+
+VERSION = _version()
 
 
 class RouterError(RuntimeError):
@@ -67,6 +81,14 @@ class _Call:
     started: float = field(default_factory=time.monotonic)
     notes: list[str] = field(default_factory=list)  # the steps so far, one short line each, no message text
     via: str | None = None  # FreeLLMAPI's X-Routed-Via of the answer: the provider and model behind `auto`
+    turn: Any = None  # the TurnInfo the hooks left for this request's last user message: session, platform, turn
+    error: Exception | None = None  # what ended a stream whose retry failed
+    failed: list[dict] = field(default_factory=list)  # {slot, why} of each model that failed, why without message text
+    usage: dict | None = None  # the tokens the upstream counted: {"in", "out"}
+    classifier_ms: int | None = None
+    private: dict[str, dict] = field(default_factory=dict)  # slot -> the request without stored memories
+    stripped: set[str] = field(default_factory=set)  # slots whose request lost stored memories: cloud models
+    dropped: set[str] = field(default_factory=set)  # local slots that left recalled memory out to fit their window
 
 
 def _label(slot: Slot) -> str:
@@ -119,8 +141,17 @@ def _decided(decision: Decision, seconds: float) -> str:
 
 def _steps(call: _Call) -> str:
     """The steps block Hermes shows as reasoning: one short line per step, no message text and no keys."""
-    lines = [*call.notes, f"Model: {_label(call.slot)}" + (f" → {call.via}" if call.via else "")]
+    label = _label(call.slot)
+    kept = ["Recalled memory left out to fit the window"] if label in call.dropped else \
+        ["Stored memories stayed on this machine"] if label in call.stripped else []
+    lines = [*call.notes, *kept, f"Model: {label}" + (f" → {call.via}" if call.via else "")]
     return STEPS_TITLE + "".join(f"\n- {line}" for line in lines)
+
+
+def _usage(usage: Any) -> dict | None:
+    """The upstream's token counts, when it sent them."""
+    counts = {"in": _get(usage, "prompt_tokens"), "out": _get(usage, "completion_tokens")}
+    return counts if all(isinstance(n, int) for n in counts.values()) else None
 
 
 def _add_steps(result: Any, steps: str) -> None:
@@ -291,9 +322,10 @@ class RouterClient:
                  runtime_version: Callable[[Upstream], str | None] = _ollama_version,
                  fit_check: Callable[[Upstream, str], bool | None] = _ollama_fit,
                  env_lookup: Callable[[str], str | None] = os.environ.get,
-                 trace_path: Path | None = None, sleep: Callable[[float], None] = time.sleep):
+                 trace_path: Path | None = None, sleep: Callable[[float], None] = time.sleep,
+                 profile: str | None = None):
         # No I/O before create: Hermes builds this client about four times per turn.
-        self.cfg, self.api_key = cfg, api_key
+        self.cfg, self.api_key, self._profile = cfg, api_key, profile  # profile: the Hermes home, as state.json keys it
         self._factory, self._guard_read, self._env_lookup = openai_factory, guard_read, env_lookup
         self._matrix_loader, self._local_results = matrix_loader, local_results
         self._runtime_version, self._fit_check, self._trace_path = runtime_version, fit_check, trace_path
@@ -327,12 +359,22 @@ class RouterClient:
         started = time.monotonic()  # the trace's duration counts the choice of the tier too
         if isinstance(kwargs.get("messages"), list):
             kwargs["messages"] = _without_steps(kwargs["messages"])
-        decision, fresh = self._decision(kwargs.get("messages") or [])
-        call = _Call(decision, kwargs, started=started)
+        messages = kwargs.get("messages") or []
+        found = last_user(messages)
+        turn = lookup_turn(found[1]) if found else None  # per request: two sessions can send the same text
+        decision, fresh = self._decision(messages, turn)
+        call = _Call(decision, kwargs, started=started, turn=turn)
         if fresh:
-            call.notes.append(_decided(decision, time.monotonic() - started))
-        slots = self._candidates(call)
-        i, result, watchdog = self._first(call, slots)
+            seconds = time.monotonic() - started
+            call.notes.append(_decided(decision, seconds))
+            if decision.reason.startswith("classifier"):
+                call.classifier_ms = int(seconds * 1000)
+        try:
+            slots = self._candidates(call)
+            i, result, watchdog = self._first(call, slots)
+        except Exception as error:
+            self._trace(call, error)  # a request that no model took is traced too
+            raise
         slot, rest = slots[i], slots[i + 1:]
         if kwargs.get("stream"):
             return self._stream(call, slot, result, watchdog, rest)
@@ -347,6 +389,7 @@ class RouterClient:
             except (openai.OpenAIError, RouterError):
                 pass  # no other model answered: keep the first answer
         call.slot = call.decision.pinned = slot
+        call.usage = _usage(getattr(result, "usage", None))
         if self.cfg.show_steps:
             _add_steps(result, _steps(call))
         self._trace(call)
@@ -359,7 +402,11 @@ class RouterClient:
             call.retried = True
             call.fell_back_from.append(_label(call.slot))
             call.notes.append(f"{_label(call.slot)} gave no usable answer")
-            i, stream, retry_watchdog = self._first(call, rest)
+            try:
+                i, stream, retry_watchdog = self._first(call, rest)
+            except Exception as error:
+                call.error = error  # the trace that on_close writes says how the stream ended
+                raise
             call.slot = call.decision.pinned = rest[i]
             # its own close stops its watchdog, also when the outer stream was closed during the retry
             return GuardedStream(stream, tools=None, retry=None, on_close=retry_watchdog.close)
@@ -372,12 +419,16 @@ class RouterClient:
         def lead(chunk: Any, reasoned: bool) -> list:  # after the model's own reasoning, as a paragraph of its own
             return _steps_chunks(chunk, ("\n\n" if reasoned else "") + _steps(call) + "\n\n")
 
-        return GuardedStream(result, tools=call.kwargs.get("tools"), retry=retry if rest else None,
-                             on_close=on_close, lead=lead if self.cfg.show_steps else None)
+        def on_usage(usage: Any) -> None:  # the last chunk, when Hermes asked for it with include_usage
+            call.usage = _usage(usage) or call.usage
 
-    def _decision(self, messages: list) -> tuple[Decision, bool]:
-        """The turn's decision, and whether it was made now rather than taken from the cache."""
-        key = DECISIONS.key_for(messages)
+        return GuardedStream(result, tools=call.kwargs.get("tools"), retry=retry if rest else None,
+                             on_close=on_close, lead=lead if self.cfg.show_steps else None, on_usage=on_usage)
+
+    def _decision(self, messages: list, turn: Any = None) -> tuple[Decision, bool]:
+        """The turn's decision, and whether it was made now rather than taken from the cache. A turn from another
+        session with the same words gets its own, so its channel hint counts."""
+        key = DECISIONS.key_for(messages, session=getattr(turn, "session_id", "") or "")
         decision = DECISIONS.get(key) if key else None
         if decision is not None:
             return decision, False
@@ -391,7 +442,8 @@ class RouterClient:
         if slot is None or self._unusable(slot, 0):  # a local classifier passes the guard and fit checks too
             return None
         create = lambda **kw: self._start(kw, slot)[0]  # noqa: E731  (a local one also runs under the watchdog)
-        return classify(create, slot, text, max_tokens=self.cfg.classifier_max_tokens,
+        # recalled memory says nothing about the tier, and the classifier is a cloud model by default
+        return classify(create, slot, memory.without_recall(text), max_tokens=self.cfg.classifier_max_tokens,
                         timeout_s=self.cfg.classifier_timeout_s)
 
     def _candidates(self, call: _Call) -> list[Slot]:
@@ -405,7 +457,8 @@ class RouterClient:
             need = local and _need(self._kwargs_for(call, s))
             why = local and self._unusable(s, need)
             if why:
-                call.skipped.append({"slot": _label(s), "why": why})
+                call.skipped.append({"slot": _label(s), "why": why,
+                                     **({"need": need, "window": window(cfg, s)} if why == "window" else {})})
                 call.notes.append(f"{_label(s)} skipped: " + {
                     "window": f"needs {round(need / 1000)}k tokens, window {round(window(cfg, s) / 1000)}k",
                     "guard": "the memory guard refused it", "fit": "it does not fit in free memory"}[why])
@@ -432,13 +485,32 @@ class RouterClient:
         return "fit" if self._fit_check(up, slot.model) is False else None
 
     def _kwargs_for(self, call: _Call, slot: Slot) -> dict:
-        """The request a slot gets: for a local slot, what the ``local_request`` hooks made of it."""
-        if not self.cfg.upstreams[slot.upstream].local:
-            return call.kwargs
-        label = _label(slot)
-        if label not in call.shaped:
-            call.shaped[label] = _shape(call.kwargs, slot, window(self.cfg, slot))
-        return call.shaped[label][0]
+        """The request a slot gets: for a local slot, what the ``local_request`` hooks made of it, with recalled memory
+        left out when only that makes it fit; for a cloud model, without stored memories (``memory_to_cloud``)."""
+        up, label = self.cfg.upstreams[slot.upstream], _label(slot)
+        private = self.cfg.memory_to_cloud == "strip" and (not up.local or memory.cloud_model(slot.model))
+        request = call.kwargs
+        if up.local:
+            if label not in call.shaped:
+                # The hooks see the request whole: Polymetis knows its session by the full text of the user messages.
+                size = window(self.cfg, slot)
+                shaped, variant = _shape(call.kwargs, slot, size)
+                # A model whose memories are stripped anyway needs no drop; a window of 0 takes nothing at all.
+                if (not private and size > 0 and _need(shaped) > size
+                        and (lighter := memory.drop_recall(shaped, lambda r: _need(r) <= size))):
+                    shaped = lighter
+                    call.dropped.add(label)
+                call.shaped[label] = (shaped, variant)
+            request = call.shaped[label][0]
+        if private:
+            if label not in call.private:
+                messages = request.get("messages")
+                private = memory.without_memory(messages) if isinstance(messages, list) else messages
+                call.private[label] = request if private is messages else {**request, "messages": private}
+                if private is not messages:
+                    call.stripped.add(label)
+            request = call.private[label]
+        return request
 
     def _canary_ok(self, slot: Slot, matrix: Callable[[], canary.Matrix],
                    results: Callable[[], dict[str, str]]) -> bool:
@@ -459,6 +531,7 @@ class RouterClient:
             try:
                 return (i, *self._start(self._kwargs_for(call, slot), slot, call))
             except _Refused:
+                call.skipped.append({"slot": _label(slot), "why": "guard"})
                 call.notes.append(f"{_label(slot)} skipped: the memory guard refused it")
                 continue
             except Exception as error:
@@ -466,12 +539,14 @@ class RouterClient:
                 # says nothing about the request as it came
                 refused = isinstance(error, (openai.BadRequestError, openai.UnprocessableEntityError)) or \
                     not isinstance(error, openai.OpenAIError)
-                changed = call.shaped.get(_label(slot), (None, None))[1] is not None and refused
+                changed = (call.shaped.get(_label(slot), (None, None))[1] is not None
+                           or _label(slot) in call.dropped) and refused
                 if self.is_closed or not (_falls_back(error) or changed):
                     raise
                 last = error
                 failed.append((slot, error))
                 call.fell_back_from.append(_label(slot))
+                call.failed.append({"slot": _label(slot), "why": _failure(error)})
                 call.notes.append(f"{_label(slot)} failed: {_failure(error)}")
         if failed and call.slot is None and all(_refused(e) for _, e in failed):
             if wait:  # an upstream that restarts, as after `hermes polytropos update`, answers again within seconds
@@ -513,15 +588,30 @@ class RouterClient:
         if up.runtime == "ollama":
             guard.ollama_unload(up.base_url, slot.model)
 
-    def _trace(self, call: _Call) -> None:
+    def _trace(self, call: _Call, error: Exception | None = None) -> None:
+        """One line per request, without message text. ``error``: the request failed, and the line says why."""
         if not self.cfg.save_traces:
             return
-        sent = self._kwargs_for(call, call.slot)
-        record = {"time": time.time(), "tier": call.decision.tier, "reason": call.decision.reason,
-                  "slot": _label(call.slot), "retried": call.retried, "fell_back_from": call.fell_back_from,
-                  "skipped": call.skipped, "tokens_est": estimate_tokens(sent.get("messages") or [], sent.get("tools")),
-                  "duration_ms": int((time.monotonic() - call.started) * 1000)}
-        if variant := call.shaped.get(_label(call.slot), (None, None))[1]:
-            record["shaped"] = variant
-        with contextlib.suppress(OSError):  # a trace that cannot be written must not fail the turn
+        try:  # a trace must never fail the turn, nor replace the error that ended it
+            label, turn, error = (_label(call.slot) if call.slot else None), call.turn, error or call.error
+            record = {"time": time.time(), "v": VERSION, "profile": self._profile,
+                      "session": turn.session_id if turn else None, "platform": turn.platform if turn else None,
+                      "turn": (getattr(turn, "turn_id", "") or None) if turn else None,
+                      "tier": call.decision.tier, "reason": call.decision.reason, "slot": label,
+                      "served_by": call.via, "retried": call.retried, "fell_back_from": call.fell_back_from,
+                      "failed": call.failed, "skipped": call.skipped, "memory_mode": self.cfg.memory_to_cloud,
+                      "duration_ms": int((time.monotonic() - call.started) * 1000)}
+            if call.slot:
+                sent = self._kwargs_for(call, call.slot)
+                record["tokens_est"] = estimate_tokens(sent.get("messages") or [], sent.get("tools"))
+            for key, value in (("usage", call.usage), ("classifier_ms", call.classifier_ms),
+                               ("shaped", call.shaped.get(label, (None, None))[1]),
+                               ("memory", "dropped" if label in call.dropped else
+                                "stripped" if label in call.stripped else None),
+                               ("error", error and (type(error).__name__ if isinstance(error, RouterError)
+                                                    else _failure(error)))):
+                if value is not None:
+                    record[key] = value
             trace.write_trace(self._trace_path or state_dir() / "router-traces.jsonl", record)
+        except Exception as problem:
+            logger.debug("polytropos-router: trace not written: %s", type(problem).__name__)
