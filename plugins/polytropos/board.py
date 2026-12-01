@@ -202,17 +202,20 @@ def summary(records: list[dict], cfg: Any, now: float, days: int = 7) -> dict:
     }
 
 
-def log(records: list[dict], cfg: Any, kind: str = "all", before: float | None = None, limit: int = 50) -> dict:
-    """The newest trace lines first, filtered by kind, each with whether its model was local."""
+def log(records: list[dict], cfg: Any, kind: str = "all", skip: int = 0, limit: int = 50) -> dict:
+    """The trace lines last written first, filtered by kind, each with whether its model was local. The tab pages with
+    ``skip``, the number of rows it shows already, never by time: two requests can write their lines out of order,
+    two lines can have the same time, and a clock can step back."""
     rows, more = [], False
     for record in reversed(records):
-        if before is not None and _num(record.get("time")) >= before:
-            continue
         local = is_local(cfg, record.get("slot"))
         keep = {"all": True, "local": local, "cloud": bool(record.get("slot")) and not local,
                 "fallbacks": bool(record.get("fell_back_from") or record.get("failed")),
                 "errors": bool(record.get("error"))}.get(kind, True)
         if not keep:
+            continue
+        if skip > 0:
+            skip -= 1
             continue
         if len(rows) == limit:
             more = True

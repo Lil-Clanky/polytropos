@@ -156,11 +156,11 @@ def summary(days: int = Query(7, ge=1, le=30)):
 
 
 @router.get("/traces")
-def traces(kind: str = Query("all"), before: float | None = None, limit: int = Query(50, ge=1, le=500)):
+def traces(kind: str = Query("all"), skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500)):
     if kind not in board.KINDS:
         raise HTTPException(status_code=400, detail=f"kind must be one of {', '.join(board.KINDS)}")
     home = _home()
-    return board.log(board.traces(str(home)), board.router_config(home), kind, before, limit)
+    return board.log(board.traces(str(home)), board.router_config(home), kind, skip, limit)
 
 
 def models_view(home: Path) -> dict:
