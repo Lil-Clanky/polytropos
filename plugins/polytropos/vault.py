@@ -24,7 +24,7 @@ READ = {"name": "notes_read", "description": "Read one of the user's notes, by t
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string", "description": "The note's path, such as projects/lisbon.md"}},
             "required": ["path"]}}
-_PATH = re.compile(r"[^\0\n?#:\\]{1,400}")  # no query, fragment, scheme or drive: Obsidian allows none in a name
+_PATH = re.compile(r"[^\0\n?\\]{1,400}")  # a ? would start qmd's ?index=; # and : can be in a note's name
 
 
 def index_file(index: str) -> Path:
@@ -70,7 +70,8 @@ def search(index: str, query: str, limit: int = 8) -> str:
 def read(index: str, path: str) -> str:
     """One note by the path notes_search gave. Only a plain relative path: qmd takes ?index= in a virtual path and
     would then read another index, such as another profile's notes."""
-    if not isinstance(path, str) or not _PATH.fullmatch(path) or path.startswith("/") or ".." in Path(path).parts:
+    if (not isinstance(path, str) or not _PATH.fullmatch(path) or path.startswith("/") or "://" in path
+            or ".." in Path(path).parts):
         return _error("path is not a note path")
     target = f"qmd://{COLLECTION}/{path}"
     try:

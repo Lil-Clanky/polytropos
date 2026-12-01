@@ -14,6 +14,7 @@ from . import board, vault
 
 _import_lock = threading.Lock()  # Hermes notes that a first import of native modules from threads can hang on Windows
 MAX_FACTS = 1000
+LISTED = 300  # the view lists the newest of them
 
 
 def holographic(submodule: str):
@@ -110,16 +111,18 @@ def view(home: Path, config: dict, *, store: str = "", query: str = "", now: flo
         facts = [f for f in facts if all(w in str(f.get("text", "")).casefold() or
                                          any(w in str(e).casefold() for e in f["ents"]) for w in words)]
     limits = board.dig(snapshot, "SNAP.limits.facts", {}) or {}
-    return {**base, "store": listed[index], "total": limits.get("total", len(snapshot.get("FACTS") or [])),
-            "shown": limits.get("shown"), "hidden": len(snapshot.get("HIDDEN") or []),
+    total = limits.get("total", len(snapshot.get("FACTS") or []))
+    return {**base, "store": listed[index], "total": total, "hidden": len(snapshot.get("HIDDEN") or []),
+            "searched": limits.get("shown", total),  # Holographic exports the newest MAX_FACTS; search looks in those
             "facts": [{k: f.get(k) for k in ("id", "text", "cat", "trust_level", "status", "ents")}
-                      for f in reversed(facts)][:300]}
+                      for f in reversed(facts)][:LISTED]}
 
 
 def forget(home: Path, config: dict, store: str, fact_id: int) -> dict:
     """Holographic forgets one fact for good, with its history. Raises LookupError for an unknown fact or store, and
     ValueError when Holographic's own settings do not read, as Holographic then opens no store either."""
-    path = dict(zip(names(home, stores(home, config)), stores(home, config))).get(store)
+    found = stores(home, config)  # one scan: names and files must come from the same list
+    path = dict(zip(names(home, found), found)).get(store)
     if path is None:
         raise LookupError("no such store: the list of stores changed, so reload the page")
     # opened with the profile's settings: another hrr_dim would make the store encode every fact anew

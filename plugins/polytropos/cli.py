@@ -497,10 +497,10 @@ def _install_memory(args, home: Path, state: State, fx: Effects, lock: dict) -> 
         if model:
             use_shared(state, "embedding-model", profile, version=model, installed_by_us=not had)
             state.shared["embedding-model"]["ollama"] = root  # uninstall puts the router's settings back first
-            # embeddings last: Holographic's defaults are OpenAI's address and OPENAI_API_KEY, so it is switched on
-            # only once the local address and the empty key variable are in place, and uninstall switches it off first
-            changes += [(MEMORY_STORE + "embedding_url", f"{root}/v1"), (MEMORY_STORE + "embedding_model", model),
-                        (MEMORY_STORE + "embedding_key_env", NO_KEY_VAR), (MEMORY_STORE + "embeddings", True)]
+            # Holographic's defaults are OpenAI's address and OPENAI_API_KEY. The empty key variable comes first and
+            # embeddings last, so no step, here or undone newest first, pairs a key with an address it was not for
+            changes += [(MEMORY_STORE + "embedding_key_env", NO_KEY_VAR), (MEMORY_STORE + "embedding_url", f"{root}/v1"),
+                        (MEMORY_STORE + "embedding_model", model), (MEMORY_STORE + "embeddings", True)]
     if not _write_config(home, state, changes, fx, again="hermes polytropos install --only memory"):
         return False
     folder = args.vault or _answer(fx, "A folder of Markdown notes the agent may search, such as an Obsidian vault "

@@ -586,7 +586,7 @@
     }, [data, load]);
     function forget(fact) {
       setAsking(null);
-      api("/memory/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ store: data.store, id: fact.id }) }).then(function () {
+      api("/memory/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ store: fact.store, id: fact.id }) }).then(function () {
         setGone(function (g) { const n = Object.assign({}, g); n[fact.id] = true; return n; });
         setNote("Forgotten. Holographic will not recall it again; copies in earlier sessions stay where they are.");
         setTimeout(load, 450);
@@ -622,7 +622,8 @@
           h("input", { className: "poly-input", type: "search", placeholder: "Search facts", value: typed, "aria-label": "Search facts", onChange: function (e) { setTyped(e.target.value); } })) },
         note ? h("p", { className: "poly-notes poly-notes-calm", role: "status" }, note) : null,
         data.problem ? h(Problem, { text: data.problem }) : null,
-        data.shown != null && data.shown < data.total ? h("p", { className: "poly-muted poly-small" }, "The " + num(data.shown) + " newest of " + num(data.total) + " facts are shown, and search looks in those.") : null,
+        !query && data.facts.length < data.total ? h("p", { className: "poly-muted poly-small" }, "The " + num(data.facts.length) + " newest of " + num(data.total) + " facts are listed. Search looks in " + (data.searched < data.total ? "the newest " + num(data.searched) + "." : "all of them.")) :
+          query && data.searched < data.total ? h("p", { className: "poly-muted poly-small" }, "Search looks in the newest " + num(data.searched) + " of " + num(data.total) + " facts.") : null,
         data.facts.length ? h("ul", { className: "poly-facts" }, data.facts.map(function (f) {
           return h("li", { key: f.id, className: "poly-fact" + (gone[f.id] ? " poly-fact-gone" : "") },
             h("div", { className: "poly-fact-text" }, f.text),
@@ -631,7 +632,7 @@
               f.cat ? h(Pill, { tone: "plain" }, f.cat) : null,
               f.trust_level ? h(Pill, { tone: f.trust_level === "low" ? "warn" : "plain" }, "trust " + f.trust_level) : null,
               (f.ents || []).slice(0, 4).map(function (e) { return h(Pill, { key: String(e), tone: "cloud" }, String(e)); }),
-              h("button", { type: "button", className: "poly-link poly-forget", "aria-label": "Forget fact #" + f.id, onClick: function () { setAsking(f); } }, "Forget")));
+              h("button", { type: "button", className: "poly-link poly-forget", "aria-label": "Forget fact #" + f.id, onClick: function () { setAsking(Object.assign({}, f, { store: data.store })); } }, "Forget")));  // the store it was listed from
         })) : h(Empty, null, query ? "No fact matches." : "Holographic holds no facts yet. The agent stores them as you talk."),
         confirm && asking ? h(confirm, { open: true, title: "Forget this fact?", description: "“" + asking.text + "” goes for good, with its history. Holographic will not recall it again.",
           confirmLabel: "Forget", cancelLabel: "Keep", onConfirm: function () { forget(asking); }, onCancel: function () { setAsking(null); } }) : null,

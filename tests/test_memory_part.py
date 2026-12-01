@@ -222,10 +222,12 @@ def test_the_notes_tools_search_and_read_through_qmd(monkeypatch):
     assert note == {"path": "projects/lisbon.md", "text": "# Trip plan\nLisbon", "cut": False}
     assert calls[-1] == ["--index", "idx", "get", "qmd://obsidian/projects/lisbon.md"]
     asked = len(calls)
-    for path in ("../../etc/passwd", "b.md?index=polytropos-bbbb", "qmd://private/secret.md?index=index", "/abs.md",
-                 "//host/x.md", "a.md#x", "C:\\notes\\x.md"):  # another index, another collection or a disk path
+    for path in ("../../etc/passwd", "b.md?index=polytropos-bbbb", "qmd://private/secret.md", "/abs.md",
+                 "//host/x.md", "a/qmd://private/x.md", "C:\\notes\\x.md"):  # another index or collection, or a disk path
         assert "error" in json.loads(vault.read("idx", path)), path
     assert len(calls) == asked  # none of them reached qmd
+    for name in ("C# notes.md", "10:00 standup.md"):  # names Obsidian allows
+        assert "error" not in json.loads(vault.read("idx", name)) and calls[-1][-1] == f"qmd://obsidian/{name}"
     assert "error" in json.loads(vault.search("idx", "  "))
 
 
@@ -296,6 +298,30 @@ def test_uninstall_switches_embeddings_off_before_their_address_and_key(tmp_home
     assert unsets(run)[0] == cli.EMBEDDINGS_ON and len(unsets(run)) == 4
 
 
+def test_embeddings_that_were_on_never_pair_openais_key_with_the_local_address(tmp_home):
+    with FakeOllama({("GET", "/api/tags"): (200, {"models": [{"name": MODEL}]})}) as ollama:
+        own = {"embeddings": True, "embedding_url": "https://api.openai.com/v1",
+               "embedding_model": "text-embedding-3-small", "embedding_key_env": "OPENAI_API_KEY"}
+        home = home_with(tmp_home, ollama=ollama.url, memory={"provider": "holographic"})
+        config = yaml.safe_load((home / "config.yaml").read_text())
+        config["plugins"]["hermes-memory-store"] = dict(own)  # next to the router's settings
+        (home / "config.yaml").write_text(yaml.safe_dump(config))
+        (home / "plugins" / "holographic").mkdir(parents=True)
+        (home / "plugins" / "holographic" / "plugin.yaml").write_text("name: holographic\n")
+        run = FakeRun()
+        assert cli.handle(parse("install", "--only", "memory"), cli.Effects(run=run, ask=lambda q: "n")) == 0
+    written = [k for k in sets(run) if k.startswith(cli.MEMORY_STORE + "embedding")]
+    assert written == [cli.MEMORY_STORE + k for k in ("embedding_key_env", "embedding_url", "embedding_model")]
+    store = yaml.safe_load((home / "config.yaml").read_text())
+    store["plugins"]["hermes-memory-store"].update(embedding_key_env=cli.NO_KEY_VAR, embedding_url=f"{ollama.url}/v1",
+                                                    embedding_model=MODEL)  # as the writes left it
+    (home / "config.yaml").write_text(yaml.safe_dump(store))
+    run = FakeRun()
+    assert cli.handle(parse("uninstall"), cli.Effects(run=run, ask=lambda q: "n")) == 0
+    restored = [c[3] for c in run.commands() if c[:3] == SET and c[3].startswith(cli.MEMORY_STORE + "embedding")]
+    assert restored[-1] == cli.MEMORY_STORE + "embedding_key_env"  # OPENAI_API_KEY only once OpenAI's address is back
+
+
 def test_forget_names_the_store_and_opens_it_with_holographics_settings(tmp_path, monkeypatch):
     from polytropos import recall
     home = tmp_path / "home"
@@ -336,7 +362,7 @@ def test_the_view_names_entities_and_counts_every_fact(tmp_path, monkeypatch):
                 "FACTS": [{"id": 1, "text": "lives in Utrecht", "ents": [3]}], "HIDDEN": []}
     monkeypatch.setattr(recall, "holographic", lambda sub: SimpleNamespace(export_map=lambda *a, **k: snapshot))
     view = recall.view(home, {"memory": {"provider": "holographic"}}, query="utrecht")
-    assert view["total"] == 1500 and view["shown"] == 1000 and view["store"] == "memory_store.db"
+    assert view["total"] == 1500 and view["searched"] == 1000 and view["store"] == "memory_store.db"
     assert view["facts"] == [{"id": 1, "text": "lives in Utrecht", "cat": None, "trust_level": None, "status": None,
                               "ents": ["Utrecht"]}]
 
