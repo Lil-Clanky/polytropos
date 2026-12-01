@@ -54,18 +54,20 @@ def sandbox_env(home: Path) -> dict[str, str]:
     return env
 
 
-def run_oneshot(home: Path, prompt: str, *, provider: str, model: str, timeout_s: int = 180) -> subprocess.CompletedProcess:
+def run_oneshot(home: Path, prompt: str, *, provider: str, model: str, timeout_s: int = 180,
+                hermes: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
     """Run one turn with ``hermes -z PROMPT --provider P -m M`` (one-shot mode: final text on
     stdout) in ``<root>/work``, with the sandbox environment and stdin closed. The gateway daemon
     of *home* is stopped before and after the run, so no run is served with older plugin code or
-    ``.env`` values and none is left behind."""
+    ``.env`` values and none is left behind. *hermes* and *env*: another Hermes than ``HERMES_BIN``,
+    and an environment of its own instead of ``sandbox_env(home)``."""
     work = home.parent / "work"
     work.mkdir(exist_ok=True)
     stop_gateway(home)
     try:
         return subprocess.run(
-            [str(HERMES_BIN), "-z", prompt, "--provider", provider, "-m", model],
-            cwd=work, env=sandbox_env(home), stdin=subprocess.DEVNULL,
+            [str(hermes or HERMES_BIN), "-z", prompt, "--provider", provider, "-m", model],
+            cwd=work, env=env or sandbox_env(home), stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=timeout_s)
     finally:
         stop_gateway(home)

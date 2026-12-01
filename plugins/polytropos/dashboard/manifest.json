@@ -1,0 +1,12 @@
+{
+  "name": "polytropos",
+  "label": "Polytropos",
+  "description": "Routing, local and free cloud models, quota, skill choices, memory and settings of the Polytropos pack.",
+  "icon": "Activity",
+  "version": "0.4.0",
+  "tab": { "path": "/polytropos", "position": "end" },
+  "slots": ["analytics:top", "skills:top", "header-right"],
+  "entry": "dist/index.js",
+  "css": "dist/style.css",
+  "api": "plugin_api.py"
+}

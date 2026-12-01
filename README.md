@@ -137,6 +137,19 @@ The lines hold no message text and no keys. The router takes them out of the con
 
 When nothing listens at the URL of any model that the router tried for a turn, for example because FreeLLMAPI is not running, the router tries once more after 2 seconds, in case it was restarting. Then the turn ends with a message that names that URL, instead of Hermes retrying for minutes. When you set fallback providers with `hermes fallback`, Hermes tries those first.
 
+## The dashboard
+
+Hermes's web dashboard, `hermes dashboard`, gets a tab **Polytropos** for the profile it shows.
+
+- **Overview.** The health of FreeLLMAPI, Ollama, the memory guard and memory. Today's requests, how many went to a local model and how many to the cloud, why the local model was passed over, the last 7 days, the latest requests, and the doctor with a Run doctor button.
+- **Routing log.** Every request from the router's traces, updated live. Open a request to see its route: how the turn got its route, which models were passed over or failed and why, the model that answered, the provider behind FreeLLMAPI's `auto`, the tokens and what happened to memory.
+- **Models.** The local Ollama models with their size, the memory their context takes at the window you set, whether they fit next to what is loaded, and their tool check. FreeLLMAPI's models and whether they need a key.
+- **Quota.** What is left of each provider's free quota at FreeLLMAPI, when it resets, and a link to add a key in FreeLLMAPI.
+- **Skills.** What Polymetis chose: the level per chat, whether its tips were used, and skills that were never offered or used.
+- **Settings.** The router's routes, which you can reorder, the default route, the classifier, channel hints, the steps, the routing log and the windows of the upstreams; whether stored memories go to cloud models; the memory guard and the sleep hold; and Polymetis's settings. A change applies from the next turn. Where an upstream is and which key it uses stay in `config.yaml`, so that no save from the browser can send a key elsewhere.
+
+Hermes's Analytics page gets a card with the split between local and cloud, which Hermes itself cannot show because every turn runs on the model `auto`. The Skills page gets a card on Polymetis, and the header a status dot. The tab reads files and asks the services on this machine, and FreeLLMAPI's key stays in the dashboard's server. See [Dashboard](docs/reference.md#dashboard).
+
 ## What the doctor checks
 
 `hermes polytropos doctor` prints one line per finding, marked `ok`, `warn`, `fail` or `info`, with a fix on the next line where it has one. It exits with status 1 when a check fails. It looks at the following.
@@ -196,7 +209,8 @@ This section lists what Polytropos does outside its own folders, so that you can
 - **Files outside its own folders.** Setup and install change the profile's `config.yaml` through `hermes config set` and record the old values for uninstall. Install adds Hermes skills, rtk's Hermes plugin and MCP entries to the profile, a LaunchAgent in `~/Library/LaunchAgents` or a unit in `~/.config/systemd/user`, programs in `~/.local/bin`, and after you say yes, ponytail through `hermes plugins install`. The doctor reads Hermes's plugin install records, the plugin folders of the other profiles, and the names of files in `~/Downloads`, `~/Desktop` and the home folder.
 - **Your own FreeLLMAPI.** `hermes polytropos adopt --from <checkout>` copies the database, `.env` and `.encryption-key` of the FreeLLMAPI checkout you name into Polytropos's data folder, so that FreeLLMAPI can still read its provider keys. Polytropos reads the encryption key only to write it into the `.env` of the FreeLLMAPI it runs.
 - **Credentials.** The plugins read `FREELLMAPI_API_KEY`, and the key variable of any other upstream you add to the router, through Hermes's secret scope for the active profile. Provider keys stay in FreeLLMAPI's encrypted database. Every third-party program that Polytropos starts runs with a short list of environment variables, so it does not see the keys in Hermes's environment: npm, npx, uv, git, node, rtk, graphify, stack-canary and the version checks of the pinned programs. The exceptions are `hermes` itself, the host, which keeps its environment; FreeLLMAPI's service, which gets a fixed environment; and the operating system's own programs (`launchctl`, `systemctl`, `systemd-inhibit`, `caffeinate`, `pmset`, `sysctl`) and Hermes's own Python for the Windows sleep hold. Three steps get one variable more: rtk's Hermes set-up gets `HERMES_HOME`, FreeLLMAPI's `setup-opencode` gets `FREELLMAPI_API_KEY` and `FREELLMAPI_URL`, and `canary run` gets the one key variable that its upstream names.
-- **Network.** The router sends each turn to the models on its routes. By default those are FreeLLMAPI and Ollama on this machine, and FreeLLMAPI passes cloud turns on to the providers whose keys you added. The router and the memory guard ask the Ollama API for its version, its models and the models in memory. The last item of the next section lists the rest.
+- **Network.** The router sends each turn to the models on its routes. By default those are FreeLLMAPI and Ollama on this machine, and FreeLLMAPI passes cloud turns on to the providers whose keys you added. The router and the memory guard ask the Ollama API for its version, its models and the models in memory. The dashboard tab asks FreeLLMAPI, at the address of the router's `freellmapi` upstream, for its health, models, providers and quota with the profile's `FREELLMAPI_API_KEY`, and Ollama for its models. The last item of the next section lists the rest.
+- **Dashboard.** The tab's Run doctor button runs `hermes polytropos doctor` for the profile, without a terminal, so the doctor changes no settings. The doctor keeps its last results in `plugin-data/polytropos/doctor-last.json` in the profile.
 - **Telemetry.** Polytropos sends no usage data anywhere.
 
 ## What stays on this machine
@@ -235,10 +249,10 @@ Hermes then asks whether to enable it, and the default answer is no.
 
 ## Development
 
-The tests use pytest, `openai` and `pyyaml`.
+The tests use pytest, `openai` and `pyyaml`, and `fastapi` with `httpx` for the dashboard's API.
 
 ```sh
-pip install "openai>=2" pytest pyyaml
+pip install "openai>=2" pytest pyyaml fastapi httpx
 python scripts/sync_shared.py --check
 python -m pytest -q -m "not e2e"
 ```
@@ -260,6 +274,16 @@ POLYTROPOS_E2E=1 python -m pytest tests/e2e -q -rs
 ```
 
 `-rs` prints why each skipped test was skipped. Without `POLYTROPOS_E2E=1` every test is skipped. A test also skips when the root is missing, when memory pressure is at warning or critical, or when less than 5 GiB of disk is free where the root lives. The launchd test runs on macOS only. On macOS each Hermes run starts a one-off launchd job for the sandbox gateway, and Hermes removes finished ones the next time it starts a gateway.
+
+### The dashboard with made-up data
+
+`scripts/dashboard_demo.py` starts Hermes's dashboard with the Polytropos tab in a sandbox home under `.sandbox/dashboard`, on macOS or Linux. It needs Hermes from a source checkout, which builds the dashboard's web pages on its first start.
+
+```sh
+python scripts/dashboard_demo.py --hermes /path/to/hermes --port 9200
+```
+
+It starts two stand-in servers that play FreeLLMAPI and Ollama, links the pack's plugin folders and Polymetis into the sandbox, writes a week of made-up router traces, and sends a real turn through Hermes and the router every 30 seconds. Open `http://localhost:9200/polytropos`. Edits to the tab's JavaScript and CSS show after a reload of the page; edits to Python need a restart of the script. Nothing reaches the machine's own Hermes home, FreeLLMAPI or Ollama. Ctrl+C stops it all.
 
 How a release is made and how the weekly update job works is described in the maintainer section of the reference.
 

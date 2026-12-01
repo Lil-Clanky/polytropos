@@ -765,6 +765,80 @@ def test_uninstall_exits_1_and_keeps_the_record_when_a_restore_fails(tmp_home, c
         {"key": "model.provider", "old": "custom", "new": "polytropos-router"}]
 
 
+ROUTER = "plugins.entries.polytropos-router."
+
+
+def test_uninstall_leaves_a_value_that_was_changed_after_polytropos_set_it(tmp_home, capsys):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    router = {"classifier": "ollama/qwen3:4b", "default_route": "complex"}
+    (home / "config.yaml").write_text(yaml.safe_dump({"plugins": {"entries": {"polytropos-router": router}}}))
+    state = State()
+    record_config_change(state, str(home), ROUTER + "classifier", None, "freellmapi/auto")
+    record_config_change(state, str(home), ROUTER + "default_route", "simple", "complex")
+    save_state(state)
+    run = FakeRun()
+    assert cli.handle(parse("uninstall"), cli.Effects(run=run, ask=no_questions)) == 0
+    assert run.commands() == [["hermes", "config", "set", ROUTER + "default_route", "simple"]]
+    assert f"{ROUTER}classifier was changed after Polytropos set it, so uninstall leaves it as it is." in \
+        capsys.readouterr().out
+
+
+def model_records(home, records):
+    state = State()
+    for key, old, new in records:
+        record_config_change(state, str(home), key, old, new)
+    save_state(state)
+
+
+def test_uninstall_leaves_the_model_section_of_a_provider_chosen_since(tmp_home, capsys):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    (home / "config.yaml").write_text(yaml.safe_dump({"model": {"provider": "openrouter", "default": "auto"}}))
+    model_records(home, [("model.base_url", "https://my-proxy.example/v1", None),
+                         ("model.api_mode", "codex_responses", None),
+                         ("model.provider", "custom", "polytropos-router"), ("model.default", "free-model", "auto")])
+    run = FakeRun()
+    assert cli.handle(parse("uninstall"), cli.Effects(run=run, ask=no_questions)) == 0
+    assert run.commands() == []  # OpenRouter's key must not go to the old endpoint, nor its model name to it
+    assert "model.provider was changed after Polytropos set it, so uninstall leaves the model section as it is." in \
+        capsys.readouterr().out
+
+
+def test_uninstall_puts_the_whole_model_section_back_while_the_router_is_still_the_provider(tmp_home):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    (home / "config.yaml").write_text(yaml.safe_dump({"model": {
+        "provider": "polytropos-router", "default": "auto", "base_url": "http://127.0.0.1:3001/v1"}}))
+
+    def provider_set(argv):  # Hermes drops the old provider's route keys
+        data = yaml.safe_load((home / "config.yaml").read_text())
+        data["model"] = {"provider": argv[4], "default": data["model"].get("default")}
+        (home / "config.yaml").write_text(yaml.safe_dump(data))
+
+    # as Polytropos 0.1.1's record splits: base_url's new value is FreeLLMAPI's URL, and model.provider comes last
+    model_records(home, [("model.base_url", "https://lmstudio.local/v1", "http://127.0.0.1:3001/v1"),
+                         ("model.default", "qwen", "auto"), ("model.provider", "lmstudio", "polytropos-router")])
+    run = FakeRun(on={("hermes", "config", "set", "model.provider"): provider_set})
+    assert cli.handle(parse("uninstall"), cli.Effects(run=run, ask=no_questions)) == 0
+    assert run.commands() == [["hermes", "config", "set", "model.provider", "lmstudio"],
+                              ["hermes", "config", "set", "model.default", "qwen"],
+                              ["hermes", "config", "set", "model.base_url", "https://lmstudio.local/v1"]]
+
+
+def test_uninstall_puts_a_plain_value_back_over_a_mapping(tmp_home):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    tab = {"model": "freellmapi/auto", "max_tokens": 8, "timeout_s": 10}  # the tab writes the classifier this way
+    (home / "config.yaml").write_text(yaml.safe_dump({"plugins": {"entries": {"polytropos-router": {
+        "classifier": tab}}}}))
+    model_records(home, [(ROUTER + "classifier", "ollama/qwen3:4b", tab)])
+    run = FakeRun()
+    assert cli.handle(parse("uninstall"), cli.Effects(run=run, ask=no_questions)) == 0
+    assert run.commands() == [["hermes", "config", "unset", ROUTER + "classifier"],
+                              ["hermes", "config", "set", ROUTER + "classifier", "ollama/qwen3:4b"]]
+
+
 def test_install_leaves_an_mcp_entry_that_was_there_before_unrecorded(tmp_home):
     home = tmp_home / ".hermes"
     home.mkdir()

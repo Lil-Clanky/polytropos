@@ -11,12 +11,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 from urllib.parse import urlparse
 
-from . import doctor, programs
+from . import board, doctor, programs
 from ._shared import canary, paths
 from .freellm import DESKTOP_PORT, PORT, REPO_URL, FreeLLM, Pin, PortBusy, _default_get, secret
 from .services import ServiceManager
@@ -181,6 +181,10 @@ def _doctor(args, fx: Effects) -> int:
                                fx.http_get, _hermes_version(fx))
     results = doctor.run_checks(ctx)
     print(doctor.format_report(results))
+    try:  # the dashboard shows the last run
+        board.save_doctor(home, [asdict(r) for r in results])
+    except OSError as err:
+        print(f"The doctor's results were not saved for the dashboard: {err.strerror or type(err).__name__}")
     if any(r.status == "fail" for r in results):
         return 1
     if _get(_read_config(home), "model.provider") == "polytropos-router":
@@ -594,10 +598,22 @@ def _remove_freellmapi(fl: FreeLLM) -> None:
     (fl.root / "current").unlink(missing_ok=True)
 
 
+def _model_group(key: str) -> bool:
+    """The model keys that go together: Hermes uses base_url and api_mode for whichever provider is named."""
+    return key.startswith("model.") and key != "model.api_key"
+
+
 def _uninstall(args, fx: Effects) -> int:
     home, state = hermes_home(), load_state()
     profile, failed, kept = str(home), 0, []
-    for change in reversed(config_changes(state, profile)):
+    changes = config_changes(state, profile)
+    provider = next((change for change in changes if change["key"] == "model.provider"), None)
+    now = _get(_read_config(home), "model.provider")
+    ours = provider is not None and now == provider["new"]  # then the whole model section goes back as it was
+    if provider is not None and now not in (provider["old"], provider["new"]):
+        print("model.provider was changed after Polytropos set it, so uninstall leaves the model section as it is.")
+        changes = [change for change in changes if not _model_group(change["key"])]
+    for change in reversed(changes):
         key, old = change["key"], change["old"]
         current = _get(_read_config(home), key)  # read each time: setting model.provider drops other model keys
         if change.get("old_dropped"):
@@ -607,6 +623,11 @@ def _uninstall(args, fx: Effects) -> int:
             continue
         if current == old:
             continue
+        if current != change["new"] and not (ours and _model_group(key)):  # changed since Polytropos's last write
+            print(f"{key} was changed after Polytropos set it, so uninstall leaves it as it is.")
+            continue
+        if None not in (old, current) and isinstance(current, dict) != isinstance(old, dict):
+            _run(fx, ["hermes", "config", "unset", key])  # Hermes refuses to set a mapping to a plain value, and back
         command = ["hermes", "config", "unset", key] if old is None else ["hermes", "config", "set", key, _value(old)]
         if not _run(fx, command):
             if isinstance(old, dict):  # a block can hold an API key, which no output may show
