@@ -1,0 +1,96 @@
+"""The notes tools of the memory part: search your vault by keywords, and read one note, through qmd. qmd searches
+here with BM25 only (`qmd search`, `qmd get`), so none of its models loads. Each profile has its own qmd index."""
+
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from .programs import child_env
+
+COLLECTION = "obsidian"
+MAX_CHARS = 12_000  # one note at most: a small local model's window is 8k tokens
+SEARCH = {"name": "notes_search", "description": (
+    "Search the user's own notes (their Obsidian vault) by keywords. Use it when a question may be answered by "
+    "something the user wrote down. Returns the matching notes with a short excerpt; read one with notes_read."),
+    "parameters": {"type": "object", "properties": {
+        "query": {"type": "string", "description": "Keywords to look for"},
+        "limit": {"type": "integer", "description": "How many notes, 1 to 20 (default 8)"}},
+        "required": ["query"]}}
+READ = {"name": "notes_read", "description": "Read one of the user's notes, by the path that notes_search returned.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "The note's path, such as projects/lisbon.md"}},
+            "required": ["path"]}}
+_PATH = re.compile(r"[^\0\n]{1,400}")
+
+
+def index_name(home: Path) -> str:
+    """This profile's qmd index, so two profiles keep their vaults apart."""
+    return "polytropos-" + hashlib.sha256(str(home).encode()).hexdigest()[:10]
+
+
+def qmd(args: list[str], timeout: float = 30) -> subprocess.CompletedProcess:
+    found = shutil.which("qmd")
+    if not found:
+        raise FileNotFoundError("qmd is not installed")
+    return subprocess.run([found, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, env=child_env(), stdin=subprocess.DEVNULL)
+
+
+def _error(what: str) -> str:
+    return json.dumps({"error": what})
+
+
+def search(index: str, query: str, limit: int = 8) -> str:
+    if not isinstance(query, str) or not query.strip():
+        return _error("query is empty")
+    limit = limit if isinstance(limit, int) and 1 <= limit <= 20 else 8
+    try:
+        done = qmd(["--index", index, "search", query.strip(), "-c", COLLECTION, "-n", str(limit), "--json"])
+        hits = json.loads(done.stdout or "[]") if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        return _error(f"the notes search did not run: {type(error).__name__}")
+    if not isinstance(hits, list):
+        return _error("the notes search failed")
+    return json.dumps({"results": [{"path": _path(h.get("file")), "title": h.get("title"),
+                                    "excerpt": _excerpt(h.get("snippet"))} for h in hits if isinstance(h, dict)]},
+                      ensure_ascii=False)
+
+
+def read(index: str, path: str) -> str:
+    if not isinstance(path, str) or not _PATH.fullmatch(path) or ".." in Path(path).parts:
+        return _error("path is not a note path")
+    target = path if path.startswith("qmd://") else f"qmd://{COLLECTION}/{path.lstrip('/')}"
+    try:
+        done = qmd(["--index", index, "get", target])
+    except (OSError, subprocess.SubprocessError) as error:
+        return _error(f"the note was not read: {type(error).__name__}")
+    if done.returncode:
+        return _error("no such note")
+    text = re.sub(r"(?m)^\d+: ", "", done.stdout.split("\n---\n", 1)[-1]).strip()  # qmd numbers the lines
+    return json.dumps({"path": path, "text": text[:MAX_CHARS], "cut": len(text) > MAX_CHARS}, ensure_ascii=False)
+
+
+def _path(file) -> str | None:
+    """qmd://obsidian/projects/lisbon.md?index=… → projects/lisbon.md"""
+    if not isinstance(file, str):
+        return None
+    return file.split("?", 1)[0].removeprefix(f"qmd://{COLLECTION}/")
+
+
+def _excerpt(snippet) -> str:
+    if not isinstance(snippet, str):
+        return ""
+    return "\n".join(line for line in snippet.splitlines() if not line.startswith("@@")).strip()[:400]
+
+
+def register(ctx, index: str) -> None:
+    """The two tools, for a profile with a vault. Their results never reach a cloud model: the router withholds them."""
+    ctx.register_tool(name="notes_search", toolset="polytropos", schema=SEARCH,
+                      handler=lambda args, **_: search(index, args.get("query"), args.get("limit") or 8),
+                      description=SEARCH["description"], emoji="📒")
+    ctx.register_tool(name="notes_read", toolset="polytropos", schema=READ,
+                      handler=lambda args, **_: read(index, args.get("path")),
+                      description=READ["description"], emoji="📒")

@@ -7,6 +7,7 @@ The handlers are plain functions, so Hermes runs them on its thread pool: they r
 import importlib
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -40,6 +41,9 @@ _pkg._stub_router()  # the router's settings parser, without registering the rou
 board = importlib.import_module(_pkg.__name__ + ".board")
 settings = importlib.import_module(_pkg.__name__ + ".settings")
 state = importlib.import_module(_pkg.__name__ + ".state")
+recall = importlib.import_module(_pkg.__name__ + ".recall")
+programs = importlib.import_module(_pkg.__name__ + ".programs")
+_reindex: dict[str, subprocess.Popen] = {}  # profile -> qmd indexing its notes folder
 router = APIRouter()
 _jobs: dict[str, subprocess.Popen] = {}  # profile -> its running doctor
 _jobs_lock = threading.Lock()
@@ -84,8 +88,63 @@ def _hermes_version() -> str | None:
 @router.get("/status")
 def status():
     home = _home()
-    return board.cached(("status", str(home)),
-                        lambda: board.status(home, _key(), hermes_version=_hermes_version()))
+
+    def make():
+        data = board.status(home, _key(), hermes_version=_hermes_version())
+        data["memory"] = recall.status(home, board.config(home))
+        return data
+    return board.cached(("status", str(home)), make)
+
+
+@router.get("/memory")
+def memory(store: int = Query(0, ge=0, le=10_000), q: str = Query("", max_length=200)):
+    home = _home()
+    data = recall.view(home, board.config(home), store=store, query=q)
+    with _jobs_lock:
+        job = _reindex.get(str(home))
+        data["reindexing"] = job is not None and job.poll() is None
+    return data
+
+
+@router.post("/memory/forget")
+def forget(body: dict = Body(...)):
+    """Holographic forgets one fact for good. It stops coming back in recall; copies in old sessions stay."""
+    import sqlite3
+    try:
+        store, fact = int(body.get("store", 0)), int(body["id"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="store and id must be numbers")
+    home = _home()
+    try:
+        result = recall.forget(home, board.config(home), store, fact)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except ImportError:
+        raise HTTPException(status_code=409, detail="Holographic is not installed in this profile")
+    except sqlite3.OperationalError:
+        raise HTTPException(status_code=409, detail="Holographic's database is busy. Try again in a moment.")
+    board.forget(("status", str(home)))  # the fact count changed
+    return result
+
+
+@router.post("/memory/reindex")
+def reindex():
+    """Let qmd index the notes folder again, in its own process; one run per profile at a time."""
+    home = _home()
+    index = board.dig(board.config(home), "plugins.entries.polytropos.settings.vault_index")
+    if not index:
+        raise HTTPException(status_code=404, detail="This profile has no notes folder")
+    qmd = shutil.which("qmd")
+    if not qmd:
+        raise HTTPException(status_code=409, detail="qmd is not installed")
+    with _jobs_lock:
+        job = _reindex.get(str(home))
+        if job is not None and job.poll() is None:
+            raise HTTPException(status_code=409, detail="qmd is indexing the notes already")
+        _reindex[str(home)] = subprocess.Popen([qmd, "--index", str(index), "update"], env=programs.child_env(),
+                                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                               stderr=subprocess.DEVNULL)
+    return {"reindexing": True}
 
 
 @router.get("/summary")

@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 from urllib.parse import urlparse
 
-from . import board, doctor, programs
-from ._shared import canary, paths
+from . import board, doctor, programs, vault
+from ._shared import canary, guard, paths
 from .freellm import DESKTOP_PORT, PORT, REPO_URL, FreeLLM, Pin, PortBusy, _default_get, secret
 from .services import ServiceManager
 from .state import (State, config_changes, load_state, record_config_change, release_shared, save_state, set_mode,
@@ -228,7 +228,8 @@ def _setup(args, fx: Effects) -> int:
     return 0
 
 
-def _write_config(home: Path, state: State, changes: list[tuple[str, object]], fx: Effects) -> bool:
+def _write_config(home: Path, state: State, changes: list[tuple[str, object]], fx: Effects,
+                  again: str = "hermes polytropos setup") -> bool:
     """Set each key through `hermes config set`, or remove it for None, and record its old value for uninstall.
     Stops at a failed key."""
     current, profile = _read_config(home), str(home)
@@ -239,14 +240,16 @@ def _write_config(home: Path, state: State, changes: list[tuple[str, object]], f
         command = ["hermes", "config", "unset", key] if new is None else ["hermes", "config", "set", key, _value(new)]
         if not _run(fx, command):
             print(f"{'Removing' if new is None else 'Setting'} {key} failed. Run this command yourself, then run "
-                  "hermes polytropos setup again:")
+                  f"{again} again:")
             print(f"  {shlex.join(command)}")
             return False
         if key == "model.provider":  # Hermes drops the old provider's route keys; recorded first, restored last
             for route_key in ("model.base_url", "model.api_mode"):
                 if _get(current, route_key) is not None:
                     record_config_change(state, profile, route_key, _get(current, route_key), None)
-        record_config_change(state, profile, key, old, new)
+        # what Hermes wrote, which uninstall compares with: `hermes config set` turns "on" into true and "500" into 500
+        written = _get(_read_config(home), key)
+        record_config_change(state, profile, key, old, written if written != old else new)
         save_state(state)
     return True
 
@@ -374,7 +377,7 @@ def _install(args, fx: Effects) -> int:
         return 1
     home, state = hermes_home(), load_state()
     profile, progs, only = str(home), _programs(lock), set(args.only or ())
-    known = ["freellmapi", "ponytail"] + [p.name for p in progs]
+    known = ["freellmapi", "ponytail"] + [p.name for p in progs] + ["memory"]
     if only - set(known):
         print(f"Unknown name: {', '.join(sorted(only - set(known)))}. Known names: {', '.join(known)}.")
         return 1
@@ -415,11 +418,133 @@ def _install(args, fx: Effects) -> int:
         chosen = p.name in only if only else not p.optional or args.all_optional or _yes(fx, f"Install {p.name}?")
         if chosen and not _install_program(p, state, profile, fx):
             failed += 1
+    # memory only when named or answered: never with --all-optional, it changes how the agent remembers
+    if ("memory" in only if only else _yes(fx, "Set up memory (Holographic, local embeddings, a notes folder)?")) \
+            and not _install_memory(args, home, state, fx, lock):
+        failed += 1
     if failed:
         print("Some parts were not installed. Fix the errors above and run hermes polytropos install again.")
         return 1
     print("Install finished." + (" Next, run hermes polytropos setup." if not only or "freellmapi" in only else ""))
     return 0
+
+
+MEMORY_STORE = "plugins.hermes-memory-store."
+NO_KEY_VAR = "POLYTROPOS_NO_EMBEDDING_KEY"  # left unset: Holographic then sends no key to the local Ollama
+NOT_A_PROVIDER = (None, "", "builtin", "default", "none")
+
+
+def _ollama(root: str, path: str, body: dict | None = None, *, method: str = "GET", timeout: float = 5.0):
+    """Ask the local Ollama API: the JSON reply, or None when it does not answer."""
+    import urllib.request
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(f"{root}{path}", data=data, method=method,
+                                     headers={"Content-Type": "application/json"} if data else {})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout) as reply:
+            return json.loads(reply.read() or b"{}")
+    except (OSError, ValueError):
+        return None
+
+
+def _ollama_has(root: str, model: str) -> bool:
+    names = {str(m.get("name") or m.get("model")) for m in (_ollama(root, "/api/tags") or {}).get("models") or []}
+    return model in names or (model.endswith(":latest") and model.removesuffix(":latest") in names)
+
+
+def _install_memory(args, home: Path, state: State, fx: Effects, lock: dict) -> bool:
+    """The memory part: Holographic as the profile's memory provider, its embeddings from the local Ollama, and with
+    --vault a folder of notes that the agent can search. Never part of --all-optional: it changes how the agent
+    remembers."""
+    profile = str(home)
+    router = board._plugin_folder(home, "polytropos-router")
+    version = board.plugin_version(router) if router else None
+    if not version or doctor._version_tuple(version) < (0, 4, 0):
+        print("The memory part needs the Polytropos router 0.4.0 or later in this profile: it keeps stored memories "
+              "away from cloud models. Install the pack's newest version first, then run this again.")
+        return False
+    provider = _get(_read_config(home), "memory.provider")
+    if provider not in NOT_A_PROVIDER and provider != "holographic":
+        print(f"This profile uses the memory provider {provider}, and a profile has one. Polytropos sets up "
+              "Holographic only where none is set. To switch, run hermes config set memory.provider holographic, "
+              "then run this again.")
+        return False
+    plugin = home / "plugins" / "holographic"
+    if not (plugin / "plugin.yaml").is_file():  # from the plugin catalog of the Hermes that runs, at its pin
+        command = ["hermes", "plugins", "install", "holographic"]
+        if not _run(fx, command):
+            print("Holographic was not installed. Run this yourself and try again: hermes plugins install holographic")
+            return False
+        _record_integrations(state, profile, [(command, plugin, False)])
+    changes: list[tuple[str, object]] = [("memory.provider", "holographic"), (MEMORY_STORE + "prefetch_max_tokens", 500)]
+    cfg = board.router_config(home)
+    ollama = next((up for up in (cfg.upstreams.values() if cfg else []) if up.local and up.runtime == "ollama"), None)
+    model = (lock.get("memory") or {}).get("embedding_model")
+    if ollama is None or not model:
+        print("The router has no local Ollama, so Holographic finds facts by their words only.")
+    else:
+        root = guard.ollama_root(ollama.base_url)
+        had = _ollama_has(root, model)
+        if not had:
+            print(f"Pulling the embedding model {model} into Ollama at {root} (about 274 MB)…")
+            if _ollama(root, "/api/pull", {"model": model, "stream": False}, method="POST", timeout=1800) is None \
+                    or not _ollama_has(root, model):
+                print(f"Ollama did not pull {model}, so Holographic finds facts by their words only. Pull it with "
+                      f"ollama pull {model} and run this again.")
+                model = None
+        if model:
+            use_shared(state, "embedding-model", profile, version=model, installed_by_us=not had)
+            state.shared["embedding-model"]["ollama"] = root  # uninstall puts the router's settings back first
+            changes += [(MEMORY_STORE + "embeddings", True), (MEMORY_STORE + "embedding_url", f"{root}/v1"),
+                        (MEMORY_STORE + "embedding_model", model), (MEMORY_STORE + "embedding_key_env", NO_KEY_VAR)]
+    if not _write_config(home, state, changes, fx, again="hermes polytropos install --only memory"):
+        return False
+    folder = args.vault or _answer(fx, "A folder of Markdown notes the agent may search, such as an Obsidian vault "
+                                       "(Enter for none): ")
+    if folder and folder.lower() not in ("n", "no") and not _install_vault(Path(folder), home, state, fx):
+        return False
+    save_state(state)
+    print("Memory is set up: Holographic keeps facts in this profile, and stored memories stay out of requests to "
+          "cloud models. Restart the gateway with hermes gateway restart.")
+    return True
+
+
+def _install_vault(folder: Path, home: Path, state: State, fx: Effects) -> bool:
+    """Index a folder of Markdown notes with qmd, in this profile's own qmd index, for the notes tools."""
+    folder = folder.expanduser().resolve()
+    if not folder.is_dir():
+        print(f"{folder} is not a folder, so no vault was set up.")
+        return False
+    if shutil.which("qmd") is None:
+        print("The vault needs qmd. Install it with hermes polytropos install --only qmd, then run this again.")
+        return False
+    index = vault.index_name(home)
+    add = ["qmd", "--index", index, "collection", "add", str(folder), "--name", vault.COLLECTION, "--mask", "**/*.md"]
+    listed = fx.run(["qmd", "--index", index, "collection", "list"], capture_output=True, text=True, check=False,
+                    env=programs.child_env())
+    if vault.COLLECTION not in (listed.stdout or "") and not _run(fx, add, programs.child_env()):
+        print("qmd did not add the vault. Run this yourself and try again: " + shlex.join(add))
+        return False
+    if not _run(fx, ["qmd", "--index", index, "update"], programs.child_env()):
+        print(f"qmd did not index the vault. Run qmd --index {index} update yourself.")
+    items = state.profiles.setdefault(str(home), {}).setdefault("integrations", [])
+    if not any(item["ran"][:1] == ["qmd"] for item in items):
+        items.append({"ran": add, "added": f"qmd:{index}:{vault.COLLECTION}"})
+    return _write_config(home, state, [("plugins.entries.polytropos.settings.vault", str(folder)),
+                                       ("plugins.entries.polytropos.settings.vault_index", index)], fx,
+                         again="hermes polytropos install --only memory")
+
+
+def _remove_embedding_model(entry: dict, fx: Effects) -> None:
+    """Delete the embedding model the memory part pulled, after a yes: another program may use it too."""
+    model, root = entry.get("version"), entry.get("ollama")
+    if not model or not root:
+        return
+    if not _yes(fx, f"Delete the embedding model {model} from Ollama?"):
+        print(f"The embedding model {model} stays in Ollama. Remove it with ollama rm {model}.")
+        return
+    if _ollama(root, "/api/delete", {"model": model}, method="DELETE", timeout=30) is None:
+        print(f"Ollama did not delete {model}. Remove it with ollama rm {model}.")
 
 
 def _adopt(args, fx: Effects) -> int:
@@ -577,6 +702,13 @@ def _undo_integration(item: dict, home: Path, fx: Effects) -> bool:
         return True
     if ran[:3] == ["hermes", "skills", "install"]:
         command = ["hermes", "skills", "uninstall", added.name, "--yes"]
+    elif ran[:3] == ["hermes", "plugins", "install"]:  # Holographic; its database is the user's and stays
+        print(f"Holographic's stored facts stay in {home / 'memory_store.db'}; delete that file to forget them all.")
+        command = ["hermes", "plugins", "remove", ran[3]]
+    elif ran[:1] == ["qmd"]:  # the vault's collection in this profile's qmd index
+        index = ran[ran.index("--index") + 1]
+        print(f"qmd's index of your vault stays in {Path.home() / '.cache' / 'qmd' / (index + '.sqlite')}.")
+        command, env = ["qmd", "--index", index, "collection", "remove", vault.COLLECTION], programs.child_env()
     elif ran[1:] == ["init", "--agent", "hermes"]:
         command = [*ran, "--uninstall"]  # rtk's own undo removes its Hermes plugin and its config entry
         env = {**programs.child_env(), "HERMES_HOME": str(home)}  # rtk works on $HERMES_HOME, else on ~/.hermes
@@ -657,6 +789,8 @@ def _uninstall(args, fx: Effects) -> int:
                     _remove_freellmapi(fl)
                 elif part in progs:
                     _remove_program(progs[part], fx)
+                elif part == "embedding-model":
+                    _remove_embedding_model(entry, fx)
                 else:
                     print(f"Polytropos cannot remove {part} without versions.lock. Remove it yourself.")
         except (subprocess.CalledProcessError, OSError, RuntimeError) as err:
@@ -777,6 +911,7 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     p = sub.add_parser("install", help="install FreeLLMAPI, ponytail and the pinned programs")
     p.add_argument("--all-optional", action="store_true", help="also install every optional program")
     p.add_argument("--only", nargs="+", metavar="NAME", help="install only these parts")
+    p.add_argument("--vault", metavar="FOLDER", help="with --only memory: a folder of Markdown notes to search")
     p = sub.add_parser("adopt", help="run an existing FreeLLMAPI checkout as the Polytropos service")
     p.add_argument("--from", dest="from_path", type=Path, required=True, metavar="PATH",  # Hermes's --source uses "source"
                    help="the FreeLLMAPI checkout whose data to take over")

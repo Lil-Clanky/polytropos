@@ -95,6 +95,27 @@ def test_a_tool_call_object_of_any_kind_loses_its_arguments():
                                      "function": {"name": "fact_store", "arguments": memory.WITHHELD_ARGS}}]
 
 
+@pytest.mark.parametrize("arguments", [
+    '{"calls": [{"name": "notes_search", "arguments": {"query": "flat"}}]}',
+    '{"calls": "[{\\"name\\": \\"notes_read\\", \\"arguments\\": \\"{}\\"}]"}',  # the envelope as a JSON string
+    {"calls": {"name": " fact_store ", "arguments": {}}},
+    '{"name": "notes_read", "arguments": {"path": "home.md"}}'])  # Hermes's older single shape
+def test_a_memory_tool_behind_hermess_tool_search_counts_too(arguments):
+    bridged = {"id": "b1", "type": "function", "function": {"name": "tool_call", "arguments": arguments}}
+    other = {"id": "b2", "type": "function", "function": {
+        "name": "tool_call", "arguments": '{"calls": [{"name": "web_search", "arguments": {"q": "x"}}]}'}}
+    broken = {"id": "b3", "type": "function", "function": {"name": "tool_call", "arguments": "{not json"}}
+    messages = [{"role": "assistant", "content": None, "tool_calls": [bridged, other, broken]},
+                {"role": "tool", "tool_call_id": "b1", "content": "note: Utrecht flat"},
+                {"role": "tool", "tool_call_id": "b2", "content": "web result"},
+                {"role": "tool", "tool_call_id": "b3", "content": "error: calls is not valid JSON"}]
+    out = memory.without_memory(messages)
+    assert out[0]["tool_calls"][0]["function"] == {"name": "tool_call", "arguments": memory.WITHHELD_ARGS}
+    assert out[0]["tool_calls"][1:] == [other, broken]
+    assert [m["content"] for m in out[1:]] == [memory.WITHHELD, "web result", "error: calls is not valid JSON"]
+    assert memory.without_memory(out) == out  # a second pass changes nothing
+
+
 def test_drop_recall_leaves_out_the_fewest_blocks_and_measures_few_times():
     messages = [{"role": "user", "content": f"turn {i}" + BLOCK} for i in range(16)]
     sizes = []

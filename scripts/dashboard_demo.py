@@ -38,7 +38,8 @@ LOCAL_MODELS = {  # name: (size in bytes, parameter size, family)
 CLASSIFY = re.compile(r"code|debug|plan|refactor|research|write|analy", re.I)
 PROMPTS = ["hi, how are you today?", "what time is it in Tokyo?", "write a small python function that adds numbers",
            "plan a three-day trip to Lisbon", "thanks!", "debug this: list index out of range",
-           "remind me what we talked about", "research the best e-bike for city use"]
+           "remind me what we talked about", "research the best e-bike for city use",
+           "where do I live and how do I get to work?"]
 
 
 # --- the stand-ins
@@ -102,6 +103,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         role, si, path = self.server.role, self.server.stand_ins, self.path.split("?")[0].rstrip("/")
+        if path == "/_seen":  # what the stand-ins got, to check what reached a "cloud" and a "local" model
+            return self._send(200, [s for s in si.seen if s["role"] == role][-40:])
         if role == "freellmapi":
             if path == "/livez":
                 return self._send(200, {"status": "ok", "version": "0.16.36", "uptime_s": 4242,
@@ -176,7 +179,8 @@ class _Handler(BaseHTTPRequestHandler):
         system = str((messages[0] or {}).get("content") or "") if messages else ""
         last = next((m for m in reversed(messages) if m.get("role") == "user"), {})
         text = last.get("content") if isinstance(last.get("content"), str) else ""
-        headers = {}
+        headers, calls = {}, None
+        offered = {(t.get("function") or {}).get("name") for t in body.get("tools") or [] if isinstance(t, dict)}
         if system.startswith("You are a model-routing classifier"):
             answer = "complex" if CLASSIFY.search(text) else "simple"
         else:
@@ -185,6 +189,11 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(500, {"error": {"message": "stand-in: model runner crashed"}})
             answer = ("[demo stand-in] A short answer from the local model." if role == "ollama"
                       else "[demo stand-in] A short answer from a free cloud model.")
+            if "where do I live" in text and messages[-1] is last and "tool_call" in offered:
+                # look in the notes, the way a model reaches a plugin tool behind Hermes's tool search
+                answer, calls = "", [{"id": f"call_{n}", "type": "function", "function": {
+                    "name": "tool_call", "arguments": json.dumps(
+                        {"calls": [{"name": "notes_search", "arguments": {"query": "work"}}]})}}]
         if role == "freellmapi":
             via = ROUTED[next(si.calls) % len(ROUTED)]
             headers["X-Routed-Via"] = via
@@ -193,10 +202,11 @@ class _Handler(BaseHTTPRequestHandler):
         usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
         model = body.get("model") or "auto"
         if not body.get("stream"):
+            message = {"role": "assistant", "content": answer or None, **({"tool_calls": calls} if calls else {})}
             return self._send(200, {"id": "demo", "object": "chat.completion", "created": int(time.time()),
                                     "model": model, "usage": usage, "choices": [
-                                        {"index": 0, "finish_reason": "stop",
-                                         "message": {"role": "assistant", "content": answer}}]}, headers)
+                                        {"index": 0, "finish_reason": "tool_calls" if calls else "stop",
+                                         "message": message}]}, headers)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Transfer-Encoding", "chunked")
@@ -215,7 +225,9 @@ class _Handler(BaseHTTPRequestHandler):
         send(chunk({"role": "assistant", "content": ""}))
         for word in re.findall(r"\S+\s*", answer):
             send(chunk({"content": word}))
-        send(chunk({}, "stop"))
+        if calls:
+            send(chunk({"tool_calls": [{"index": i, **call} for i, call in enumerate(calls)]}))
+        send(chunk({}, "tool_calls" if calls else "stop"))
         if (body.get("stream_options") or {}).get("include_usage"):
             send({"id": "demo", "object": "chat.completion.chunk", "created": int(time.time()), "model": model,
                   "choices": [], "usage": usage})

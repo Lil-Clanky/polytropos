@@ -3,6 +3,7 @@ compression, and what memory and vault tools got and gave, stay out of requests 
 (``memory_to_cloud: strip``). Hermes's built-in MEMORY.md and USER.md go along as before: the short profile that is
 in every system prompt."""
 
+import json
 import re
 from typing import Any, Callable
 
@@ -17,9 +18,12 @@ RECALL = re.compile(r"(?:\n\n)?<\s*memory-context\s*>\s*\[System note: The follo
 # What a memory provider adds to the summarizer's request before a compression (context_compressor.py)
 PROVIDER = re.compile(r"(?:\n\n)?<\s*memory-provider-context\s*>[\s\S]*?(?:</\s*memory-provider-context\s*>|\Z)",
                       re.IGNORECASE)
-# Holographic's tools, and the vault tools of obsidian-rag and of Polytropos's memory part
+# Holographic's tools, obsidian-rag's vault tools, and the notes tools of Polytropos's memory part
 TOOLS = frozenset({"fact_store", "fact_feedback", "fact_experience", "vault_search", "vault_read", "vault_list",
-                   "vault_write"})
+                   "vault_write", "notes_search", "notes_read"})
+# Hermes's tool search hides plugin tools behind this one (tools/tool_search.py): the model calls notes_search as
+# tool_call {"calls": [{"name": "notes_search", "arguments": …}]}, or the older {"name": …, "arguments": …}
+BRIDGE = "tool_call"
 WITHHELD = "[Polytropos kept this result on this machine: stored memories do not go to cloud models.]"
 WITHHELD_ARGS = '{"withheld": "kept on this machine"}'
 EMPTY = "(recalled memory, kept on this machine)"  # a user message that held only recall must not go out empty
@@ -56,10 +60,32 @@ def _content(content: Any) -> tuple[Any, bool]:
     return (out or [{"type": "text", "text": EMPTY}]), True
 
 
+def _json(value: Any) -> Any:
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return None
+    return value
+
+
+def _memory_call(call: Any) -> bool:
+    """A call of a memory or vault tool, directly or through Hermes's tool search."""
+    fn = _get(call, "function")
+    name, arguments = _get(fn, "name"), _get(fn, "arguments")
+    if name in TOOLS or arguments == WITHHELD_ARGS:
+        return True
+    if name != BRIDGE or not isinstance(args := _json(arguments), dict):
+        return False  # arguments that do not parse run nothing: Hermes answers with an error
+    inner = _json(args["calls"]) if "calls" in args else args
+    inner = [inner] if isinstance(inner, dict) else inner if isinstance(inner, list) else []
+    return any(isinstance(entry, dict) and str(entry.get("name") or "").strip() in TOOLS for entry in inner)
+
+
 def _blank(call: Any) -> Any:
     """A memory or vault tool call whose arguments, which hold the stored text, say that they stayed here."""
     fn = _get(call, "function")
-    if _get(fn, "name") not in TOOLS or _get(fn, "arguments") == WITHHELD_ARGS:
+    if _get(fn, "arguments") == WITHHELD_ARGS or not _memory_call(call):
         return call
     data = call if isinstance(call, dict) else getattr(call, "model_dump", lambda: None)()
     if not isinstance(data, dict):  # another kind of object: rebuild what an API needs from it
@@ -82,12 +108,12 @@ def without_memory(messages: list) -> list:
                     message = {**message, "content": content}
                     changed = True
             elif role == "assistant" and message.get("tool_calls"):
-                calls = {_get(c, "id"): _get(_get(c, "function"), "name") for c in message["tool_calls"]}
+                calls = {_get(c, "id"): _memory_call(c) for c in message["tool_calls"]}
                 blanked = [_blank(call) for call in message["tool_calls"]]
                 if any(new is not old for new, old in zip(blanked, message["tool_calls"])):
                     message = {**message, "tool_calls": blanked}
                     changed = True
-            elif role == "tool" and calls.get(message.get("tool_call_id")) in TOOLS:
+            elif role == "tool" and calls.get(message.get("tool_call_id")):
                 if message.get("content") != WITHHELD:
                     message = {**message, "content": WITHHELD}
                     changed = True

@@ -86,6 +86,13 @@ version = "1.19.6"
 package = "@tobilu/qmd"
 version = "2.9.0"
 
+# The memory part. Holographic comes from the Hermes plugin catalog of the Hermes you run, at the
+# commit that catalog pins, so it is not pinned here. Its embedding model comes from the Ollama
+# library (https://ollama.com/library/nomic-embed-text), license Apache-2.0, about 274 MB; the tag
+# names a fixed build. The vault is searched with qmd above, by keywords only: no qmd model runs.
+[memory]
+embedding_model = "nomic-embed-text:v1.5"
+
 # context7, license MIT. npm package @upstash/context7-mcp (https://github.com/upstash/context7),
 # version from `npm view @upstash/context7-mcp version`.
 # Key: an API key is recommended for higher rate limits, but the README does not make it required.
