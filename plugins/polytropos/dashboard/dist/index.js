@@ -396,9 +396,9 @@
         setError(null);
         fresh.current = new Set(d.rows.map(keyOf).filter(function (k) { return seen.current.size && !seen.current.has(k); }));
         d.rows.forEach(function (r) { seen.current.add(keyOf(r)); });
-        setRows(function (old) {
-          const tail = old.filter(function (r) { return d.rows.length && r.time < d.rows[d.rows.length - 1].time; });
-          return d.rows.concat(tail);
+        setRows(function (old) {  // by key, never by time: times can be out of order, equal, or step back
+          const top = new Set(d.rows.map(keyOf));
+          return d.rows.length ? d.rows.concat(old.filter(function (r) { return !top.has(keyOf(r)); })) : [];
         });
         setMore(function (m) { return m || d.more; });
       }, function (e) { setError(message(e)); });
@@ -411,13 +411,15 @@
       return function () { alive = false; clearTimeout(t); };
     }, [load]);
     function older() {
-      const last = rows[rows.length - 1];
-      if (!last) return;
+      if (!rows.length) return;
       const asked = kind;
-      api("/traces?limit=50&kind=" + kind + "&before=" + last.time).then(function (d) {
+      api("/traces?limit=50&kind=" + kind + "&skip=" + rows.length).then(function (d) {  // by place in the log
         if (shown.current !== asked) return;
         d.rows.forEach(function (r) { seen.current.add(keyOf(r)); });
-        setRows(function (old) { return old.concat(d.rows); });
+        setRows(function (old) {  // rows written since the last poll shift the page down: drop what shows already
+          const have = new Set(old.map(keyOf));
+          return old.concat(d.rows.filter(function (r) { return !have.has(keyOf(r)); }));
+        });
         setMore(d.more);
       }, function (e) { setError(message(e)); });
     }

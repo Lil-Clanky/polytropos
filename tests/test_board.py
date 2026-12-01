@@ -78,16 +78,18 @@ def test_the_log_filters_newest_first_and_pages():
     assert [r["time"] for r in board.log(records, cfg, "cloud")["rows"]] == [5, 4, 2]  # a -cloud model is cloud
     assert [r["time"] for r in board.log(records, cfg, "fallbacks")["rows"]] == [4]
     assert [r["time"] for r in board.log(records, cfg, "errors")["rows"]] == [3]
-    page = board.log(records, cfg, before=4, limit=2)
-    assert [r["time"] for r in page["rows"]] == [3, 2] and page["more"] is True
+    page = board.log(records, cfg, skip=1, limit=2)
+    assert [r["time"] for r in page["rows"]] == [4, 3] and page["more"] is True
 
 
-def test_the_log_pages_by_time_when_lines_were_written_out_of_order():
+def test_the_log_pages_by_place_whatever_the_times_say():
     cfg = router_cfg()
-    records = [line(1), line(3), line(2), line(5), line(4)]  # two requests wrote their lines out of order
+    # the clock stepped back after the third line; the next two lines have the same time
+    records = [line(10), line(20), line(30), line(5, turn="a"), line(5, turn="b"), line(6)]
     first = board.log(records, cfg, limit=2)
-    rest = board.log(records, cfg, before=first["rows"][-1]["time"], limit=10)
-    assert [r["time"] for r in first["rows"] + rest["rows"]] == [5, 4, 3, 2, 1]  # none twice, none left out
+    rest = board.log(records, cfg, skip=len(first["rows"]), limit=10)
+    assert [(r["time"], r.get("turn")) for r in first["rows"] + rest["rows"]] == [
+        (6, None), (5, "b"), (5, "a"), (30, None), (20, None), (10, None)]  # the last written first, each once
 
 
 def fake_get(responses):
