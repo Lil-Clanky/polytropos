@@ -234,12 +234,13 @@ def test_a_probe_is_kept_for_a_few_seconds():
 
 
 def test_the_manifest_names_the_plugin_as_hermes_needs():
-    manifest = json.loads((ROOT / "plugins" / "polytropos" / "dashboard" / "manifest.json").read_text())
-    plugin = yaml.safe_load((ROOT / "plugins" / "polytropos" / "plugin.yaml").read_text())
+    folder = ROOT / "plugins" / "polytropos" / "dashboard"
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    plugin = yaml.safe_load((ROOT / "plugins" / "polytropos" / "plugin.yaml").read_text(encoding="utf-8"))
     # Hermes 0.23.2 shows a dashboard only when its name is in plugins.enabled, which holds the plugin's name
     assert manifest["name"] == plugin["name"] == "polytropos" == (ROOT / "plugins" / "polytropos").name
     assert manifest["api"] == "plugin_api.py" and manifest["tab"]["path"] == "/polytropos"
-    js = (ROOT / "plugins" / "polytropos" / "dashboard" / "dist" / "index.js").read_text()
+    js = (folder / "dist" / "index.js").read_text(encoding="utf-8")  # Windows would read cp1252
     assert "innerHTML" not in js and "dangerouslySetInnerHTML" not in js
 
 
