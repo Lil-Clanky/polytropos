@@ -203,9 +203,10 @@ def summary(records: list[dict], cfg: Any, now: float, days: int = 7) -> dict:
 
 
 def log(records: list[dict], cfg: Any, kind: str = "all", before: float | None = None, limit: int = 50) -> dict:
-    """The newest trace lines first, filtered by kind, each with whether its model was local."""
+    """The newest trace lines first, filtered by kind, each with whether its model was local. By time, not by place in
+    the file: two requests can write their lines out of order, and the tab merges and pages by time."""
     rows, more = [], False
-    for record in reversed(records):
+    for record in sorted(reversed(records), key=lambda r: _num(r.get("time")), reverse=True):
         if before is not None and _num(record.get("time")) >= before:
             continue
         local = is_local(cfg, record.get("slot"))

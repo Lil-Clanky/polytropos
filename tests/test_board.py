@@ -82,6 +82,14 @@ def test_the_log_filters_newest_first_and_pages():
     assert [r["time"] for r in page["rows"]] == [3, 2] and page["more"] is True
 
 
+def test_the_log_pages_by_time_when_lines_were_written_out_of_order():
+    cfg = router_cfg()
+    records = [line(1), line(3), line(2), line(5), line(4)]  # two requests wrote their lines out of order
+    first = board.log(records, cfg, limit=2)
+    rest = board.log(records, cfg, before=first["rows"][-1]["time"], limit=10)
+    assert [r["time"] for r in first["rows"] + rest["rows"]] == [5, 4, 3, 2, 1]  # none twice, none left out
+
+
 def fake_get(responses):
     seen = []
 
