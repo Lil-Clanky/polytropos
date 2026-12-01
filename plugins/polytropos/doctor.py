@@ -348,9 +348,73 @@ def check_sleep(ctx: DoctorContext) -> list[CheckResult]:
     return [CheckResult("ok", "the Mac does not sleep while the gateway runs")]
 
 
+def _redact():
+    try:
+        from agent.redact import redact_sensitive_text  # Hermes's own secret finder (a public plugin API)
+    except ImportError:  # outside Hermes
+        return None
+    return lambda text: redact_sensitive_text(text, force=True)  # force: also when the user turned redaction off
+
+
+def check_memory(ctx: DoctorContext) -> list[CheckResult]:
+    """The memory part, and secrets in the built-in memory, which goes to every model in every system prompt."""
+    try:
+        data = safe_load((ctx.hermes_home / "config.yaml").read_text()) or {}
+    except Exception:  # the router check reports a broken file
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    out = []
+    redact = _redact()
+    for name in ("MEMORY.md", "USER.md"):
+        path = ctx.hermes_home / "memories" / name
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+        if redact is not None and redact(text) != text:  # the file name only, never what was found
+            out.append(CheckResult("warn", f"{name} may hold a secret, and it goes to every model with each turn",
+                                   str(path), "Remove it: ask Hermes to forget it, or edit the file"))
+    memory = data.get("memory") if isinstance(data.get("memory"), dict) else {}
+    provider = memory.get("provider")
+    if provider != "holographic":
+        return out + ([CheckResult("info", f"memory provider: {provider}")] if provider else [])
+    store = (data.get("plugins") or {}).get("hermes-memory-store") if isinstance(data.get("plugins"), dict) else None
+    store = store if isinstance(store, dict) else {}
+    if not (ctx.hermes_home / "plugins" / "holographic" / "plugin.yaml").is_file():
+        out.append(CheckResult("warn", "memory.provider is holographic, but the Holographic plugin is not installed",
+                               fix="hermes polytropos install --only memory"))
+    else:
+        out.append(CheckResult("ok", "Holographic is the memory provider"))
+    model, url = store.get("embedding_model"), str(store.get("embedding_url") or "")
+    if str(store.get("embeddings", "off")).lower() in ("on", "true", "yes", "1") and model:
+        status, tags = ctx.http_get(f"{guard.ollama_root(url)}/api/tags", {})
+        try:
+            names = {m.get("name") for m in json.loads(tags or b"{}").get("models") or []}
+        except (ValueError, AttributeError):
+            names = set()
+        if status <= 0:
+            out.append(CheckResult("warn", f"the embedding endpoint does not answer at {shown_url(url)}, so "
+                                           "Holographic finds facts by their words only"))
+        elif not _answers_as_ollama(ctx, url):  # another kind of endpoint: its models are not the doctor's to list
+            out.append(CheckResult("info", f"Holographic's embeddings come from {shown_url(url)}, which is not Ollama"))
+        elif model not in names:
+            out.append(CheckResult("warn", f"the embedding model {model} is not in Ollama",
+                                   fix=f"ollama pull {model}"))
+        else:
+            out.append(CheckResult("ok", f"embedding model {model} is in Ollama"))
+    vault_dir = (((data.get("plugins") or {}).get("entries") or {}).get("polytropos") or {}).get("settings", {}) \
+        if isinstance(data.get("plugins"), dict) else {}
+    folder = vault_dir.get("vault") if isinstance(vault_dir, dict) else None
+    if folder:
+        out.append(CheckResult("ok", f"notes folder {folder}") if Path(folder).is_dir() else
+                   CheckResult("warn", f"the notes folder {folder} is gone", fix="hermes polytropos install "
+                                                                                 "--only memory --vault <folder>"))
+    return out
+
+
 CHECKS = (check_hermes, check_plugins, check_freellmapi, check_node, check_router, check_old_router_section,
           check_programs, check_canary, check_fit, check_key_files, check_profiles, check_ponytail, check_superpowers,
-          check_sleep)
+          check_sleep, check_memory)
 
 
 def run_checks(ctx: DoctorContext) -> list[CheckResult]:

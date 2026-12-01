@@ -7,7 +7,7 @@
 name: polytropos
 description: Model routing, FreeLLMAPI and token savings for Hermes Agent
 author: Lil-Clanky
-version: 0.3.2
+version: 0.4.0
 plugins:
   - repo: Lil-Clanky/polytropos
     ref: 385ad3cf0f25839219b2a735bf9f5fbc00be21b0
