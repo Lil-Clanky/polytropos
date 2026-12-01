@@ -398,7 +398,9 @@
         d.rows.forEach(function (r) { seen.current.add(keyOf(r)); });
         setRows(function (old) {  // by key, never by time: times can be out of order, equal, or step back
           const top = new Set(d.rows.map(keyOf));
-          return d.rows.length ? d.rows.concat(old.filter(function (r) { return !top.has(keyOf(r)); })) : [];
+          const below = old.filter(function (r) { return !top.has(keyOf(r)); });
+          // no row in common: more came in than one poll returns, as while the tab was hidden, so start again at the top
+          return below.length < old.length ? d.rows.concat(below) : d.rows;
         });
         setMore(function (m) { return m || d.more; });
       }, function (e) { setError(message(e)); });
@@ -452,7 +454,7 @@
           })))) : h(Empty, null, "No requests in this filter yet."),
       more ? h("div", { className: "poly-more" }, h(Button, { onClick: older }, "Show older requests")) : null);
   }
-  function keyOf(r) { return r.time + ":" + (r.turn || "") + ":" + (r.slot || r.error || ""); }
+  function keyOf(r) { return r.time + ":" + (r.turn || "") + ":" + (r.slot || r.error || "") + ":" + (r.duration_ms || 0); }
 
   function Models() {
     const m = usePoll("/models", 30000);
