@@ -43,8 +43,8 @@ def stores(home: Path, config: dict) -> list[Path]:
 
 def names(home: Path, found: list[Path]) -> list[str]:
     """The stores as the view lists them: a path in the profile relative to it. The view and forget name a store by
-    this, never by its place in the list, which a new chat's store shifts."""
-    return [str(p.relative_to(home)) if p.is_relative_to(home) else str(p) for p in found]
+    this, never by its place in the list, which a new chat's store shifts. Forward slashes on every system."""
+    return [p.relative_to(home).as_posix() if p.is_relative_to(home) else str(p) for p in found]
 
 
 def _setting(config: dict, key: str, default, kind):
