@@ -1,0 +1,458 @@
+"""A Hermes dashboard with the Polytropos tab and made-up data, to try the tab on this machine.
+
+    python scripts/dashboard_demo.py --hermes PATH_TO_HERMES [--root .sandbox/dashboard] [--port 9200]
+
+It starts two stand-in servers that play FreeLLMAPI and Ollama, builds a sandbox Hermes home with the pack's plugins
+linked from this checkout (edits to the tab's JavaScript and CSS show after a browser reload; Python edits need a
+restart of this script), writes a week of made-up router traces, and starts `hermes dashboard`. Every --every seconds
+it sends a real turn through Hermes and the router to the stand-ins, so the routing log moves. Nothing reaches the
+machine's own Hermes home, FreeLLMAPI or Ollama: the sandbox has its own HOME and HERMES_HOME. Ctrl+C stops it all.
+"""
+
+import argparse
+import hashlib
+import itertools
+import json
+import os
+import random
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hermes_sandbox import REPO, run_oneshot, sandbox_env  # noqa: E402
+
+PROVIDERS = ["groq", "cerebras", "google", "mistral", "openrouter"]
+ROUTED = ["groq/llama-3.3-70b-versatile", "cerebras/qwen-3-235b-a22b", "google/gemini-2.5-flash",
+          "mistral/mistral-small-latest"]
+LOCAL_MODELS = {  # name: (size in bytes, parameter size, family)
+    "llama3.2:3b": (2_019_393_189, "3.2B", "llama"), "qwen3:4b": (2_620_788_260, "4.0B", "qwen3"),
+    "gemma3:1b": (815_319_791, "1.0B", "gemma3"), "nomic-embed-text:latest": (274_302_450, "137M", "nomic-bert")}
+CLASSIFY = re.compile(r"code|debug|plan|refactor|research|write|analy", re.I)
+PROMPTS = ["hi, how are you today?", "what time is it in Tokyo?", "write a small python function that adds numbers",
+           "plan a three-day trip to Lisbon", "thanks!", "debug this: list index out of range",
+           "remind me what we talked about", "research the best e-bike for city use"]
+
+
+# --- the stand-ins
+
+class StandIns:
+    """FreeLLMAPI and Ollama as far as the router and the tab ask them. Every request is kept in ``seen``."""
+
+    def __init__(self, freellmapi_port: int, ollama_port: int):
+        self.seen: list[dict] = []
+        self.used = {p: random.randint(40, 400) for p in PROVIDERS}
+        self.used["openrouter"] = 186  # one pool nearly used up, so the tab shows what LOW looks like
+        self.models = dict(LOCAL_MODELS)
+        self.calls = itertools.count()
+        self.servers = [self._server(freellmapi_port, "freellmapi"), self._server(ollama_port, "ollama")]
+
+    def _server(self, port: int, role: str) -> ThreadingHTTPServer:
+        server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+        server.daemon_threads = True
+        server.role, server.stand_ins = role, self
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server
+
+    def stop(self) -> None:
+        for server in self.servers:
+            server.shutdown()
+            server.server_close()
+
+    def quota(self) -> dict:
+        now = time.time()
+        pools = []
+        for platform, limit in zip(PROVIDERS, (14_400, 1_000, 1_500, 2_000, 200)):
+            used = min(limit, self.used[platform])
+            remaining = limit - used
+            pools.append({"platform": platform, "pool": f"{platform}::account", "used": used, "remaining": remaining,
+                          "limit": limit, "remaining_pct": round(100 * remaining / limit),
+                          "reset_at": time.strftime("%Y-%m-%dT23:59:59Z", time.gmtime(now)),
+                          "low_balance": remaining / limit < 0.1 or remaining <= 20,
+                          "seconds_until_reset": int(86400 - now % 86400),
+                          "rate_per_min": round(random.uniform(0.2, 3.5), 2),
+                          "estimated_exhaustion_at": None})
+        pools.sort(key=lambda p: not p["low_balance"])
+        return {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+                "low_balance_threshold": {"pct": 0.1, "absolute": 20, "absolute_min_limit": 200}, "pools": pools}
+
+
+class _Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, status: int, body, headers: dict | None = None, kind: str = "application/json") -> None:
+        data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        role, si, path = self.server.role, self.server.stand_ins, self.path.split("?")[0].rstrip("/")
+        if role == "freellmapi":
+            if path == "/livez":
+                return self._send(200, {"status": "ok", "version": "0.16.36", "uptime_s": 4242,
+                                        "stored_keys_decryptable": True})
+            if path == "/readyz":
+                return self._send(200, {"status": "ok", "ready_upstreams": 4})
+            if path == "/v1/models":
+                rows = [{"id": "auto", "object": "model", "available": True},
+                        {"id": "fusion", "object": "model", "available": True}]
+                rows += [{"id": m, "object": "model", "execution_status": "ready"} for m in ROUTED]
+                rows += [{"id": "openrouter/deepseek-r1:free", "object": "model", "execution_status": "needsKey"},
+                         {"id": "cerebras/llama-4-scout", "object": "model", "execution_status": "exhausted"}]
+                return self._send(200, {"object": "list", "data": rows})
+            if path == "/v1/providers":
+                providers = [{"platform": "groq", "name": "Groq", "status": "healthy", "keys": 2,
+                              "requests_remaining_pct": 72},
+                             {"platform": "cerebras", "name": "Cerebras", "status": "rate_limited", "keys": 1,
+                              "resume_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 900))},
+                             {"platform": "google", "name": "Google AI Studio", "status": "healthy", "keys": 1},
+                             {"platform": "mistral", "name": "Mistral", "status": "healthy", "keys": 1},
+                             {"platform": "openrouter", "name": "OpenRouter", "status": "invalid", "keys": 1,
+                              "last_error": "401 from the provider"}]
+                return self._send(200, {"providers": providers,
+                                        "counts": {"healthy": 3, "rate_limited": 1, "invalid": 1, "unknown": 0}})
+            if path == "/v1/quota-forecast":
+                return self._send(200, si.quota())
+            if path == "/keys":
+                return self._send(200, "<h1>FreeLLMAPI stand-in</h1><p>Here you would add a provider key.</p>",
+                                  kind="text/html")
+        if role == "ollama":
+            if path == "/api/version":
+                return self._send(200, {"version": "0.12.6"})
+            if path == "/api/tags":
+                return self._send(200, {"models": [
+                    {"name": n, "model": n, "size": s, "details": {"parameter_size": p, "family": f,
+                                                                   "quantization_level": "Q4_K_M"}}
+                    for n, (s, p, f) in si.models.items()]})
+            if path == "/api/ps":
+                return self._send(200, {"models": [{"name": "llama3.2:3b", "model": "llama3.2:3b",
+                                                    "size": 2_900_000_000, "size_vram": 0}]})
+        self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        role, si, path = self.server.role, self.server.stand_ins, self.path.split("?")[0].rstrip("/")
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        si.seen.append({"role": role, "path": path, "body": body, "auth": self.headers.get("Authorization")})
+        del si.seen[:-200]
+        if path == "/v1/chat/completions":
+            return self._chat(body)
+        if role == "ollama":
+            if path == "/api/show":
+                return self._send(200, {"model_info": {"llama.block_count": 28, "llama.attention.head_count_kv": 8,
+                                                       "llama.embedding_length": 3072,
+                                                       "llama.attention.head_count": 24}})
+            if path == "/api/pull":
+                si.models.setdefault(_tagged(body.get("model") or body.get("name")), (274_302_450, "137M", "bert"))
+                return self._send(200, {"status": "success"})
+            if path == "/api/delete" or path == "/api/generate":
+                return self._send(200, {})
+            if path == "/v1/embeddings":
+                texts = body.get("input") if isinstance(body.get("input"), list) else [body.get("input") or ""]
+                return self._send(200, {"object": "list", "data": [
+                    {"object": "embedding", "index": i, "embedding": _vector(str(t))} for i, t in enumerate(texts)]})
+        self._send(404, {"error": "not found"})
+
+    def do_DELETE(self):
+        self._send(200, {})
+
+    def _chat(self, body: dict) -> None:
+        role, si = self.server.role, self.server.stand_ins
+        messages = body.get("messages") or []
+        system = str((messages[0] or {}).get("content") or "") if messages else ""
+        last = next((m for m in reversed(messages) if m.get("role") == "user"), {})
+        text = last.get("content") if isinstance(last.get("content"), str) else ""
+        headers = {}
+        if system.startswith("You are a model-routing classifier"):
+            answer = "complex" if CLASSIFY.search(text) else "simple"
+        else:
+            n = next(si.calls)
+            if role == "ollama" and n % 5 == 4:  # now and then the local model fails, and the router falls back
+                return self._send(500, {"error": {"message": "stand-in: model runner crashed"}})
+            answer = ("[demo stand-in] A short answer from the local model." if role == "ollama"
+                      else "[demo stand-in] A short answer from a free cloud model.")
+        if role == "freellmapi":
+            via = ROUTED[next(si.calls) % len(ROUTED)]
+            headers["X-Routed-Via"] = via
+            si.used[via.partition("/")[0]] += 1
+        usage = {"prompt_tokens": max(1, len(json.dumps(messages)) // 4), "completion_tokens": len(answer) // 4}
+        usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
+        model = body.get("model") or "auto"
+        if not body.get("stream"):
+            return self._send(200, {"id": "demo", "object": "chat.completion", "created": int(time.time()),
+                                    "model": model, "usage": usage, "choices": [
+                                        {"index": 0, "finish_reason": "stop",
+                                         "message": {"role": "assistant", "content": answer}}]}, headers)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Transfer-Encoding", "chunked")
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.end_headers()
+
+        def send(payload: dict | str) -> None:
+            data = ("data: " + (payload if isinstance(payload, str) else json.dumps(payload)) + "\n\n").encode()
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
+
+        def chunk(delta: dict, finish=None) -> dict:
+            return {"id": "demo", "object": "chat.completion.chunk", "created": int(time.time()), "model": model,
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+        send(chunk({"role": "assistant", "content": ""}))
+        for word in re.findall(r"\S+\s*", answer):
+            send(chunk({"content": word}))
+        send(chunk({}, "stop"))
+        if (body.get("stream_options") or {}).get("include_usage"):
+            send({"id": "demo", "object": "chat.completion.chunk", "created": int(time.time()), "model": model,
+                  "choices": [], "usage": usage})
+        send("[DONE]")
+        self.wfile.write(b"0\r\n\r\n")
+        self.wfile.flush()
+
+
+def _tagged(name) -> str:
+    name = str(name or "")
+    return name if ":" in name else f"{name}:latest"
+
+
+def _vector(text: str) -> list[float]:
+    seed = hashlib.sha256(text.encode()).digest()
+    return [((seed[i % 32] + i) % 97) / 97 - 0.5 for i in range(64)]
+
+
+# --- the sandbox home
+
+def router_settings(freellmapi: str, ollama: str) -> dict:
+    return {"upstreams": {"freellmapi": {"base_url": f"{freellmapi}/v1", "api_key_env": "FREELLMAPI_API_KEY"},
+                          "ollama": {"base_url": f"{ollama}/v1", "local": True, "runtime": "ollama",
+                                     "context_window": 32768}},
+            "routes": {"simple": ["ollama/llama3.2:3b", "freellmapi/auto"], "complex": ["freellmapi/auto"]},
+            "classifier": "freellmapi/auto", "default_route": "complex", "channel_hints": {"whatsapp": "simple"},
+            "save_traces": True}
+
+
+def pack_ref(repo: str) -> str | None:
+    pack = yaml.safe_load((REPO / "hermes-pack.yaml").read_text())
+    return next((p.get("ref") for p in pack.get("plugins") or [] if p.get("repo") == repo), None)
+
+
+def polymetis(root: Path) -> Path | None:
+    """Polymetis at the pack's pin, cloned once into the sandbox; None when that fails, as offline."""
+    folder = root / "src" / "polymetis"
+    ref = pack_ref("Lil-Clanky/polymetis")
+    if not (folder / "plugin.yaml").is_file():
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        done = subprocess.run(["git", "clone", "-q", "https://github.com/Lil-Clanky/polymetis", str(folder)],
+                              capture_output=True, text=True)
+        if done.returncode:
+            print(f"Polymetis was not cloned, so the Skills view stays empty: {done.stderr.strip()[:200]}")
+            return None
+    if ref:
+        subprocess.run(["git", "-C", str(folder), "-c", "advice.detachedHead=false", "checkout", "-q", ref],
+                       capture_output=True)
+    return folder
+
+
+def make_home(root: Path, freellmapi: str, ollama: str) -> Path:
+    """The sandbox home with the plugins linked from this checkout, so the tab's files are the ones you edit."""
+    home = root / "hermes"
+    (home / "plugins").mkdir(parents=True, exist_ok=True)
+    (root / "home").mkdir(exist_ok=True)
+    links = {"polytropos": REPO / "plugins" / "polytropos", "polytropos_router": REPO / "plugins" / "polytropos_router"}
+    if (pm := polymetis(root)) is not None:
+        links["polymetis"] = pm
+    for name, target in links.items():
+        link = home / "plugins" / name
+        if link.is_symlink() or link.exists():
+            if link.is_symlink():
+                link.unlink()
+            else:
+                continue  # a real folder someone put there stays
+        link.symlink_to(target, target_is_directory=True)
+    enabled = ["polytropos"] + (["polymetis"] if "polymetis" in links else [])
+    config = {"model": {"provider": "polytropos-router", "default": "auto"},
+              "plugins": {"enabled": enabled, "entries": {
+                  "polytropos-router": router_settings(freellmapi, ollama),
+                  "polytropos": {"settings": {"awake": False}},
+                  "polymetis": {"settings": {"log": True}}}},
+              "updates": {"check": False}}
+    path = home / "config.yaml"
+    if path.is_file():  # keep what the tab's settings changed; refresh only the stand-ins' addresses
+        old = yaml.safe_load(path.read_text()) or {}
+        old.setdefault("plugins", {}).setdefault("entries", {}).setdefault("polytropos-router", {})
+        old["plugins"]["entries"]["polytropos-router"]["upstreams"] = router_settings(freellmapi, ollama)["upstreams"]
+        config = old
+    path.write_text(yaml.safe_dump(config, sort_keys=False))
+    (home / ".env").write_text("FREELLMAPI_API_KEY=sandbox-fake-key\n")
+    return home
+
+
+# --- made-up history
+
+def seed_traces(path: Path, profile: str, now: float, days: int = 7) -> None:
+    """A week of router traces that look like a 16 GB laptop with llama3.2:3b and FreeLLMAPI. Written once."""
+    if path.exists():
+        return
+    rng = random.Random(7)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines, t = [], now - days * 86400
+    while True:
+        t += rng.expovariate(1 / (240 if (now - t) > 86400 else 150))
+        if t >= now - 60:
+            break
+        hour = time.localtime(t).tm_hour
+        if hour < 7 and rng.random() < 0.85:
+            continue  # the nights are quiet
+        session = f"s-{int(t // 1800)}"
+        whatsapp = rng.random() < 0.18
+        tier = "simple" if whatsapp or rng.random() < 0.45 else "complex"
+        reason = "hint:whatsapp" if whatsapp else ("classifier" if rng.random() < 0.93 else "classifier_error")
+        record = {"time": round(t, 3), "v": "0.4.0", "profile": profile, "session": session,
+                  "platform": "whatsapp" if whatsapp else rng.choice(["cli", "cli", "desktop", "tui"]),
+                  "turn": f"t-{int(t)}", "tier": tier, "reason": reason, "slot": None, "served_by": None,
+                  "retried": False, "fell_back_from": [], "failed": [], "skipped": [], "memory_mode": "strip",
+                  "duration_ms": 0}
+        need = rng.choice([1_200, 3_500, 9_000, 19_000, 24_000, 41_000])
+        local = tier == "simple" and need <= 32_768 and rng.random() < 0.8
+        if tier == "simple" and not local:
+            why = "window" if need > 32_768 else rng.choice(["guard", "fit", "window"])
+            record["skipped"].append({"slot": "ollama/llama3.2:3b", "why": why,
+                                      **({"need": need, "window": 32_768} if why == "window" else {})})
+        if local and rng.random() < 0.08:
+            record["failed"].append({"slot": "ollama/llama3.2:3b", "why": "HTTP 500"})
+            record["fell_back_from"].append("ollama/llama3.2:3b")
+            local = False
+        if rng.random() < 0.012:
+            record.update(error="UpstreamDown", failed=[{"slot": "freellmapi/auto", "why": "connection refused"}] * 2)
+        elif local:
+            record.update(slot="ollama/llama3.2:3b", usage={"in": need // 3, "out": rng.randint(20, 400)})
+        else:
+            if rng.random() < 0.06:
+                record["failed"].append({"slot": "freellmapi/auto", "why": "HTTP 429"})
+            record.update(slot="freellmapi/auto", served_by=rng.choice(ROUTED),
+                          usage={"in": need, "out": rng.randint(40, 900)})
+            if rng.random() < 0.3:
+                record["memory"] = "stripped"
+        if reason == "classifier":
+            record["classifier_ms"] = rng.randint(380, 1400)
+        record["tokens_est"] = need
+        record["duration_ms"] = rng.randint(900, 4000) if local else rng.randint(1200, 9000)
+        lines.append(json.dumps(record))
+    path.write_text("\n".join(lines) + "\n")
+    path.chmod(0o600)
+
+
+def seed_polymetis(home: Path, now: float) -> bool:
+    """Three weeks of Polymetis choices in its older log file, once its data folder exists."""
+    folders = sorted(home.glob("plugin-data/agent-plugin-polymetis-*"))
+    if not folders or (folders[-1] / "decisions.jsonl.1").exists():
+        return bool(folders)
+    rng = random.Random(11)
+    index = [s.get("name") for f in folders[-1].glob("index-*.json")
+             for s in json.loads(f.read_text()) if isinstance(s, dict)] or ["plan", "github-pr-workflow", "pdf"]
+    lines, t = [], now - 21 * 86400
+    while t < now - 3600:
+        t += rng.expovariate(1 / 1500)
+        level = rng.choice(["none", "none", "lean", "lean", "lean", "full"])
+        candidates = [[s, round(rng.uniform(2, 14), 1)] for s in rng.sample(index, min(4, len(index)))]
+        tip = [candidates[0][0]] if level == "lean" and candidates and candidates[0][1] > 5 else []
+        used = tip if tip and rng.random() < 0.55 else []
+        lines.append(json.dumps({
+            "time": t, "session": f"x{int(t // 3600)}", "chat": f"c{int(t // 3600) % 40:02d}",
+            "turn": rng.randint(1, 9), "platform": rng.choice(["cli", "whatsapp", "desktop"]),
+            "provider": "polytropos-router", "model": "auto", "answered_by": [rng.choice(ROUTED)],
+            "level": level, "level_reason": "match" if level == "lean" else "no_match",
+            "arm": "normal", "apply": [], "offered_skills": len(index), "offered_tools": 24,
+            "candidates": candidates[:5], "tip": tip, "tip_given": False, "local": None, "chosen": tip,
+            "used_skills": used, "used_tools": {"terminal": rng.randint(0, 3)}, "tool_errors": 0, "api_calls": 2,
+            "tokens_in": rng.randint(9000, 30000), "tokens_out": rng.randint(100, 900),
+            "duration_ms": rng.randint(2000, 20000), "outcome": "completed", "correction": False, "repeat": False}))
+    (folders[-1] / "decisions.jsonl.1").write_text("\n".join(lines) + "\n")
+    return True
+
+
+# --- running it
+
+def wrapper(root: Path, hermes: Path) -> Path:
+    """A `hermes` on the sandbox's PATH, for the commands the tab starts, such as the doctor."""
+    folder = root / "bin"
+    folder.mkdir(exist_ok=True)
+    script = folder / "hermes"
+    script.write_text(f'#!/bin/sh\nexec "{hermes}" "$@"\n')
+    script.chmod(0o755)
+    return folder
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--hermes", type=Path, required=True, help="the hermes command to run")
+    parser.add_argument("--root", type=Path, default=REPO / ".sandbox" / "dashboard")
+    parser.add_argument("--port", type=int, default=9200)
+    parser.add_argument("--every", type=float, default=30, help="seconds between real turns; 0 for none")
+    args = parser.parse_args()
+    root = args.root.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    stand_ins = StandIns(args.port + 10, args.port + 11)
+    home = make_home(root, f"http://127.0.0.1:{args.port + 10}", f"http://127.0.0.1:{args.port + 11}")
+    env = sandbox_env(home)
+    env["PATH"] = f"{wrapper(root, args.hermes.resolve())}{os.pathsep}{env.get('PATH', '')}"
+    seed_traces(Path(env["HOME"]) / ".local" / "state" / "polytropos" / "router-traces.jsonl", str(home), time.time())
+    (root / "logs").mkdir(exist_ok=True)
+    log = open(root / "logs" / "dashboard.log", "ab")
+    dashboard = subprocess.Popen([str(args.hermes), "dashboard", "--isolated", "--no-open", "--port", str(args.port)],
+                                 env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 start_new_session=True)
+    stop = threading.Event()
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    print(f"Sandbox home: {home}\nFreeLLMAPI stand-in: http://127.0.0.1:{args.port + 10}  "
+          f"Ollama stand-in: http://127.0.0.1:{args.port + 11}\n"
+          f"Dashboard (when it says ready in {root / 'logs' / 'dashboard.log'}): "
+          f"http://localhost:{args.port}/polytropos", flush=True)
+
+    def traffic() -> None:  # a real turn now and then, on its own thread so that a stop never waits for one
+        prompts, seeded = itertools.cycle(PROMPTS), False
+        while not stop.wait(args.every):
+            prompt = next(prompts)
+            try:
+                done = run_oneshot(home, prompt, provider="polytropos-router", model="auto", hermes=args.hermes,
+                                   env=env, timeout_s=300)
+                print(f"turn: {prompt!r} -> exit {done.returncode}", flush=True)
+            except Exception as error:  # a slow or broken turn must not end the demo
+                print(f"turn: {prompt!r} -> {type(error).__name__}", flush=True)
+            seeded = seeded or seed_polymetis(home, time.time())
+
+    if args.every:
+        threading.Thread(target=traffic, daemon=True).start()
+    try:
+        while not stop.wait(1):
+            if dashboard.poll() is not None:
+                print(f"The dashboard stopped with exit code {dashboard.returncode}; see the log.")
+                return 1
+    finally:
+        os.killpg(dashboard.pid, signal.SIGTERM)
+        try:
+            dashboard.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            os.killpg(dashboard.pid, signal.SIGKILL)
+        stand_ins.stop()
+        log.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

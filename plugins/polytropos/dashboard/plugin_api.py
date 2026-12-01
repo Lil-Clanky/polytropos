@@ -1,0 +1,209 @@
+"""The API of the Polytropos tab in Hermes's web dashboard, under /api/plugins/polytropos/ behind the dashboard's login.
+
+Hermes imports this file on its own, without a package, so it loads the polytropos package from the folder above.
+Every route works on the profile of the request: Hermes binds it, with its secret scope, before the handler runs.
+The handlers are plain functions, so Hermes runs them on its thread pool: they read files and ask local APIs."""
+
+import importlib
+import importlib.util
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, Body, HTTPException, Query
+
+_PACKAGE = Path(__file__).resolve().parent.parent
+_NAME = "polytropos_dashboard"
+
+
+def _load():
+    for name in ("hermes_plugins.polytropos", _NAME):  # Hermes's own copy when this process loaded the plugin
+        if name in sys.modules:
+            return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(_NAME, _PACKAGE / "__init__.py",
+                                                  submodule_search_locations=[str(_PACKAGE)])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[_NAME] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(_NAME, None)
+        raise
+    return module
+
+
+_pkg = _load()
+_pkg._stub_router()  # the router's settings parser, without registering the router a second time
+board = importlib.import_module(_pkg.__name__ + ".board")
+settings = importlib.import_module(_pkg.__name__ + ".settings")
+state = importlib.import_module(_pkg.__name__ + ".state")
+router = APIRouter()
+_jobs: dict[str, subprocess.Popen] = {}  # profile -> its running doctor
+_jobs_lock = threading.Lock()
+_own_lock = threading.RLock()
+
+
+def _config_lock():
+    """The lock Hermes's own dashboard holds while it changes config.yaml, else a lock of this plugin's own."""
+    try:
+        lock = getattr(importlib.import_module("hermes_cli.config_backend"), "CONFIG_MUTATION_LOCK", None)
+    except Exception:  # not in this Hermes
+        lock = None
+    return lock or _own_lock
+
+
+def _home() -> Path:
+    from hermes_constants import get_hermes_home  # the request's profile
+    return Path(get_hermes_home())
+
+
+def _key() -> str | None:
+    try:
+        from agent.secret_scope import get_secret
+        return get_secret("FREELLMAPI_API_KEY") or None
+    except Exception:  # no key, or no secret scope: the views say so
+        return None
+
+
+def _hermes_version() -> str | None:
+    try:  # what `hermes --version` prints; __version__ is 0.0.0 in a source checkout
+        from hermes_cli.version_info import get_version_info
+        return str(get_version_info().derived_version)
+    except Exception:
+        try:
+            import hermes_cli
+            version = str(hermes_cli.__version__)
+        except Exception:
+            return None
+        return None if version == "0.0.0" else version
+
+
+@router.get("/status")
+def status():
+    home = _home()
+    return board.cached(("status", str(home)),
+                        lambda: board.status(home, _key(), hermes_version=_hermes_version()))
+
+
+@router.get("/summary")
+def summary(days: int = Query(7, ge=1, le=30)):
+    home = _home()
+    return board.cached(("summary", str(home), days),
+                        lambda: board.summary(board.traces(str(home)), board.router_config(home), time.time(), days))
+
+
+@router.get("/traces")
+def traces(kind: str = Query("all"), before: float | None = None, limit: int = Query(50, ge=1, le=500)):
+    if kind not in board.KINDS:
+        raise HTTPException(status_code=400, detail=f"kind must be one of {', '.join(board.KINDS)}")
+    home = _home()
+    return board.log(board.traces(str(home)), board.router_config(home), kind, before, limit)
+
+
+def models_view(home: Path) -> dict:
+    def make():
+        cfg = board.router_config(home)
+        return {"local": board.local_models(cfg, verdicts=board.matrix_verdicts()),
+                "cloud": board.cloud_models(cfg, _key())}
+    return board.cached(("models", str(home)), make, ttl=60.0)  # the view polls every 30 s; models change seldom
+
+
+@router.get("/models")
+def models():
+    return models_view(_home())
+
+
+@router.get("/quota")
+def quota():
+    home = _home()
+    return board.cached(("quota", str(home)), lambda: board.quota(board.router_config(home), _key()))
+
+
+@router.get("/skills")
+def skills(days: int = Query(30, ge=1, le=90)):
+    return board.skills(_home(), time.time(), days)
+
+
+def _settings_view(home: Path) -> dict:
+    config = board.config(home)
+    models = models_view(home)
+    slots = [f"{m['upstream']}/{m['name']}" for m in models["local"]]
+    slots += [f"freellmapi/{m['id']}" for m in models["cloud"].get("models") or [] if m.get("id")]
+    skills = board.skills(home, time.time())
+    return settings.view(config, models=slots, polymetis_skills=board.index_names(board.polymetis_dir(home)),
+                         polymetis_installed=skills["installed"], memory_provider=board.dig(config, "memory.provider"))
+
+
+@router.get("/settings")
+def get_settings():
+    _pkg._stub_router()  # a router installed after the dashboard started
+    return _settings_view(_home())
+
+
+@router.put("/settings/{section}")
+def put_settings(section: str, values: dict = Body(...)):
+    """Check a section's new values and write the ones that changed into the profile's config.yaml, as Hermes's own
+    dashboard writes it. Polytropos's own keys are recorded as config.yaml held them, so uninstall can put them back."""
+    from hermes_cli.config import load_config, save_config
+    _pkg._stub_router()
+    home = _home()
+    with _config_lock():
+        raw, config = board.config(home), load_config()  # load_config fills in defaults and ${VAR}s
+        try:
+            planned = settings.changes(section, config, values)
+        except settings.Invalid as error:
+            raise HTTPException(status_code=400, detail={"field": error.field, "message": str(error)})
+        for key, _, new in planned:
+            settings.put(config, key, new)
+        if planned:
+            save_config(config)
+        record = [(key, settings.dig(raw, key), new) for key, _, new in planned if settings.recorded(key)]
+        if record:  # shortcut: one dashboard process at a time; setup running in a terminal meanwhile can lose one
+            saved = state.load_state()
+            for key, old, new in record:
+                state.record_config_change(saved, str(home), key, old, new)
+            state.save_state(saved)
+    board.forget(("status", str(home)), ("models", str(home)), ("summary", str(home), 7))  # show the change now
+    return {"saved": [key for key, _, _ in planned], "view": _settings_view(home)}
+
+
+def _doctor_command() -> list[str]:
+    """`hermes polytropos doctor` with the Hermes that runs this dashboard, started as Hermes starts its own."""
+    args = ["polytropos", "doctor"]
+    try:
+        import hermes_cli
+        from hermes_cli._launchers import runtime_command
+        return runtime_command(Path(hermes_cli.__file__).resolve().parent.parent, args)
+    except Exception:  # a Hermes without it: its own interpreter and module
+        return [sys.executable, "-m", "hermes_cli.main", *args]
+
+
+@router.get("/doctor")
+def doctor():
+    home = _home()
+    with _jobs_lock:
+        job = _jobs.get(str(home))
+        running = job is not None and job.poll() is None
+        code = None if job is None or running else job.returncode
+    return {"running": running, "exit_code": code, "last": board.last_doctor(home)}
+
+
+@router.post("/doctor")
+def run_doctor():
+    """Run `hermes polytropos doctor` for this profile in its own process, which keeps the profile; it saves its
+    results where GET /doctor reads them. One run per profile at a time."""
+    home = _home()
+    with _jobs_lock:
+        job = _jobs.get(str(home))
+        if job is not None and job.poll() is None:
+            raise HTTPException(status_code=409, detail="The doctor is already running for this profile")
+        try:
+            _jobs[str(home)] = subprocess.Popen(
+                _doctor_command(), env={**os.environ, "HERMES_HOME": str(home)},
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as error:
+            raise HTTPException(status_code=500, detail=f"The doctor could not start: {type(error).__name__}")
+    return {"running": True}

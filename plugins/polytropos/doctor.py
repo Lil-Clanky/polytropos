@@ -14,6 +14,7 @@ from ._shared import canary, guard
 from .freellm import PORT, FreeLLM, api_key
 from .programs import installed_version, is_current, programs
 from .services import ServiceManager
+from .settings import shown_url
 from .state import load_state
 
 try:
@@ -185,8 +186,8 @@ def check_router(ctx: DoctorContext) -> list[CheckResult]:
     notes = []
     for up in cfg.upstreams.values():
         status, _ = ctx.http_get(up.base_url.rstrip("/") + "/models", {})
-        if status <= 0:
-            results.append(CheckResult("warn", f"upstream {up.name} does not answer on {up.base_url}/models"))
+        if status <= 0:  # the tab shows this line too: without the URL's user, password or query
+            results.append(CheckResult("warn", f"upstream {up.name} does not answer on {shown_url(up.base_url)}/models"))
         elif up.local and not _answers_as_ollama(ctx, up.base_url):
             notes.append(CheckResult("info", f"local upstream {up.name} does not answer as Ollama",
                                      "the fit check covers Ollama only, so this upstream gets the memory, swap and "

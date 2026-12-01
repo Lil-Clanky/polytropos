@@ -7,3 +7,15 @@ author: Lil-Clanky
 manifest_version: 2
 api_version: 1
 provides_hooks: [pre_llm_call, pre_api_request, post_llm_call, on_session_end]
+# A form in Hermes's desktop app and TUI plugin settings; the web dashboard's Polytropos tab has every setting.
+config_schema:
+  guard_hook:
+    type: bool
+    label: Pause local turns under memory pressure
+    description: Before a turn on a local model, check memory and pause the turn when the machine could freeze.
+    default: true
+  awake:
+    type: bool
+    label: Keep the machine awake during a turn
+    description: Hold off sleep while a turn runs, for two hours at most.
+    default: true
