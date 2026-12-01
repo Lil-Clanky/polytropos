@@ -160,7 +160,7 @@ Hermes's Analytics page gets a card with the split between local and cloud, whic
 - **Search by meaning.** When the router has a local Ollama, install pulls the embedding model `nomic-embed-text:v1.5`, about 274 MB, and points Holographic at it, without a key. Without a local Ollama, Holographic finds facts by their words. A new embedding model means Holographic has to embed every fact again.
 - **Notes.** Install asks for a folder of Markdown notes, such as an Obsidian vault, or takes it with `--vault FOLDER`. qmd indexes it in an index of this profile, with its keyword search only, so none of qmd's models load. The agent then gets the tools `notes_search` and `notes_read`. Hermes lists plugin tools behind its tool search, so a model finds them with `tool_search` and calls them with `tool_call`.
 
-Recalled facts and what these tools return go to local models only, also through Hermes's tool search, unless you set `memory_to_cloud: allow`. Holographic reads its database for every recall, so a fact you forget in the dashboard stops coming back from the next turn. Copies in earlier sessions stay.
+Requests to cloud models leave out recalled facts and what these tools return, also through Hermes's tool search, unless you set `memory_to_cloud: allow`. [What stays on this machine](#what-stays-on-this-machine) names the cases where memory can still reach a cloud model, such as a context compression. Holographic reads its database for every recall, so a fact you forget in the dashboard stops coming back from the next turn. Copies in earlier sessions stay.
 
 ## What the doctor checks
 
@@ -212,7 +212,7 @@ Some things stay.
 - The `FREELLMAPI_API_KEY` line that `hermes config set` wrote to the profile's `.env`.
 - The changes that FreeLLMAPI's `setup-opencode` made for OpenCode. It added the `freellmapi` provider and a default model to `~/.config/opencode/opencode.json`, and stored FreeLLMAPI's key under `freellmapi` in `~/.local/share/opencode/auth.json`. Uninstall prints both paths, and you change them by hand.
 - Polytropos's own files in `~/.local/state/polytropos`, `~/.cache/polytropos` and `~/.local/share/polytropos/canary`. On Windows these are all in `%LOCALAPPDATA%\polytropos`.
-- Holographic's facts in `memory_store.db` in the profile, and qmd's index of your notes in `~/.cache/qmd/`. Uninstall removes Holographic and the notes collection and prints where these files are. It asks before it deletes the embedding model from Ollama.
+- Holographic's facts, by default in `memory_store.db` in the profile, and your notes folder. Uninstall removes Holographic and takes your notes out of qmd's index, prints where the facts are, and asks before it deletes the embedding model from Ollama.
 
 ## What Polytropos runs and changes
 

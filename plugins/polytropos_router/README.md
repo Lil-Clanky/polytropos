@@ -20,7 +20,7 @@ Hermes needs `FREELLMAPI_API_KEY` for every turn on the router, also when all ro
 
 - Each turn goes to the models on its routes. By default those are FreeLLMAPI and Ollama on this machine. You can add any other OpenAI-compatible URL.
 - The classifier sends at most 2,000 characters of the last user message, without recalled memory, to the classifier model, which is FreeLLMAPI's `auto` model by default. It does so also when the turn then runs on a local model.
-- Stored memories stay out of requests to cloud models unless you set `memory_to_cloud: allow`: Hermes's recall blocks, what a memory provider adds before a compression, and the calls and results of Holographic's `fact_*` tools and obsidian-rag's `vault_*` tools. Hermes's built-in `MEMORY.md` and `USER.md` still go along.
+- Stored memories stay out of requests to cloud models unless you set `memory_to_cloud: allow`: Hermes's recall blocks, what a memory provider adds before a compression, and the calls and results of Holographic's `fact_*` tools, the polytropos plugin's `notes_search` and `notes_read`, and obsidian-rag's `vault_*` tools, also when a model calls one of them through Hermes's tool search (`tool_call`). Hermes's built-in `MEMORY.md` and `USER.md` still go along. Context compression and auxiliary tasks with a provider of their own can still pass memory on; the main reference lists these cases.
 - It asks the Ollama API for its version and for the models in memory.
 - It downloads stack-canary's public test results from raw.githubusercontent.com at most once a day.
 - Traces are on by default. They record the route, the models and the token counts of each request, with Hermes's session id, without message text. `save_traces: false` turns them off.

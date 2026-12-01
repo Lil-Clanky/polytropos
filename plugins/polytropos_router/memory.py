@@ -77,7 +77,8 @@ def _memory_call(call: Any) -> bool:
         return True
     if name != BRIDGE or not isinstance(args := _json(arguments), dict):
         return False  # arguments that do not parse run nothing: Hermes answers with an error
-    inner = _json(args["calls"]) if "calls" in args else args
+    calls = args.get("calls")
+    inner = args if calls is None else _json(calls)  # "calls": null is Hermes's older single shape too
     inner = [inner] if isinstance(inner, dict) else inner if isinstance(inner, list) else []
     return any(isinstance(entry, dict) and str(entry.get("name") or "").strip() in TOOLS for entry in inner)
 

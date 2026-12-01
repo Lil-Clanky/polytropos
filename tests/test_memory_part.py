@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from polytropos import cli, doctor, vault
-from polytropos.state import State, load_state, save_state
+from polytropos.state import State, config_changes, load_state, record_config_change, save_state
 from test_cli import LOCK, FakeRun, parse
 from test_guard import Fake as FakeOllama
 
@@ -69,6 +69,7 @@ def test_memory_sets_up_holographic_with_embeddings_from_the_local_ollama(tmp_ho
                          "plugins.hermes-memory-store.embedding_url": f"{ollama.url}/v1",
                          "plugins.hermes-memory-store.embedding_model": MODEL,
                          "plugins.hermes-memory-store.embedding_key_env": cli.NO_KEY_VAR}
+    assert list(sets(run))[-1] == cli.EMBEDDINGS_ON  # on only once the local address and the empty key are set
     state = load_state()
     assert state.shared["embedding-model"]["installed_by_us"] is False  # it was there: uninstall never deletes it
     assert {"ran": ["hermes", "plugins", "install", "holographic"],
@@ -122,7 +123,7 @@ def test_a_vault_is_indexed_in_this_profiles_own_qmd_index(tmp_home, monkeypatch
                       cli.Effects(run=run, ask=lambda q: "n")) == 0
     index = vault.index_name(home)
     qmd = [c for c in run.commands() if c[0] == "qmd"]
-    assert qmd == [["qmd", "--index", index, "collection", "list"],
+    assert qmd == [["qmd", "--index", index, "collection", "show", "obsidian"],
                    ["qmd", "--index", index, "collection", "add", str(notes.resolve()), "--name", "obsidian",
                     "--mask", "**/*.md"],
                    ["qmd", "--index", index, "update"]]
@@ -148,6 +149,7 @@ def test_uninstall_removes_holographic_and_the_collection_but_keeps_the_facts(tm
     home = tmp_home / ".hermes"
     home.mkdir()
     (home / "config.yaml").write_text("{}\n")
+    (home / "memory_store.db").write_bytes(b"")  # the facts, which stay
     state = State()
     state.profiles[str(home)] = {"integrations": [
         {"ran": ["hermes", "plugins", "install", "holographic"], "added": str(home / "plugins" / "holographic")},
@@ -162,7 +164,8 @@ def test_uninstall_removes_holographic_and_the_collection_but_keeps_the_facts(tm
     assert ["hermes", "plugins", "remove", "holographic"] in run.commands()
     assert ["qmd", "--index", "polytropos-abc", "collection", "remove", "obsidian"] in run.commands()
     out = capsys.readouterr().out
-    assert "memory_store.db" in out and "polytropos-abc.sqlite" in out
+    assert str(home / "memory_store.db") in out and "polytropos-abc.sqlite stays without them" in out
+    assert (home / "memory_store.db").exists()
     assert asked == [f"Delete the embedding model {MODEL} from Ollama? [y/N] "] and "stays in Ollama" in out
 
 
@@ -187,9 +190,13 @@ def test_the_doctor_checks_holographic_and_its_embedding_model(tmp_path):
         "hermes-memory-store": {"embeddings": "on", "embedding_model": MODEL,
                                 "embedding_url": "http://127.0.0.1:11434/v1"}}}))
     tags = json.dumps({"models": [{"name": "llama3.2:3b"}]}).encode()
-    labels = [r.label for r in doctor.check_memory(ctx(tmp_path, lambda url, h: (200, tags)))]
+    ollama = lambda url, h: (200, b'{"version": "0.12.6"}' if url.endswith("/api/version") else tags)  # noqa: E731
+    labels = [r.label for r in doctor.check_memory(ctx(tmp_path, ollama))]
     assert labels == ["memory.provider is holographic, but the Holographic plugin is not installed",
                       f"the embedding model {MODEL} is not in Ollama"]
+    other = lambda url, h: (404, b"not found")  # noqa: E731 - an embeddings server that is not Ollama
+    assert doctor.check_memory(ctx(tmp_path, other))[-1].status == "info"
+    assert "does not answer" in doctor.check_memory(ctx(tmp_path, lambda url, h: (0, b"")))[-1].label
     assert doctor.check_memory in doctor.CHECKS
 
 
@@ -208,10 +215,17 @@ def test_the_notes_tools_search_and_read_through_qmd(monkeypatch):
     found = json.loads(vault.search("idx", "lisbon"))
     assert found == {"results": [{"path": "projects/lisbon.md", "title": "Trip plan",
                                   "excerpt": "# Trip plan\nLisbon in May"}]}
-    assert calls[0] == ["--index", "idx", "search", "lisbon", "-c", "obsidian", "-n", "8", "--json"]
+    assert calls[0] == ["--index", "idx", "search", "-c", "obsidian", "-n", "8", "--json", "--", "lisbon"]
+    vault.search("idx", "-n")  # a query that looks like an option stays a query
+    assert calls[-1][-2:] == ["--", "-n"]
     note = json.loads(vault.read("idx", "projects/lisbon.md"))
     assert note == {"path": "projects/lisbon.md", "text": "# Trip plan\nLisbon", "cut": False}
-    assert "error" in json.loads(vault.read("idx", "../../etc/passwd"))
+    assert calls[-1] == ["--index", "idx", "get", "qmd://obsidian/projects/lisbon.md"]
+    asked = len(calls)
+    for path in ("../../etc/passwd", "b.md?index=polytropos-bbbb", "qmd://private/secret.md?index=index", "/abs.md",
+                 "//host/x.md", "a.md#x", "C:\\notes\\x.md"):  # another index, another collection or a disk path
+        assert "error" in json.loads(vault.read("idx", path)), path
+    assert len(calls) == asked  # none of them reached qmd
     assert "error" in json.loads(vault.search("idx", "  "))
 
 
@@ -261,3 +275,92 @@ def test_the_tab_indexes_the_notes_again_in_its_own_process(tmp_home, monkeypatc
     assert client.post("/memory/reindex").json() == {"reindexing": True}
     assert started == [["/usr/bin/qmd", "--index", "polytropos-abc", "update"]]
     assert client.post("/memory/reindex").status_code == 409  # one run per profile at a time
+
+
+def test_uninstall_switches_embeddings_off_before_their_address_and_key(tmp_home):
+    home = home_with(tmp_home)
+    keys = [("embedding_url", "http://127.0.0.1:11434/v1"), ("embedding_model", MODEL),
+            ("embedding_key_env", cli.NO_KEY_VAR), ("embeddings", True)]
+    state = State()
+    for key, value in keys:
+        record_config_change(state, str(home), cli.MEMORY_STORE + key, None, value)
+    save_state(state)
+    (home / "config.yaml").write_text(yaml.safe_dump({"plugins": {"hermes-memory-store": dict(keys)}}))
+    unsets = lambda run: [c[3] for c in run.commands() if c[:3] == ["hermes", "config", "unset"]]  # noqa: E731
+    run = FakeRun(fail=[("hermes", "config", "unset", cli.EMBEDDINGS_ON)])
+    assert cli.handle(parse("uninstall"), cli.Effects(run=run, ask=lambda q: "n")) == 1
+    assert unsets(run) == [cli.EMBEDDINGS_ON]  # without the address and key, Holographic would turn to OpenAI
+    assert len(config_changes(load_state(), str(home))) == 4  # the next uninstall tries all four again
+    run = FakeRun()
+    assert cli.handle(parse("uninstall"), cli.Effects(run=run, ask=lambda q: "n")) == 0
+    assert unsets(run)[0] == cli.EMBEDDINGS_ON and len(unsets(run)) == 4
+
+
+def test_forget_names_the_store_and_opens_it_with_holographics_settings(tmp_path, monkeypatch):
+    from polytropos import recall
+    home = tmp_path / "home"
+    chats = home / "holographic-chats"
+    chats.mkdir(parents=True)
+    for name in ("memory_store.db", "holographic-chats/telegram-200.db"):
+        (home / name).write_bytes(b"")
+    opened = []
+
+    class Store:
+        def __init__(self, path, **kw):
+            opened.append((path, kw))
+
+        def forget_fact(self, fact):
+            return {"forgotten": True, "scrub": None}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(recall, "holographic", lambda sub: SimpleNamespace(MemoryStore=Store))
+    config = {"plugins": {"hermes-memory-store": {"scope": "chat", "hrr_dim": 2048}}}
+    assert recall.names(home, recall.stores(home, config)) == ["memory_store.db", "holographic-chats/telegram-200.db"]
+    (chats / "discord-5.db").write_bytes(b"")  # a new chat sorts before telegram: the name still finds it
+    recall.forget(home, config, "holographic-chats/telegram-200.db", 7)
+    assert opened == [(str(chats / "telegram-200.db"), {"default_trust": 0.5, "hrr_dim": 2048})]
+    with pytest.raises(LookupError):
+        recall.forget(home, config, "holographic-chats/gone.db", 7)
+    with pytest.raises(ValueError):  # Holographic opens no store with this either
+        recall.forget(home, {"plugins": {"hermes-memory-store": {"hrr_dim": "big"}}}, "memory_store.db", 7)
+
+
+def test_the_view_names_entities_and_counts_every_fact(tmp_path, monkeypatch):
+    from polytropos import recall
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "memory_store.db").write_bytes(b"")
+    snapshot = {"SNAP": {"limits": {"facts": {"total": 1500, "shown": 1000}}}, "ENT": [{"id": 3, "name": "Utrecht"}],
+                "FACTS": [{"id": 1, "text": "lives in Utrecht", "ents": [3]}], "HIDDEN": []}
+    monkeypatch.setattr(recall, "holographic", lambda sub: SimpleNamespace(export_map=lambda *a, **k: snapshot))
+    view = recall.view(home, {"memory": {"provider": "holographic"}}, query="utrecht")
+    assert view["total"] == 1500 and view["shown"] == 1000 and view["store"] == "memory_store.db"
+    assert view["facts"] == [{"id": 1, "text": "lives in Utrecht", "cat": None, "trust_level": None, "status": None,
+                              "ents": ["Utrecht"]}]
+
+
+@pytest.mark.parametrize("before, commands", [
+    ("same", ["show", "update"]),  # set up already: indexed again only
+    ("other", ["show", "remove", "add", "update"]),  # another folder before: qmd lets go of it first
+])
+def test_a_second_vault_replaces_the_folder_qmd_indexes(tmp_home, monkeypatch, before, commands):
+    home = home_with(tmp_home, memory={"provider": "holographic"})
+    (home / "plugins" / "holographic").mkdir(parents=True)
+    (home / "plugins" / "holographic" / "plugin.yaml").write_text("name: holographic\n")
+    notes = (tmp_home / "notes").resolve()
+    notes.mkdir()
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/bin/qmd" if name == "qmd" else None)
+    earlier = notes if before == "same" else tmp_home / "old-notes"
+    fake = FakeRun()
+
+    def run(argv, **kw):
+        done = fake(argv, **kw)
+        if argv[3:5] == ["collection", "show"]:
+            return SimpleNamespace(returncode=0, stdout=f"Collection: obsidian\n  Path:     {earlier}\n", stderr="")
+        return done
+
+    assert cli.handle(parse("install", "--only", "memory", "--vault", str(notes)),
+                      cli.Effects(run=run, ask=lambda q: "n")) == 0
+    assert [c[4] if c[3] == "collection" else c[3] for c in fake.commands() if c[0] == "qmd"] == commands

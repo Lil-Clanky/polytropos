@@ -565,7 +565,7 @@
   // --- memory
 
   function Memory() {
-    const [store, setStore] = useState(0);
+    const [store, setStore] = useState("");  // a store by its name, never by its place in the list
     const [query, setQuery] = useState("");
     const [typed, setTyped] = useState("");
     const [data, setData] = useState(null);
@@ -574,7 +574,7 @@
     const [asking, setAsking] = useState(null);
     const [note, setNote] = useState(null);
     const load = useCallback(function () {
-      return api("/memory?store=" + store + "&q=" + encodeURIComponent(query)).then(function (d) { setData(d); setError(null); },
+      return api("/memory?store=" + encodeURIComponent(store) + "&q=" + encodeURIComponent(query)).then(function (d) { setData(d); setError(null); },
         function (e) { setError(message(e)); });
     }, [store, query]);
     useEffect(function () { load(); }, [load]);
@@ -586,7 +586,7 @@
     }, [data, load]);
     function forget(fact) {
       setAsking(null);
-      api("/memory/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ store: store, id: fact.id }) }).then(function () {
+      api("/memory/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ store: data.store, id: fact.id }) }).then(function () {
         setGone(function (g) { const n = Object.assign({}, g); n[fact.id] = true; return n; });
         setNote("Forgotten. Holographic will not recall it again; copies in earlier sessions stay where they are.");
         setTimeout(load, 450);
@@ -617,11 +617,12 @@
           }))),
       data.provider === "holographic" ? h(Card, { title: "Facts", className: "poly-facts-card",
         extra: h("div", { className: "poly-inline" },
-          data.stores.length > 1 ? h("select", { className: "poly-input", value: store, "aria-label": "Store", onChange: function (e) { setStore(Number(e.target.value)); } },
-            data.stores.map(function (s, i) { return h("option", { key: s, value: i }, s); })) : null,
+          data.stores.length > 1 ? h("select", { className: "poly-input", value: data.store, "aria-label": "Store", onChange: function (e) { setStore(e.target.value); } },
+            data.stores.map(function (s) { return h("option", { key: s, value: s }, s); })) : null,
           h("input", { className: "poly-input", type: "search", placeholder: "Search facts", value: typed, "aria-label": "Search facts", onChange: function (e) { setTyped(e.target.value); } })) },
         note ? h("p", { className: "poly-notes poly-notes-calm", role: "status" }, note) : null,
         data.problem ? h(Problem, { text: data.problem }) : null,
+        data.shown != null && data.shown < data.total ? h("p", { className: "poly-muted poly-small" }, "The " + num(data.shown) + " newest of " + num(data.total) + " facts are shown, and search looks in those.") : null,
         data.facts.length ? h("ul", { className: "poly-facts" }, data.facts.map(function (f) {
           return h("li", { key: f.id, className: "poly-fact" + (gone[f.id] ? " poly-fact-gone" : "") },
             h("div", { className: "poly-fact-text" }, f.text),
@@ -629,7 +630,7 @@
               h("span", { className: "poly-mono poly-muted" }, "#" + f.id),
               f.cat ? h(Pill, { tone: "plain" }, f.cat) : null,
               f.trust_level ? h(Pill, { tone: f.trust_level === "low" ? "warn" : "plain" }, "trust " + f.trust_level) : null,
-              (f.ents || []).slice(0, 4).map(function (e) { return h(Pill, { key: String(e.name || e), tone: "cloud" }, String(e.name || e)); }),
+              (f.ents || []).slice(0, 4).map(function (e) { return h(Pill, { key: String(e), tone: "cloud" }, String(e)); }),
               h("button", { type: "button", className: "poly-link poly-forget", "aria-label": "Forget fact #" + f.id, onClick: function () { setAsking(f); } }, "Forget")));
         })) : h(Empty, null, query ? "No fact matches." : "Holographic holds no facts yet. The agent stores them as you talk."),
         confirm && asking ? h(confirm, { open: true, title: "Forget this fact?", description: "“" + asking.text + "” goes for good, with its history. Holographic will not recall it again.",
@@ -642,7 +643,7 @@
           h(Stat, { value: data.vault.notes, label: "notes in " + data.vault.path }),
           h(Stat, { value: data.vault.indexed ? ago(data.vault.indexed) : "never", label: "last indexed by qmd" })),
         data.vault.exists ? null : h(Problem, { text: "The folder is gone. Set it up again with hermes polytropos install --only memory --vault <folder>." }),
-        h("p", { className: "poly-muted poly-small" }, "The agent searches it with notes_search and reads a note with notes_read. Cloud models never get what those tools return.")) : null);
+        h("p", { className: "poly-muted poly-small" }, "The agent searches it with notes_search and reads a note with notes_read. Requests to cloud models leave out what those tools return; the reference lists the exceptions, such as a context compression.")) : null);
   }
   function C_confirm() { return SDK.components && SDK.components.ConfirmDialog; }
 

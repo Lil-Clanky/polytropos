@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 from urllib.parse import urlparse
 
-from . import board, doctor, programs, vault
+from . import board, doctor, programs, recall, vault
 from ._shared import canary, guard, paths
 from .freellm import DESKTOP_PORT, PORT, REPO_URL, FreeLLM, Pin, PortBusy, _default_get, secret
 from .services import ServiceManager
@@ -430,7 +430,9 @@ def _install(args, fx: Effects) -> int:
 
 
 MEMORY_STORE = "plugins.hermes-memory-store."
-NO_KEY_VAR = "POLYTROPOS_NO_EMBEDDING_KEY"  # left unset: Holographic then sends no key to the local Ollama
+EMBEDDINGS_ON = MEMORY_STORE + "embeddings"
+EMBEDDING_KEYS = {MEMORY_STORE + key for key in ("embedding_url", "embedding_model", "embedding_key_env")}
+NO_KEY_VAR ="POLYTROPOS_NO_EMBEDDING_KEY"  # left unset: Holographic then sends no key to the local Ollama
 NOT_A_PROVIDER = (None, "", "builtin", "default", "none")
 
 
@@ -495,8 +497,10 @@ def _install_memory(args, home: Path, state: State, fx: Effects, lock: dict) -> 
         if model:
             use_shared(state, "embedding-model", profile, version=model, installed_by_us=not had)
             state.shared["embedding-model"]["ollama"] = root  # uninstall puts the router's settings back first
-            changes += [(MEMORY_STORE + "embeddings", True), (MEMORY_STORE + "embedding_url", f"{root}/v1"),
-                        (MEMORY_STORE + "embedding_model", model), (MEMORY_STORE + "embedding_key_env", NO_KEY_VAR)]
+            # embeddings last: Holographic's defaults are OpenAI's address and OPENAI_API_KEY, so it is switched on
+            # only once the local address and the empty key variable are in place, and uninstall switches it off first
+            changes += [(MEMORY_STORE + "embedding_url", f"{root}/v1"), (MEMORY_STORE + "embedding_model", model),
+                        (MEMORY_STORE + "embedding_key_env", NO_KEY_VAR), (MEMORY_STORE + "embeddings", True)]
     if not _write_config(home, state, changes, fx, again="hermes polytropos install --only memory"):
         return False
     folder = args.vault or _answer(fx, "A folder of Markdown notes the agent may search, such as an Obsidian vault "
@@ -520,9 +524,17 @@ def _install_vault(folder: Path, home: Path, state: State, fx: Effects) -> bool:
         return False
     index = vault.index_name(home)
     add = ["qmd", "--index", index, "collection", "add", str(folder), "--name", vault.COLLECTION, "--mask", "**/*.md"]
-    listed = fx.run(["qmd", "--index", index, "collection", "list"], capture_output=True, text=True, check=False,
-                    env=programs.child_env())
-    if vault.COLLECTION not in (listed.stdout or "") and not _run(fx, add, programs.child_env()):
+    shown = fx.run(["qmd", "--index", index, "collection", "show", vault.COLLECTION], capture_output=True, text=True,
+                   check=False, env=programs.child_env())
+    there = re.search(r"(?m)^\s*Path:\s*(.+?)\s*$", shown.stdout or "") if shown.returncode == 0 else None
+    if there and Path(there.group(1)) != folder:  # another folder from an earlier set-up: qmd would keep indexing it
+        remove = ["qmd", "--index", index, "collection", "remove", vault.COLLECTION]
+        if not _run(fx, remove, programs.child_env()):
+            print("qmd did not let go of the earlier notes folder. Run this yourself and try again: "
+                  + shlex.join(remove))
+            return False
+        there = None
+    if not there and not _run(fx, add, programs.child_env()):
         print("qmd did not add the vault. Run this yourself and try again: " + shlex.join(add))
         return False
     if not _run(fx, ["qmd", "--index", index, "update"], programs.child_env()):
@@ -702,12 +714,15 @@ def _undo_integration(item: dict, home: Path, fx: Effects) -> bool:
         return True
     if ran[:3] == ["hermes", "skills", "install"]:
         command = ["hermes", "skills", "uninstall", added.name, "--yes"]
-    elif ran[:3] == ["hermes", "plugins", "install"]:  # Holographic; its database is the user's and stays
-        print(f"Holographic's stored facts stay in {home / 'memory_store.db'}; delete that file to forget them all.")
+    elif ran[:3] == ["hermes", "plugins", "install"]:  # Holographic; its databases are the user's and stay
+        found = recall.stores(home, _read_config(home))
+        if found:
+            print("Holographic's stored facts stay in " + ", ".join(str(p) for p in found[:3])
+                  + (f" and {len(found) - 3} more" if len(found) > 3 else "") + "; delete those files to forget them.")
         command = ["hermes", "plugins", "remove", ran[3]]
     elif ran[:1] == ["qmd"]:  # the vault's collection in this profile's qmd index
         index = ran[ran.index("--index") + 1]
-        print(f"qmd's index of your vault stays in {Path.home() / '.cache' / 'qmd' / (index + '.sqlite')}.")
+        print(f"Your notes stay in their folder. qmd's index file {vault.index_file(index)} stays without them.")
         command, env = ["qmd", "--index", index, "collection", "remove", vault.COLLECTION], programs.child_env()
     elif ran[1:] == ["init", "--agent", "hermes"]:
         command = [*ran, "--uninstall"]  # rtk's own undo removes its Hermes plugin and its config entry
@@ -745,8 +760,15 @@ def _uninstall(args, fx: Effects) -> int:
     if provider is not None and now not in (provider["old"], provider["new"]):
         print("model.provider was changed after Polytropos set it, so uninstall leaves the model section as it is.")
         changes = [change for change in changes if not _model_group(change["key"])]
-    for change in reversed(changes):
+    # Holographic's embeddings go off first; while they stay on, so do their address and key variable, because
+    # without them Holographic would send facts and messages to OpenAI's address with OPENAI_API_KEY
+    held = None
+    for change in sorted(reversed(changes), key=lambda c: c["key"] != EMBEDDINGS_ON):
         key, old = change["key"], change["old"]
+        if held and key in EMBEDDING_KEYS:
+            if held == "failed":
+                kept.insert(0, change)  # the next uninstall tries again, after embeddings
+            continue
         current = _get(_read_config(home), key)  # read each time: setting model.provider drops other model keys
         if change.get("old_dropped"):
             print("The model section from before the setup held an api_key, which uninstall does not write back. "
@@ -757,6 +779,9 @@ def _uninstall(args, fx: Effects) -> int:
             continue
         if current != change["new"] and not (ours and _model_group(key)):  # changed since Polytropos's last write
             print(f"{key} was changed after Polytropos set it, so uninstall leaves it as it is.")
+            if key == EMBEDDINGS_ON and str(current).lower() in ("on", "true", "yes", "1"):  # still on
+                held = "kept"
+                print("Holographic's embedding address, model and key variable stay with it.")
             continue
         if None not in (old, current) and isinstance(current, dict) != isinstance(old, dict):
             _run(fx, ["hermes", "config", "unset", key])  # Hermes refuses to set a mapping to a plain value, and back
@@ -769,6 +794,7 @@ def _uninstall(args, fx: Effects) -> int:
                 print(f"Restoring {key} failed. Run this command yourself: {shlex.join(command)}")
             kept.insert(0, change)
             failed += 1
+            held = "failed" if key == EMBEDDINGS_ON else held
     record = state.profiles.setdefault(profile, {})
     left = [item for item in record.get("integrations", []) if not _undo_integration(item, home, fx)]
     failed += len(left)

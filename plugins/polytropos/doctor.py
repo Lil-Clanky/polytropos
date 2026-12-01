@@ -392,9 +392,11 @@ def check_memory(ctx: DoctorContext) -> list[CheckResult]:
             names = {m.get("name") for m in json.loads(tags or b"{}").get("models") or []}
         except (ValueError, AttributeError):
             names = set()
-        if status != 200:
-            out.append(CheckResult("warn", f"Ollama does not answer at {guard.ollama_root(url)}, so Holographic finds "
-                                           "facts by their words only"))
+        if status <= 0:
+            out.append(CheckResult("warn", f"the embedding endpoint does not answer at {shown_url(url)}, so "
+                                           "Holographic finds facts by their words only"))
+        elif not _answers_as_ollama(ctx, url):  # another kind of endpoint: its models are not the doctor's to list
+            out.append(CheckResult("info", f"Holographic's embeddings come from {shown_url(url)}, which is not Ollama"))
         elif model not in names:
             out.append(CheckResult("warn", f"the embedding model {model} is not in Ollama",
                                    fix=f"ollama pull {model}"))

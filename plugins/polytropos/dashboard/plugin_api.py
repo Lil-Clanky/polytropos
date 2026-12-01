@@ -97,7 +97,7 @@ def status():
 
 
 @router.get("/memory")
-def memory(store: int = Query(0, ge=0, le=10_000), q: str = Query("", max_length=200)):
+def memory(store: str = Query("", max_length=500), q: str = Query("", max_length=200)):
     home = _home()
     data = recall.view(home, board.config(home), store=store, query=q)
     with _jobs_lock:
@@ -110,15 +110,16 @@ def memory(store: int = Query(0, ge=0, le=10_000), q: str = Query("", max_length
 def forget(body: dict = Body(...)):
     """Holographic forgets one fact for good. It stops coming back in recall; copies in old sessions stay."""
     import sqlite3
-    try:
-        store, fact = int(body.get("store", 0)), int(body["id"])
-    except (KeyError, TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="store and id must be numbers")
+    store, fact = body.get("store"), body.get("id")
+    if not isinstance(store, str) or isinstance(fact, bool) or not isinstance(fact, int):
+        raise HTTPException(status_code=400, detail="store must be a store's name and id a number")
     home = _home()
     try:
         result = recall.forget(home, board.config(home), store, fact)
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error))
+    except ValueError as error:  # Holographic's own settings do not read, so it opens no store either
+        raise HTTPException(status_code=409, detail=str(error))
     except ImportError:
         raise HTTPException(status_code=409, detail="Holographic is not installed in this profile")
     except sqlite3.OperationalError:

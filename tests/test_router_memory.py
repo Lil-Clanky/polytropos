@@ -99,7 +99,8 @@ def test_a_tool_call_object_of_any_kind_loses_its_arguments():
     '{"calls": [{"name": "notes_search", "arguments": {"query": "flat"}}]}',
     '{"calls": "[{\\"name\\": \\"notes_read\\", \\"arguments\\": \\"{}\\"}]"}',  # the envelope as a JSON string
     {"calls": {"name": " fact_store ", "arguments": {}}},
-    '{"name": "notes_read", "arguments": {"path": "home.md"}}'])  # Hermes's older single shape
+    '{"name": "notes_read", "arguments": {"path": "home.md"}}',  # Hermes's older single shape
+    '{"calls": null, "name": "notes_read", "arguments": {}}'])  # which Hermes also takes with calls null
 def test_a_memory_tool_behind_hermess_tool_search_counts_too(arguments):
     bridged = {"id": "b1", "type": "function", "function": {"name": "tool_call", "arguments": arguments}}
     other = {"id": "b2", "type": "function", "function": {

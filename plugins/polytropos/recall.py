@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import board
+from . import board, vault
 
 _import_lock = threading.Lock()  # Hermes notes that a first import of native modules from threads can hang on Windows
 MAX_FACTS = 1000
@@ -40,6 +40,20 @@ def stores(home: Path, config: dict) -> list[Path]:
     return found
 
 
+def names(home: Path, found: list[Path]) -> list[str]:
+    """The stores as the view lists them: a path in the profile relative to it. The view and forget name a store by
+    this, never by its place in the list, which a new chat's store shifts."""
+    return [str(p.relative_to(home)) if p.is_relative_to(home) else str(p) for p in found]
+
+
+def _setting(config: dict, key: str, default, kind):
+    """A number of Holographic's settings, read as Holographic reads it."""
+    try:
+        return kind(section(config).get(key, default))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"plugins.hermes-memory-store.{key} must be a number") from None
+
+
 def fact_count(path: Path) -> int | None:
     """How many facts a store holds, read-only and quick, for the status card."""
     try:
@@ -65,46 +79,52 @@ def builtin(home: Path, config: dict) -> list[dict]:
     return out
 
 
-def view(home: Path, config: dict, *, store: int = 0, query: str = "", now: float | None = None) -> dict:
-    """Everything the Memory view shows, for one store."""
+def view(home: Path, config: dict, *, store: str = "", query: str = "", now: float | None = None) -> dict:
+    """Everything the Memory view shows, for one store: the one named, else the first."""
     store_cfg = section(config)
     found = stores(home, config)
+    listed = names(home, found)
     base = {"provider": board.dig(config, "memory.provider") or None,
             "holographic": board.plugin_version(home / "plugins" / "holographic"),
             "embeddings": str(store_cfg.get("embeddings", "off")).lower() in ("on", "true", "yes", "1"),
             "embedding_model": store_cfg.get("embedding_model"), "budget": store_cfg.get("prefetch_max_tokens", 0),
             "builtin": builtin(home, config), "vault": vault_view(home, config),
-            "stores": [str(p.relative_to(home)) if p.is_relative_to(home) else str(p) for p in found]}
+            "stores": listed}
     if not found:
         return {**base, "facts": [], "total": 0, "hidden": 0}
-    index = store if 0 <= store < len(found) else 0
+    index = listed.index(store) if store in listed else 0
     try:
         snapshot = holographic("memory_map").export_map(str(found[index]), hermes_home=home,
                                                         config=store_cfg or None, max_facts=MAX_FACTS)
     except ImportError:
-        return {**base, "store": index, "facts": [], "total": fact_count(found[index]), "hidden": 0,
+        return {**base, "store": listed[index], "facts": [], "total": fact_count(found[index]), "hidden": 0,
                 "problem": "Holographic is not installed in this profile, so its facts cannot be listed."}
     except sqlite3.OperationalError:
-        return {**base, "store": index, "facts": [], "total": None, "hidden": 0,
+        return {**base, "store": listed[index], "facts": [], "total": None, "hidden": 0,
                 "problem": "Holographic's database is busy. Try again in a moment."}
-    facts = [f for f in snapshot.get("FACTS") or [] if isinstance(f, dict)]
+    entity = {e.get("id"): e.get("name") for e in snapshot.get("ENT") or [] if isinstance(e, dict)}
+    facts = [{**f, "ents": [entity[e] for e in f.get("ents") or [] if entity.get(e)]}  # Holographic lists ids
+             for f in snapshot.get("FACTS") or [] if isinstance(f, dict)]
     words = query.casefold().split()
     if words:
         facts = [f for f in facts if all(w in str(f.get("text", "")).casefold() or
-                                         any(w in str(e).casefold() for e in f.get("ents") or []) for w in words)]
-    return {**base, "store": index, "total": len(snapshot.get("FACTS") or []),
-            "hidden": len(snapshot.get("HIDDEN") or []),
+                                         any(w in str(e).casefold() for e in f["ents"]) for w in words)]
+    limits = board.dig(snapshot, "SNAP.limits.facts", {}) or {}
+    return {**base, "store": listed[index], "total": limits.get("total", len(snapshot.get("FACTS") or [])),
+            "shown": limits.get("shown"), "hidden": len(snapshot.get("HIDDEN") or []),
             "facts": [{k: f.get(k) for k in ("id", "text", "cat", "trust_level", "status", "ents")}
                       for f in reversed(facts)][:300]}
 
 
-def forget(home: Path, config: dict, store: int, fact_id: int) -> dict:
-    """Holographic forgets one fact for good, with its history. Raises LookupError for an unknown fact or store."""
-    found = stores(home, config)
-    if not 0 <= store < len(found):
-        raise LookupError("no such store")
-    module = holographic("store")
-    opened = module.MemoryStore(str(found[store]))
+def forget(home: Path, config: dict, store: str, fact_id: int) -> dict:
+    """Holographic forgets one fact for good, with its history. Raises LookupError for an unknown fact or store, and
+    ValueError when Holographic's own settings do not read, as Holographic then opens no store either."""
+    path = dict(zip(names(home, stores(home, config)), stores(home, config))).get(store)
+    if path is None:
+        raise LookupError("no such store: the list of stores changed, so reload the page")
+    # opened with the profile's settings: another hrr_dim would make the store encode every fact anew
+    opened = holographic("store").MemoryStore(str(path), default_trust=_setting(config, "default_trust", 0.5, float),
+                                              hrr_dim=_setting(config, "hrr_dim", 1024, int))
     try:
         result = opened.forget_fact(int(fact_id))
     except Exception as error:  # Holographic's NotFound
@@ -129,7 +149,7 @@ def vault_view(home: Path, config: dict) -> dict | None:
             count += 1
             if count >= 50_000:
                 break
-    cache = Path.home() / ".cache" / "qmd" / f"{index}.sqlite"
+    cache = vault.index_file(str(index))
     try:
         indexed = cache.stat().st_mtime
     except OSError:

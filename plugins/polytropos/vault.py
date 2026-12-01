@@ -3,6 +3,7 @@ here with BM25 only (`qmd search`, `qmd get`), so none of its models loads. Each
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -23,7 +24,13 @@ READ = {"name": "notes_read", "description": "Read one of the user's notes, by t
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string", "description": "The note's path, such as projects/lisbon.md"}},
             "required": ["path"]}}
-_PATH = re.compile(r"[^\0\n]{1,400}")
+_PATH = re.compile(r"[^\0\n?#:\\]{1,400}")  # no query, fragment, scheme or drive: Obsidian allows none in a name
+
+
+def index_file(index: str) -> Path:
+    """Where qmd keeps an index: under XDG_CACHE_HOME, which qmd follows, else ~/.cache."""
+    cache = os.environ.get("XDG_CACHE_HOME", "").strip()
+    return Path(cache or Path.home() / ".cache") / "qmd" / f"{index}.sqlite"
 
 
 def index_name(home: Path) -> str:
@@ -48,7 +55,8 @@ def search(index: str, query: str, limit: int = 8) -> str:
         return _error("query is empty")
     limit = limit if isinstance(limit, int) and 1 <= limit <= 20 else 8
     try:
-        done = qmd(["--index", index, "search", query.strip(), "-c", COLLECTION, "-n", str(limit), "--json"])
+        # after --, a query such as "-n" stays a query: qmd would read it as an option and search everywhere
+        done = qmd(["--index", index, "search", "-c", COLLECTION, "-n", str(limit), "--json", "--", query.strip()])
         hits = json.loads(done.stdout or "[]") if done.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         return _error(f"the notes search did not run: {type(error).__name__}")
@@ -60,9 +68,11 @@ def search(index: str, query: str, limit: int = 8) -> str:
 
 
 def read(index: str, path: str) -> str:
-    if not isinstance(path, str) or not _PATH.fullmatch(path) or ".." in Path(path).parts:
+    """One note by the path notes_search gave. Only a plain relative path: qmd takes ?index= in a virtual path and
+    would then read another index, such as another profile's notes."""
+    if not isinstance(path, str) or not _PATH.fullmatch(path) or path.startswith("/") or ".." in Path(path).parts:
         return _error("path is not a note path")
-    target = path if path.startswith("qmd://") else f"qmd://{COLLECTION}/{path.lstrip('/')}"
+    target = f"qmd://{COLLECTION}/{path}"
     try:
         done = qmd(["--index", index, "get", target])
     except (OSError, subprocess.SubprocessError) as error:
