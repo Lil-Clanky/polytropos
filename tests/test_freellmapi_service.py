@@ -217,6 +217,37 @@ def test_starting_the_service_restores_a_missing_declarative_config(tmp_home, mo
     assert failed.value.status == 500 and "abcdefgh12345678" not in str(failed.value)
 
 
+def test_stop_says_so_when_freellmapi_still_runs(tmp_home, monkeypatch):
+    monkeypatch.setattr(svc.sys, "platform", "linux")
+    mode("managed")
+    quiet = SimpleNamespace(stop=lambda: None, is_running=lambda: True)  # systemctl --user could not reach the bus
+    still = FreeLLM(root=tmp_home / "fl", node="node", services=quiet, http_get=lambda url, headers: (200, b"{}"))
+    still.stop_timeout = 0
+    with pytest.raises(svc.Problem) as running:
+        svc.stop(fl=still)
+    assert running.value.status == 500 and "systemctl --user stop polytropos-freellmapi.service" in str(running.value)
+    gone = FreeLLM(root=tmp_home / "fl", node="node", services=quiet, http_get=lambda url, headers: (0, b""))
+    assert svc.stop(fl=gone)["ok"] is True
+
+
+def test_the_service_command_does_what_the_tab_does(tmp_home, monkeypatch, capsys):
+    parser = argparse.ArgumentParser()
+    cli.setup_parser(parser)
+
+    def service(*argv):
+        return cli.handle(parser.parse_args(["service", *argv]), cli.Effects(ask=lambda q: pytest.fail(q)))
+    monkeypatch.setattr(svc.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_home / ".config"))  # no desktop app either
+    assert service("stop") == 1 and "Only a FreeLLMAPI that Polytropos runs" in capsys.readouterr().out
+    assert service("logs") == 1 and "has a log here" in capsys.readouterr().out
+    monkeypatch.setattr(svc, "restart", lambda: {"ok": True, "message": "FreeLLMAPI is starting."})
+    monkeypatch.setattr(svc, "logs", lambda: {"available": True, "where": "w", "lines": ["one", "two"]})
+    assert service("restart") == 0 and capsys.readouterr().out == "FreeLLMAPI is starting.\n"
+    assert service("logs") == 0 and capsys.readouterr().out == "one\ntwo\n"
+    with pytest.raises(SystemExit):
+        parser.parse_args(["service", "delete"])
+
+
 def test_the_log_is_the_managed_services_with_keys_masked(tmp_home, monkeypatch):
     monkeypatch.setattr(svc.sys, "platform", "linux")
     assert svc.logs()["available"] is False  # not ours
@@ -300,13 +331,31 @@ class FakeFreeLLM:
                               {"email": freellm.ADMIN_EMAIL, "password": "s3cret-password-value"})
 
 
-def install(fake, monkeypatch, platform="linux"):
+def install(fake, monkeypatch, platform="linux", http_get=lambda url, headers: (0, b"")):
     monkeypatch.setattr(cli.sys, "platform", platform)
     monkeypatch.setattr(cli.platform, "machine", lambda: "AMD64" if platform == "win32" else "x86_64")
     parser = argparse.ArgumentParser()
     cli.setup_parser(parser)
-    fx = cli.Effects(run=lambda *a, **kw: pytest.fail("ran a command"), ask=lambda q: pytest.fail(q), freellm=fake)
+    fx = cli.Effects(run=lambda *a, **kw: pytest.fail("ran a command"), ask=lambda q: pytest.fail(q), freellm=fake,
+                     http_get=http_get)
     return cli.handle(parser.parse_args(["install", "--only", "freellmapi"]), fx)
+
+
+def test_install_in_wsl_uses_the_windows_app_that_answers_through_mirrored_networking(tmp_home, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_home / ".config"))  # no config.json of the app on this side
+    asked = []
+
+    def app(url, headers):
+        asked.append(url)
+        return 401, b'{"error": {"message": "Invalid API key"}}'
+    fake = FakeFreeLLM(tmp_home)
+    assert install(fake, monkeypatch, http_get=app) == 0
+    assert fake.pins == [] and load_state().shared["freellmapi"]["mode"] == "external"
+    assert asked == [f"http://127.0.0.1:{cli.DESKTOP_PORT}/v1/models"]
+    out = capsys.readouterr().out
+    assert "mirrored networking" in out and f"give it http://127.0.0.1:{cli.DESKTOP_PORT} as" in out
+    assert install(FakeFreeLLM(tmp_home, tag="v0.16.36"), monkeypatch, http_get=app) == 0  # a service of ours stays
+    assert "mirrored" not in capsys.readouterr().out
 
 
 def test_install_uses_the_desktop_app_instead_of_a_second_freellmapi(tmp_home, monkeypatch, capsys):

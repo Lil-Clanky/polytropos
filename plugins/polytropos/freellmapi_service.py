@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from . import freellm
 from ._shared import paths
-from .services import SYSTEMD_UNIT, ServiceManager
+from .services import LAUNCHD_LABEL, SYSTEMD_UNIT, ServiceManager
 from .state import load_state
 
 STORE_PRODUCT_ID = "9PBN6G8K2B7F"
@@ -227,11 +227,22 @@ def start(*, services: ServiceManager | None = None, popen: Callable = subproces
     raise Problem(409, "Polytropos cannot start this FreeLLMAPI. Start it the way you installed it.")
 
 
-def stop(*, services: ServiceManager | None = None) -> dict:
+def stop_hint() -> str:
+    """The command that stops the service by hand."""
+    if sys.platform == "darwin":
+        return f"launchctl bootout gui/{os.getuid()}/{LAUNCHD_LABEL}"
+    return f"systemctl --user stop {SYSTEMD_UNIT}"
+
+
+def stop(*, services: ServiceManager | None = None, fl: freellm.FreeLLM | None = None) -> dict:
     if kind() != "managed":
         raise Problem(409, "Only a FreeLLMAPI that Polytropos runs as a service can be stopped here.")
     try:
-        (services or ServiceManager()).stop()
+        # launchctl bootout and systemctl --user stop can fail without a word (no GUI domain, no user bus), so this
+        # waits until FreeLLMAPI's port is free, as an update does
+        (fl or freellm.FreeLLM(services=services))._stop()
+    except freellm.BuildError:
+        raise Problem(500, f"FreeLLMAPI still runs. Stop it by hand: {stop_hint()}")
     except Exception as error:
         raise Problem(500, f"The service did not stop: {mask(str(error))[:300]}")
     return {"ok": True, "message": "FreeLLMAPI stopped. Cloud turns fail until it runs again."}

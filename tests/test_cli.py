@@ -270,7 +270,7 @@ class FakeInstallFreeLLM:
 @managed
 def test_install_records_managed_mode_once_the_service_exists(tmp_home, writes_service, error, recorded):
     fl = FakeInstallFreeLLM(tmp_home / "service.plist", writes_service, error)
-    fx = cli.Effects(run=FakeRun(), ask=no_questions, freellm=fl)
+    fx = cli.Effects(run=FakeRun(), ask=no_questions, freellm=fl, http_get=lambda url, headers: (0, b""))
     assert cli.handle(parse("install", "--only", "freellmapi"), fx) == (1 if error else 0)
     assert fl.pins == [Pin(LOCK["freellmapi"]["tag"], LOCK["freellmapi"]["commit"])]
     entry = load_state().shared.get("freellmapi")

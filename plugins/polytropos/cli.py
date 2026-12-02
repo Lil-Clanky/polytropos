@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 from . import board, doctor, freellmapi_service, programs, recall, vault
 from ._shared import canary, guard, paths
-from .freellm import DESKTOP_PORT, PORT, REPO_URL, FreeLLM, Pin, PortBusy, _default_get, secret
+from .freellm import DESKTOP_PORT, PORT, REPO_URL, FreeLLM, Pin, PortBusy, _default_get, _is_json, secret
 from .services import ServiceManager
 from .state import (State, config_changes, load_state, record_config_change, release_shared, save_state, set_mode,
                     use_shared)
@@ -54,6 +54,12 @@ WINDOWS_FREELLMAPI = (
 DESKTOP_FREELLMAPI = (  # freellmapi work package [72]: macOS and Linux; {port} is the one the app saved
     "FreeLLMAPI's desktop app is installed here, so Polytropos uses it instead of running a second FreeLLMAPI. Keep "
     "it open: it serves the API on 127.0.0.1:{port}.")
+# [72] in WSL: the Windows app, which WSL reaches at 127.0.0.1 only through mirrored networking; Polytropos finds no
+# config.json of it there, so the router needs its address from setup
+APP_FREELLMAPI = (
+    f"FreeLLMAPI's desktop app answers on 127.0.0.1:{DESKTOP_PORT}, so Polytropos uses it instead of running a second "
+    "FreeLLMAPI. In WSL this is the Windows app, which WSL reaches through mirrored networking. Run hermes polytropos "
+    f"setup and give it http://127.0.0.1:{DESKTOP_PORT} as FreeLLMAPI's URL.")
 _HERE = Path(__file__).resolve()
 
 
@@ -262,6 +268,12 @@ def _write_config(home: Path, state: State, changes: list[tuple[str, object]], f
 
 # --- install and adopt ---
 
+def _app_answers(fx: Effects) -> bool:
+    """Whether FreeLLMAPI answers at the desktop app's port (freellmapi work package [72])."""
+    status, body = fx.http_get(f"http://127.0.0.1:{DESKTOP_PORT}/v1/models", {})
+    return status in (200, 401) and _is_json(body)
+
+
 def _own_freellmapi(state: State, profile: str, tag: str) -> None:
     use_shared(state, "freellmapi", profile, version=tag, installed_by_us=True)
     state.shared["freellmapi"]["installed_by_us"] = True  # an earlier external record must not hide it from uninstall
@@ -402,13 +414,14 @@ def _install(args, fx: Effects) -> int:
             print(f"Port {PORT} is used by a program that is not FreeLLMAPI, so FreeLLMAPI cannot run there. "
                   f"Stop that program or free port {PORT}, then run hermes polytropos install again.")
             return 1
+        app = not (found.listening or desktop) and _app_answers(fx) and not fl.current_tag()  # [72] WSL
         if found.managed:
             use_shared(state, "freellmapi", profile, version=fl.current_tag() or pin.tag, installed_by_us=True)
             print("FreeLLMAPI already runs as the Polytropos service.")
-        elif found.is_freellmapi or desktop:
+        elif found.is_freellmapi or desktop or app:
             use_shared(state, "freellmapi", profile, version="", installed_by_us=False)
             set_mode(state, "freellmapi", "external")
-            print(DESKTOP_FREELLMAPI.format(port=paths.freellmapi_port()) if desktop else
+            print(DESKTOP_FREELLMAPI.format(port=paths.freellmapi_port()) if desktop else APP_FREELLMAPI if app else
                   f"A FreeLLMAPI already answers on port {PORT}, so Polytropos uses it as it is. To let Polytropos "
                   "run it as a service, stop it and run: hermes polytropos adopt --from <its checkout>")
         else:
@@ -936,8 +949,22 @@ def _canary(args, fx: Effects) -> int:
     return 1 if "fail" in results.values() else 0
 
 
+def _service(args, fx: Effects) -> int:
+    """freellmapi work package [136]: what the tab's Service part does, from a terminal."""
+    if args.service_command == "logs":
+        got = freellmapi_service.logs()
+        print("\n".join(got["lines"]) if got["available"] else got["reason"])
+        return 0 if got["available"] else 1
+    try:
+        print(getattr(freellmapi_service, args.service_command)()["message"])
+    except freellmapi_service.Problem as problem:
+        print(problem)
+        return 1
+    return 0
+
+
 _COMMANDS = {"doctor": _doctor, "setup": _setup, "install": _install, "adopt": _adopt, "update": _update,
-             "rollback": _rollback, "canary": _canary, "status": _status, "uninstall": _uninstall}
+             "rollback": _rollback, "canary": _canary, "status": _status, "uninstall": _uninstall, "service": _service}
 
 
 def setup_parser(parser: argparse.ArgumentParser) -> None:
@@ -949,6 +976,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     p.add_argument("--all-optional", action="store_true", help="also install every optional program")
     p.add_argument("--only", nargs="+", metavar="NAME", help="install only these parts")
     p.add_argument("--vault", metavar="FOLDER", help="with --only memory: a folder of Markdown notes to search")
+    p = sub.add_parser("service", help="start, stop or restart FreeLLMAPI, or print its service's last log lines")
+    p.add_argument("service_command", choices=("start", "stop", "restart", "logs"))  # freellmapi work package [136]
     p = sub.add_parser("adopt", help="run an existing FreeLLMAPI checkout as the Polytropos service")
     p.add_argument("--from", dest="from_path", type=Path, required=True, metavar="PATH",  # Hermes's --source uses "source"
                    help="the FreeLLMAPI checkout whose data to take over")
