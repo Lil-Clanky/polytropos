@@ -514,7 +514,7 @@ The first time a profile opens Hermes's web dashboard, a welcome dialog opens ov
 
 After Later, a line above Hermes's other pages says how many steps are done and which is next, with Open Setup, until every step is done. **Don't remind me** turns it off; it saves the same answer as Finish setup.
 
-In Hermes Desktop, the first time Polytropos runs for a profile it opens its Polytropos page once. While setup is not finished and the welcome was not answered or was answered with Later, a line above the chat's input says how many steps are done and which is next, with Open Polytropos and Don't remind me. The checklist itself is in the web dashboard's Setup view.
+In Hermes Desktop, the first time Polytropos runs for a profile it opens its Polytropos page once, at **Setup**. That tab has the same checklist, each step with its state and the action that completes it, the command to copy where Hermes Desktop cannot run it, and Skip, Undo and Finish setup. While the welcome is not answered, the page shows it above its tabs with Set up and Later, which save the same answer as the web dashboard's dialog. ponytail's level picker and the table of providers stay in the web dashboard's Setup view. While setup is not finished and the welcome was not answered or was answered with Later, a line above the chat's input says how many steps are done and which is next, with Open Setup and Don't remind me.
 <!-- end p2-onboarding -->
 <!-- p2-live-ui -->
 ## Live routing in the dashboard

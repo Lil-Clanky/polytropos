@@ -1,6 +1,7 @@
 /* The Polytropos page, with a row in the sidebar. Views as tabs: Now (the live turns), Overview (health, what needs
    attention with its fixes, today, the doctor, the versions), the routing log with each request's route, the models,
-   and FreeLLMAPI's health and free quota. What only the web dashboard has gets an "Open in dashboard" button. */
+   FreeLLMAPI's health and free quota, and Setup (the first-run checklist, 85-onboarding.js). What only the web
+   dashboard has gets an "Open in dashboard" button. */
 
 const STYLE = {
   page: { height: "100%", overflowY: "auto", color: "var(--ui-text-primary)" },
@@ -15,7 +16,7 @@ const STYLE = {
 };
 
 const DkTabDefs = [["now", "Now"], ["overview", "Overview"], ["log", "Routing log"], ["models", "Models"],
-                 ["freellmapi", "FreeLLMAPI"]];
+                 ["freellmapi", "FreeLLMAPI"], ["setup", "Setup"]];
 const DkTab = SDK.atom("overview");  // the page's view; palette commands set it before they open the page
 
 function DkOpen(tab) {
@@ -79,7 +80,8 @@ function DkOverview(props) {
 
 function PolyPage() {
   const v = useFull(), s = v.status, tab = SDK.useValue(DkTab);
-  const panel = { now: DkNowView, log: DkLogView, models: DkModelsView, freellmapi: DkFreeView }[tab] || DkOverview;
+  const panel = { now: DkNowView, log: DkLogView, models: DkModelsView, freellmapi: DkFreeView,
+                  setup: DkSetupView }[tab] || DkOverview;
   return h("div", { style: STYLE.page },
     h("div", { style: STYLE.column },
       h("header", { style: STYLE.header },
@@ -91,6 +93,7 @@ function PolyPage() {
           h(SDK.Button, { variant: "outline", size: "sm", onClick: () => refresh(true) }, "Refresh"),
           h(SDK.Button, { variant: "outline", size: "sm", onClick: () => live && runDoctor(live) }, "Run doctor"))),
       v.problem ? h("div", { role: "alert" }, h(SDK.ErrorState, { title: overall(v).text, description: v.problem.text })) : null,
+      h(DkOnbWelcome),
       h(DkTabs),
       h("div", { id: "poly-dk-panel", role: "tabpanel", "aria-labelledby": "poly-dk-tab-" + tab, style: STYLE.panel },
         h(panel, { v: v, status: s })),

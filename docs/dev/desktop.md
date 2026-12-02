@@ -12,7 +12,7 @@ in a real Desktop. The last section lists what could not be confirmed.
 
 | Part | Where | What it shows or does |
 |---|---|---|
-| Page | `routes` at `/polytropos`, with a `sidebar.nav` row | Five views as tabs (`DkTab`): Now (the live turns with their routes), Overview (the health checks from `GET /status`, what needs attention from `GET /attention` with its fixes, today's split, the last route, the doctor's last run, the versions), Routing log, Models and FreeLLMAPI. Buttons: Refresh, Run doctor, and "Open in dashboard" where the web dashboard has more. |
+| Page | `routes` at `/polytropos`, with a `sidebar.nav` row | Six views as tabs (`DkTab`): Now (the live turns with their routes), Overview (the health checks from `GET /status`, what needs attention from `GET /attention` with its fixes, today's split, the last route, the doctor's last run, the versions), Routing log, Models, FreeLLMAPI and Setup (the first-run checklist, with the welcome above the tabs while it is not answered; docs/dev/onboarding.md). Buttons: Refresh, Run doctor, and "Open in dashboard" where the web dashboard has more. |
 | Status bar item | `statusBar.right` | A dot and a few words: while a turn runs `Polytropos: <its step>`, otherwise `Polytropos ok · 80% local today`, the worst fault by name (`FreeLLMAPI down`, `Ollama down`, `Router not installed`, ...), or `Polytropos unreachable` / `not loaded` / `error`. Its menu has the step now, the checks, today's split, the last route, the two lowest free quota pools, the `POLY.menuRows`, and Open Polytropos, Open the routing log and Run Polytropos doctor. Users can hide it with a right-click on the bar. |
 | Settings page | `registerSettingsPage` | The router's switches `show_steps`, `save_traces`, `memory_to_cloud` and `ponytail_local` (`GET /settings`, `PUT /settings/router`), the routes read-only, Polymetis's switches and numbers when it is installed (`PUT /settings/polymetis`) with its lists read-only, which settings the Desktop changes itself (memory guard and keep awake in the Agent settings that Hermes adds under this page from plugin.yaml; the FreeLLMAPI key on Settings, Providers, API keys, the Polytropos router's card) and where the others live. |
 | Palette | `palette` | Open Polytropos; Run Polytropos doctor (`POST /doctor`); Open Polytropos routing log; Open FreeLLMAPI in Polytropos. |
@@ -148,7 +148,7 @@ So a src file never has an `import` or `export` line; the build refuses one that
 | `80-dk-composer.js` | the model pill, the model menu's marks and Keep on this machine |
 | `80-achievements.js` | a notice when a badge tier or a level is unlocked |
 | `82-dk-sessions.js` | the chat list's marks (`sessionRow.trailing`) |
-| `85-onboarding.js` | the Desktop step of Setup, and the line above the composer while setup is unfinished |
+| `85-onboarding.js` | the Desktop step of Setup, the page's Setup tab and welcome, and the line above the composer while setup is unfinished |
 | `90-plugin.js` | `activate(ctx)` and the `plugin` object |
 
 All files share one module scope. The build stops when two of them declare the same top-level name (a declaration

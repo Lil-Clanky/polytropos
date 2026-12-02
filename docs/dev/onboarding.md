@@ -2,7 +2,7 @@
 
 Work package p2-onboarding. The first-run checklist in the tab's **Setup** view, the welcome dialog in Hermes's `overlay`
 slot, a reminder above Hermes's pages after Later (`pre-main` slot), the Overview's Setup card, and in Hermes Desktop a
-line above the composer.
+line above the composer, a Setup tab and a welcome on the Polytropos page.
 
 | Part | Where |
 |---|---|
@@ -11,7 +11,7 @@ line above the composer.
 | Setup view, Overview card | `plugins/polytropos/dashboard/src/58-view-onboarding.js` and `.css` |
 | Welcome dialog, reminder | `plugins/polytropos/dashboard/src/73-slot-onboarding.js` and `.css`; `overlay` and `pre-main` in `manifest.json` |
 | Hermes Desktop | `plugins/polytropos/desktop/src/85-onboarding.js` |
-| Tests | `tests/test_p2_onboarding_state.py`, `tests/test_p2_onboarding_checklist.py`, `tests/smoke/onboarding.js`, `tests/test_p2_onboarding_desktop.py` with `tests/data/desktop/p2-onboarding.mjs` |
+| Tests | `tests/test_p2_onboarding_state.py`, `tests/test_p2_onboarding_checklist.py`, `tests/smoke/onboarding.js`, `tests/test_p2_onboarding_desktop.py` with `tests/data/desktop/p2-onboarding.mjs` and `p2-onboarding-setup.mjs` |
 
 No action of its own: Skip, Mark as done and Finish setup are writes of the state file, and every step that changes
 something runs another package's action by its id.
@@ -150,19 +150,34 @@ not list, or a server without `/actions`, shows the command. After an action's j
 
 ## Hermes Desktop
 
-`desktop/src/85-onboarding.js`, a `composer.top` contribution with id `onboarding`, beside other `composer.top` parts.
+`desktop/src/85-onboarding.js`: a `composer.top` contribution with id `onboarding`, beside other `composer.top` parts,
+and the Polytropos page's Setup tab and welcome (`DkSetupView`, `DkOnbWelcome`, which `50-page.js` renders).
 
 - The half running is the `desktop` step. A tick after it starts, and when a composer shows (at most every 5 minutes per
   profile and connection), it asks `GET /onboarding/checklist` for the profile the Desktop shows. While that step lacks
   a `done` mark it saves `{"marks": {"desktop": "done"}}`; when the first check after the half starts does so, it opens
-  the Polytropos page (`/polytropos`) once. Later marks, after a switch of profile for instance, open nothing.
+  the Polytropos page (`/polytropos`) once, at Setup, or at Overview when `state` is `done`. Later marks, after a
+  switch of profile for instance, open nothing.
 - The line shows while `state` is `new` or `skipped` and `counts.ready < counts.total`: "Polytropos setup: R of N steps
-  done. Next: <title>.", Open Polytropos, Don't remind me (saves `done`; a failure is a notification), and that the
-  checklist is under Setup in the web dashboard's Polytropos tab.
+  done. Next: <title>.", Open Setup (the page at its Setup tab) and Don't remind me (saves `done`; a failure is a
+  notification).
+- The welcome stands above the page's tabs while `state` is `new`: the web dashboard's three lines (`ONB_LINES`, kept
+  equal to `OnbLines` by the test), Set up (saves `seen`, then selects Setup) and Later (saves `skipped`); a failed save
+  says why in an alert. These are the web dialog's answers, so whichever place answers first, the other stops asking.
+  It has no fan animation: the Desktop's SDK has no dialog.
+- The Setup tab polls `GET /onboarding/checklist` and `GET /actions` every 15 s while shown: "R of N steps done", each
+  step as a row with its state in words (`ONB_WORD`) beside a dot, its detail and warning, and the first of its actions
+  that `GET /actions` lets run here, through the page's `DkFix` (the command to copy when this server lacks the action,
+  the reason when it may not run). An action with `restart` adds "Takes effect when the gateway starts again:" with
+  `hermes gateway restart` to copy: the Desktop's SDK cannot restart the gateway. A link opens FreeLLMAPI's page
+  (`href`), a tab of the page, or the web dashboard's view. Optional steps have Skip (or `skip_label`), Mark as done
+  for `by_hand`, and Undo; the savers' items show as nested rows; the done step has Finish setup. Every write goes
+  through `onbSave`: PUT /onboarding, then the checklist again. ponytail's level picker and the providers table stay in
+  the web dashboard.
 - An answer for another profile or connection, or for a plugin turned off since, is dropped. A checklist that cannot be
   read shows no line: the status bar item says when Polytropos cannot be reached.
-- No interval or listener of its own, only the one `ctx.setTimeout` as it starts; names start with `onb`/`Onb`.
-  `docs/dev/desktop.md`'s table of src files does not list `85-onboarding.js` yet: that file is the Desktop package's.
+- No interval or listener of its own, only the one `ctx.setTimeout` as it starts; names start with `onb`/`Onb`/`ONB_`,
+  and the page's with `DkOnb`/`DkSetup`.
 
 ## Known limits
 
@@ -174,8 +189,7 @@ not list, or a server without `/actions`, shows the command. After an action's j
   list's note) still reads the level from the dashboard's own environment; `doctor.ponytail_mode(sys.platform,
   onboarding.ponytail_env(home))` would make it the profile's, but `onboarding` imports `parts`, so the helper would move
   to `doctor.py` first. Left to that file's owner.
-- The Desktop's line can be up to 5 minutes behind what was done in the web dashboard, and the Desktop page has no
-  checklist of its own yet: its line points to the web dashboard's Setup.
+- The Desktop's line can be up to 5 minutes behind what was done in the web dashboard.
 - Taking the `desktop` mark away in the web dashboard while the Desktop half runs is undone at its next check, and if
   that check is the first after a start, the Polytropos page opens once more.
 - No link to Hermes's `/chat`: that page exists only when the embedded chat is on. The done step points to the routing
