@@ -66,6 +66,13 @@ def _last_decision() -> str | None:
 
 def handle(args: str) -> str:
     lines = [_freellmapi(), _guard()]
+    # --- p2-polymetis-ui [103]: Polymetis in one line
+    try:
+        from .polymetis_panel import status_line
+        lines.append(status_line(hermes_home()))
+    except Exception:  # a broken Polymetis install never breaks this command
+        pass
+    # --- end p2-polymetis-ui
     try:
         last = _last_decision()
     except ImportError:  # the router plugin is not installed

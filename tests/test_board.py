@@ -186,7 +186,9 @@ def test_skills_reads_polymetis_whatever_its_folder_hash(tmp_path):
         "apply": ["tips"], "pin": ["pdf"]}}}}}))
     s = board.skills(home, NOW)
     assert s["installed"] and s["version"] == "0.1.0" and s["apply"] == ["tips"] and s["pin"] == ["pdf"]
-    assert s["levels"] == {"none": 1} and s["tips"] == {"turns": 2, "hits": 1} and s["used"] == 1
+    assert s["levels"] == {"none": 1} and s["used"] == 1
+    # p2-polymetis-ui [84]: these lines name no tip_given, so Polymetis held both tips back and none counts as used
+    assert s["tips"] == {"turns": 0, "hits": 0} and s["would_tip"] == {"turns": 2, "hits": 1}
     assert s["unused"] == ["ghost"] and s["index"] == 3 and s["recent"][0]["level"] == "none"
     assert board.skills(tmp_path / "nobody", NOW) == {"installed": False, "version": None, "apply": [], "pin": [],
                                                       "block": [], "records": 0, "recent": []}
