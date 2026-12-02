@@ -3298,54 +3298,353 @@ function FlQuotaRedirect() {
 POLY.views.push({ id: "quota", label: "Quota", order: 40, hidden: true, Component: FlQuotaRedirect });
 
 // --- src/54-view-skills.js
-// --- Skills: Polymetis's skill choices
+// --- Polymetis: the view of Polymetis, the skill chooser (id "skills", the old Skills view). Its top turns it on and
+// off and says what each mode changes, for which models and from when; then come the experiment, the decisions as
+// turns run, the skills, a message to try, the report's numbers and its files (58-62). The routes are /polymetis/*
+// (docs/dev/polymetis-ui.md). The text is English; numbers and dates follow the dashboard's language.
+// p2-polymetis-ui; its other parts are 57-settings-polymetis.js, 58-63, 71-slot-skills.js and 73.
 
-function Skills() {
-  const s = usePoll("/skills", 30000);
-  const d = s.data || {};
-  if (s.error) return h(Problem, { text: s.error });
-  if (!s.data) return h(Card, { title: "Skill choices" }, h(Empty, null, "Loading…"));
-  if (!d.installed) return h(Card, { title: "Skill choices" }, h(Empty, null, "Polymetis is not installed in this profile. It comes with the pack: `hermes plugins pack install`."));
-  const apply = d.apply || [], levels = Object.entries(d.levels || {}), total = levels.reduce(function (n, e) { return n + e[1]; }, 0);
-  const tips = d.tips || { turns: 0, hits: 0 };
-  return h("div", { className: "poly-stack" },
-    h("div", { className: "poly-notes poly-notes-calm" }, h("p", null,
-      apply.length ? "Polymetis applies " + apply.join(" and ") + "." : "Polymetis runs in shadow mode: it decides and logs, but changes no request. Turn on tips or local tools in its settings.")),
-    h("div", { className: "poly-grid poly-grid-3" },
-      h(Card, { title: "Levels per chat" },
-        total ? h("div", null,
-          h("div", { className: "poly-levels" }, levels.map(function (e) { return h("span", { key: e[0], className: "poly-level poly-level-" + e[0], style: { flexGrow: e[1] }, title: e[0] + ": " + e[1] }); })),
-          h("ul", { className: "poly-legend" }, levels.map(function (e) { return h("li", { key: e[0] }, h("i", { className: "poly-key poly-level-" + e[0] }), e[0] + " " + pct(e[1], total) + "%"); })))
-          : h(Empty, null, "No decisions yet.")),
-      h(Card, { title: "Tips that were used" },
-        h(Stat, { value: tips.turns ? pct(tips.hits, tips.turns) + "%" : "no tips", label: tips.hits + " of " + tips.turns + " turns with a tip loaded that skill" })),
-      h(Card, { title: "Offered and used" },
-        h(Stat, { value: d.used || 0, label: "skills loaded, of " + num(d.offered) + " offered in " + num(d.records) + " turns" }))),
-    h("div", { className: "poly-grid poly-grid-2" },
-      h(Card, { title: "Most used skills" },
-        (d.top_used || []).length ? h("ul", { className: "poly-reasons" }, d.top_used.map(function (u) {
-          return h("li", { key: u.name }, h("div", { className: "poly-reason-head" }, h("span", null, u.name), h("strong", null, u.count)),
-            h(Bar, { value: (100 * u.count) / d.top_used[0].count }));
-        })) : h(Empty, null, "No skill was loaded yet.")),
-      h(Card, { title: "Never offered or used" },
-        (d.unused || []).length ? h("div", null, h("p", { className: "poly-muted" }, "In " + d.span_days + " days these skills were never a candidate and never loaded. Blocking them keeps the skill index short."),
-          h("ul", { className: "poly-unused" }, d.unused.map(function (n) { return h("li", { key: n }, h(Pill, { tone: "plain" }, n)); })))
-          : h(Empty, null, d.span_days >= 14 ? "Every skill in the index was a candidate at least once." : "Polymetis suggests skills to block after 14 days of decisions."))),
-    h(Card, { title: "Recent decisions" },
-      (d.recent || []).length ? h("div", { className: "poly-table-wrap" }, h("table", { className: "poly-table" },
-        h("thead", null, h("tr", null, ["Time", "Platform", "Level", "Candidates", "Tip", "Used"].map(function (c) { return h("th", { key: c, scope: "col" }, c); }))),
-        h("tbody", null, d.recent.map(function (r, i) {
-          return h("tr", { key: i },
-            h("td", { className: "poly-mono" }, clock(r.time)),
-            h("td", null, r.platform),
-            h("td", null, h(Pill, { tone: "level-" + r.level }, r.level), h("span", { className: "poly-muted" }, " " + (r.level_reason || ""))),
-            h("td", { className: "poly-muted" }, (r.candidates || []).slice(0, 3).map(function (c) { return c[0] + " " + c[1]; }).join(", ")),
-            h("td", null, (r.tip || []).join(", ") || "none"),
-            h("td", null, (r.used_skills || []).join(", ") || "none"));
-        })))) : h(Empty, null, "No decisions in the last 30 days.")));
+/** The dashboard's language, which Hermes sets on the page, for numbers and dates; else the browser's own. */
+function PmLocale() {
+  const root = document.documentElement;
+  return (root && root.lang) || undefined;
 }
 
-POLY.views.push({ id: "skills", label: "Skills", order: 50, Component: Skills });
+/** A number or a date in the dashboard's language; the browser's when Hermes names one this browser lacks. */
+function PmFormat(value, options) {
+  try { return value.toLocaleString(PmLocale(), options); } catch (e) { return value.toLocaleString(undefined, options); }
+}
+
+function PmNum(n, digits) {
+  return typeof n === "number" && isFinite(n) ? PmFormat(n, { maximumFractionDigits: digits == null ? 2 : digits }) : "unknown";
+}
+function PmCount(n, one, many) { return PmNum(n, 0) + " " + (n === 1 ? one : many || one + "s"); }
+function PmPercent(fraction) {
+  return typeof fraction === "number" && isFinite(fraction) ? PmFormat(fraction, { style: "percent", maximumFractionDigits: 0 }) : "unknown";
+}
+
+/** A day as Polymetis writes it (YYYY-MM-DD), in words. */
+function PmDay(day) {
+  const d = typeof day === "string" ? new Date(day + "T12:00:00") : null;
+  return d && !isNaN(d.getTime()) ? PmFormat(d, { day: "numeric", month: "short", year: "numeric" }) : "unknown";
+}
+
+/** Today, or `days` later, as YYYY-MM-DD in this browser's time zone, the form a date field takes. */
+function PmToday(days) {
+  const d = new Date();
+  d.setDate(d.getDate() + (days || 0));
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+/** A Unix time: its time of day when it is today, else its day and time. */
+function PmTime(t) {
+  if (typeof t !== "number") return "unknown";
+  const d = new Date(t * 1000), today = d.toDateString() === new Date().toDateString();
+  return PmFormat(d, today ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function PmSize(n) {
+  if (typeof n !== "number") return "unknown";
+  return n < 1024 ? PmCount(n, "byte") : n < 1048576 ? PmNum(n / 1024, 1) + " KB" : PmNum(n / 1048576, 1) + " MB";
+}
+
+/** A list or a mapping the server sent, or an empty one. */
+function PmList(value) { return Array.isArray(value) ? value : []; }
+function PmMapping(value) { return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
+
+/** Names in a sentence: a, b and c. */
+function PmWords(names) {
+  const list = PmList(names);
+  return list.length < 2 ? list.join("") : list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+}
+
+function PmCapital(text) { return text ? text.charAt(0).toUpperCase() + text.slice(1) : ""; }
+
+/** apply with one feature turned on or off, in Polymetis's order, without anything it does not know. */
+function PmApply(apply, feature, on) {
+  return ["tips", "local_tools"].filter(function (f) { return f === feature ? on : PmList(apply).indexOf(f) >= 0; });
+}
+
+const PM_ARM_WORD = { normal: "with skills", ablation: "without skills", none: "in no group" };
+const PM_ABLATION_WORD = { off: "off", set: "set", waiting: "waiting", running: "running", ended: "ended", refused: "refused" };
+const PM_MODE_LINE = { watch: "On, watching: it decides and logs, and changes nothing a model gets", tips: "On: tips",
+  local: "On: smaller local requests", both: "On: tips and smaller local requests" };
+
+/** Polymetis in a line, with a state for its dot: for the Overview and the card on Hermes's Skills page. */
+function PmSummary(s) {
+  if (!s.enabled) return { state: "off", text: "Off in this profile", detail: "Hermes does not load Polymetis, so it decides, logs and changes nothing." };
+  const g = s.gateway || {}, problems = PmList(s.problems).length;
+  const bits = [s.log && s.log.on ? (s.log.last ? "last decision " + ago(s.log.last) : "no decision logged yet") : "the log is off"];
+  const ab = s.ablation || {};
+  if (ab.configured) bits.push("experiment " + (PM_ABLATION_WORD[ab.state] || ab.state));
+  if (problems) bits.push(PmCount(problems, "problem"));
+  if (g.stale) bits.push("the gateway runs an older Polymetis");
+  return { state: problems || g.stale || (g.running && !g.loaded) ? "warn" : "ok", text: PM_MODE_LINE[s.mode] || "On", detail: bits.join(" · ") };
+}
+
+/** Save Polymetis's settings at once: only `changes`, through PUT /settings/polymetis, which checks them as Polymetis
+    does. Resolves to the server's answer, or to null when it refused; a toast says which. */
+function PmSave(changes) {
+  return send("PUT", "/settings/polymetis", changes).then(function (res) {
+    notify("Polymetis: saved", "success");
+    refresh("/polymetis/state", true);
+    return res;
+  }, function (e) {
+    notify("Polymetis could not save this: " + problem(e), "error");
+    return null;
+  });
+}
+
+/** A button that saves `changes` at once. `name` names it for screen readers when its text alone is not enough. */
+function PmSaveButton(props) {
+  const [busy, setBusy] = useState(false);
+  return h(Button, { variant: props.variant, disabled: busy || props.disabled, "aria-busy": busy, "aria-label": props.name,
+    onClick: function () {
+      setBusy(true);
+      PmSave(props.changes).then(function (res) { setBusy(false); if (props.onDone) props.onDone(res); });
+    } }, busy ? props.label + "…" : props.label);
+}
+
+/** The server's actions by id ({ byId, poll }), from GET /actions, which the rest of the tab asks too. */
+function PmUseActions() {
+  const poll = usePoll("/actions", 60000);
+  const byId = {};
+  ((poll.data && poll.data.actions) || []).forEach(function (a) { byId[a.id] = a; });
+  return { byId: byId, poll: poll };
+}
+
+/** A server action by id, through the server's own entry, which says whether it may run and what to confirm. Without
+    an entry it stays off and says why. The state is read again when it ends. */
+function PmAction(props) {
+  const entry = props.acts.byId[props.id];
+  return h(ActionButton, { action: entry, label: props.label, variant: props.variant, why: entry ? null : noEntry(props.acts.poll),
+    onDone: function (result, error) {
+      props.acts.poll.reload();
+      refresh("/polymetis/state", true);
+      if (props.onDone) props.onDone(result, error);
+    } });
+}
+
+/** Scroll a part of the view into sight and move the focus there; at once under reduced motion. */
+function PmScrollTo(el) {
+  if (!el) return;
+  const still = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  if (el.scrollIntoView) el.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" });
+  if (el.focus) el.focus({ preventScroll: true });
+}
+
+/** A skill's score as a bar with a line at min_score (none when `min` is unknown); the text beside it says both. */
+function PmScore(props) {
+  const top = Math.max(props.top || 0, props.min || 0, 0.01) * 1.15;
+  const mark = typeof props.min === "number";
+  return h("span", { className: "poly-pm-score" + (mark ? "" : " poly-pm-nomark"), style: mark ? { "--poly-pm-mark": (100 * props.min) / top + "%" } : undefined },
+    h(Bar, { value: (100 * Math.max(0, props.score || 0)) / top, tone: props.tone }));
+}
+
+/** One mode of Polymetis: its name, whether it is on (in words, not by colour alone), its control and one line on
+    what it changes, for which models and from when. */
+function PmMode(props) {
+  return h("li", { className: "poly-pm-mode" + (props.on ? " poly-pm-mode-on" : "") },
+    h("div", { className: "poly-pm-mode-head" },
+      h("span", { className: "poly-pm-mode-name" }, props.name),
+      h("span", { className: "poly-pm-mode-state" }, props.word || (props.on ? "on" : "off")),
+      props.control ? h("span", { className: "poly-pm-mode-control" }, props.control) : null),
+    h("p", { className: "poly-pm-mode-line" }, props.line),
+    props.children);
+}
+
+function PmView(props) {
+  const st = usePoll("/polymetis/state", 15000);
+  const acts = PmUseActions();
+  const [days, setDays] = useState(30);
+  const [skill, setSkill] = useState("");
+  const places = useRef({});
+  const s = st.data, installed = !!(s && s.installed);
+  const report = usePoll(installed ? "/polymetis/report?days=" + days : null, 60000);
+  function place(name) { return function (el) { places.current[name] = el; }; }
+  if (!s) {
+    return st.error ? h(ErrorState, { error: st.error, title: "Could not read Polymetis's state", onRetry: st.reload })
+      : h(Card, { title: "Polymetis" }, h(Skeleton, { lines: 4, label: "Reading Polymetis's state" }));
+  }
+  if (!installed) return h(PmNotInstalled, { state: s, acts: acts });
+  return h("div", { className: "poly-stack poly-pm" },
+    st.error ? h(Problem, { text: "Could not read Polymetis's state again (" + st.error + "). This shows the last answer." }) : null,
+    h(PmTop, { state: s, acts: acts, onExperiment: function () { PmScrollTo(places.current.experiment); } }),
+    h("div", { ref: place("experiment"), className: "poly-pm-place", tabIndex: -1, role: "region", "aria-label": "Experiment" },
+      h(PmExperiment, { state: s, report: report, days: days, acts: acts })),
+    h("div", { ref: place("decisions"), className: "poly-pm-place", tabIndex: -1, role: "region", "aria-label": "Decisions" },
+      h(PmDecisions, { state: s, skill: skill, setSkill: setSkill, openRow: props.openRow })),
+    h(PmSkillTable, { state: s, days: days, onDecisions: function (name) { setSkill(name); PmScrollTo(places.current.decisions); } }),
+    h(PmTry, { state: s }),
+    h(PmReport, { state: s, report: report, days: days, setDays: setDays }),
+    h(PmFiles, { acts: acts }));
+}
+
+/** [102] Not installed: what Polymetis does, and the install that works (Hermes's own command, with --enable). */
+function PmNotInstalled(props) {
+  const install = props.state.install || {};
+  return h(Card, { title: "Polymetis" },
+    h(EmptyState, { action: h("div", { className: "poly-stack poly-pm-install" },
+      h(PmAction, { acts: props.acts, id: "polymetis.install", label: "Install Polymetis" }),
+      install.command ? h(CopyCommand, { command: install.command, note: "or run this in a terminal" }) : null) },
+      "Polymetis is not installed in this profile. It ranks the skills for each turn by the words of the message, can " +
+      "name the best ones to the model as a tip, and can give local models smaller requests. It starts by watching: it " +
+      "decides and logs, and changes nothing a model gets until you turn a mode on."));
+}
+
+/** [85] [88] The top: on or off, the modes, the facts of the running gateway, and the problems with their fixes. */
+function PmTop(props) {
+  const s = props.state, acts = props.acts, set = s.settings || {}, router = s.router || {}, ab = s.ablation || {};
+  const apply = PmList(set.apply), tips = apply.indexOf("tips") >= 0, local = apply.indexOf("local_tools") >= 0;
+  const [saving, setSaving] = useState(false);
+  function save(changes) { setSaving(true); PmSave(changes).then(function () { setSaving(false); }); }
+  const max = typeof set.max_tips === "number" ? set.max_tips : null;
+  return h(Card, { title: "Polymetis", className: "poly-pm-top",
+    extra: h("span", { className: "poly-inline" }, s.version ? h(Badge, { tone: "plain" }, "version " + s.version) : null,
+      h(Badge, { tone: s.enabled ? "ok" : "plain" }, s.enabled ? "on" : "off")) },
+    h("p", { className: "poly-muted poly-pm-intro" }, "Polymetis ranks this profile's skills for each turn by the words of the message. " +
+      "It can name the best ones to the model as a tip, and give local models a smaller request. Each mode says what it changes, for which models and from when."),
+    h(PmOnOff, { state: s, acts: acts }),
+    !s.enabled ? h("p", { className: "poly-muted poly-small" }, "Polymetis is off, so none of these modes runs now. They still save, for when it is on.") : null,
+    h("ul", { className: "poly-pm-modes", "aria-label": "What Polymetis changes" },
+      h(PmMode, { name: "Watch", on: s.enabled && !apply.length, word: !apply.length ? "on" : "off",
+        line: "Polymetis ranks the skills, gives each session a level and logs it. No model gets anything different. From the next turn.",
+        control: apply.length ? h(Button, { disabled: saving, onClick: function () { save({ apply: [] }); } }, "Only watch") : null }),
+      h(PmMode, { name: "Tips", on: s.enabled && tips,
+        line: max === 0 ? "max_tips is 0, so no tip is sent even with tips on. Raise it under Settings, Polymetis."
+          : "A turn whose best skill scores at least min_score (" + PmNum(set.min_score) + ") gets a hint in its message that names up to " +
+            PmCount(max, "skill") + ". Every model gets it; only a local request that smaller local requests shape drops it. From the next turn.",
+        control: h(Switch, { id: "poly-pm-tips", label: "Tips", on: tips, disabled: saving, onChange: function (on) { save({ apply: PmApply(apply, "tips", on) }); } }) }),
+      h(PmMode, { name: "Smaller local requests", on: s.enabled && local,
+        line: "A request that the Polytropos router sends to a local model gets only " + PmCount(PmList(set.local_tools).length, "tool") +
+          " and the session's own skills, so more turns fit a local model. Cloud models get Hermes's request as it is. From the next turn; a running session keeps its level.",
+        control: h(Switch, { id: "poly-pm-local", label: "Smaller local requests", on: local, disabled: saving, onChange: function (on) { save({ apply: PmApply(apply, "local_tools", on) }); } }) },
+        router.installed === false ? h("p", { className: "poly-pm-warn" }, "The Polytropos router is not installed in this profile, so this changes no request.")
+          : router.default === false ? h("div", null,
+            h("p", { className: local ? "poly-pm-warn" : "poly-muted poly-small" }, "The router is not this profile's default model, so no request goes through it" + (local ? " and this changes nothing yet." : ". This needs it.")),
+            local ? h(PmFix, { fix: { action: "router.make_default", label: "Make the router the default model", command: "hermes polytropos default" }, state: s, acts: acts }) : null)
+          : null),
+      h(PmMode, { name: "Experiment", on: !!ab.configured && ab.state !== "ended", word: ab.configured ? PM_ABLATION_WORD[ab.state] || ab.state : "off",
+        line: "A share of new sessions runs without skills, for every model, and the report compares both groups. From the gateway's next load of the plugin.",
+        control: h(Button, { variant: "ghost", onClick: props.onExperiment }, ab.configured ? "See the experiment" : "Set one up") })),
+    h(PmFacts, { state: s }),
+    h(PmNotes, { state: s }),
+    h(PmProblems, { state: s, acts: acts, onExperiment: props.onExperiment }));
+}
+
+/** On or off, through Hermes's own enable and disable for this profile, with what each needs to count. */
+function PmOnOff(props) {
+  const s = props.state;
+  return h("div", { className: "poly-pm-onoff" },
+    h(StatusDot, { state: s.enabled ? "ok" : "off" }),
+    h("div", { className: "poly-pm-onoff-text" },
+      h("strong", null, s.enabled ? "On in this profile" : "Off in this profile"),
+      h("p", { className: "poly-muted" }, s.enabled
+        ? "Turning it off unloads it from this profile's running gateway at once. A chat open in a terminal (CLI or TUI) keeps it until that chat ends. Its settings and its log stay."
+        : "Hermes does not load it, so it decides, logs and changes nothing. Turning it on loads it in the running gateway at once; a chat open in a terminal gets it when it starts again.")),
+    h(PmAction, { key: s.enabled ? "off" : "on", acts: props.acts, id: s.enabled ? "polymetis.disable" : "polymetis.enable",
+      label: s.enabled ? "Turn off Polymetis" : "Turn on Polymetis", variant: s.enabled ? "outline" : "primary" }));
+}
+
+function PmGatewayText(g) {
+  if (!g.running) return "not running. Polymetis runs in each chat you start in a terminal, and in the gateway once it starts.";
+  if (!g.loaded) return "runs, and has not loaded this Polymetis yet, or has started no turn since";
+  return "runs Polymetis " + (g.version || "") + ", loaded " + PmTime(g.loaded_at) + (g.serving ? "" : ", no turn since") + (g.log === false ? ", with its log off" : "");
+}
+
+function PmBreakdown(counts, words) {
+  return Object.entries(PmMapping(counts)).map(function (e) { return PmNum(e[1], 0) + " " + ((words || {})[e[0]] || e[0]); }).join(", ");
+}
+
+/** What the running gateway, the log, the open sessions and the saved skill index say now. */
+function PmFacts(props) {
+  const s = props.state, log = s.log || {}, open = s.open_sessions || {}, idx = s.index || {};
+  return h(KeyValue, { items: [
+    ["Gateway", PmGatewayText(s.gateway || {})],
+    ["Log", log.on ? "on" + (log.last ? ", last decision " + ago(log.last) : ", no decision yet") + (log.bytes != null ? ", " + PmSize(log.bytes) : "")
+      : "off: no new decision is written down"],
+    ["Open sessions", open.total ? PmCount(open.total, "session") + (open.busy ? ", " + PmNum(open.busy, 0) + " running a turn" : "") +
+      "; levels " + PmBreakdown(open.levels) + "; " + PmBreakdown(open.arms, PM_ARM_WORD) : null],
+    ["Skill index", idx.skills ? PmCount(idx.skills, "skill") + ", as Hermes listed them on " + PmWords(idx.platforms)
+      : "none saved yet: Polymetis saves the skills it sees at a turn's first request, while log is on"],
+  ] });
+}
+
+/** Notes on the state: the log is off, the gateway runs older code, the code cannot be read, and Polymetis's lines in
+    Hermes's error log. */
+function PmNotes(props) {
+  const s = props.state, g = s.gateway || {}, notes = [];
+  if (s.log && !s.log.on) {
+    notes.push(h("div", { key: "log", className: "poly-note" },
+      h("p", null, "The log is off, so no new decision shows here, the report gets nothing new, and the first turn after a start gets no tip."),
+      h(PmSaveButton, { label: "Turn the log on", changes: { log: true } })));
+  }
+  if (g.stale) {
+    notes.push(h("div", { key: "stale", className: "poly-note" },
+      h("p", null, "The gateway still runs Polymetis " + g.version + ", and " + s.version + " is installed. It runs the new code after a restart, which interrupts the chats that are running."),
+      h(CopyCommand, { command: "hermes gateway restart" })));
+  }
+  if (s.importable === false) {
+    notes.push(h("div", { key: "code", className: "poly-note" },
+      h("p", null, "Polytropos cannot read Polymetis's code in this profile, so the check of its settings, Try a message and the report's own numbers are missing. Reinstall it."),
+      h(CopyCommand, { command: "hermes plugins update polymetis" })));
+  }
+  const errors = PmList(s.errors);
+  return h(React.Fragment, null,
+    notes.length ? h("div", { className: "poly-notes poly-pm-notes" }, notes) : null,
+    errors.length ? h("details", { className: "poly-pm-errors" },
+      h("summary", null, "Polymetis in Hermes's error log, last 3 days: " + PmCount(errors.length, "line")),
+      h("pre", null, errors.join("\n"))) : null);
+}
+
+/** [98] The settings' problems, as Polymetis reads them, and those the running processes found, each with its fix. */
+function PmProblems(props) {
+  const s = props.state, list = PmList(s.problems);
+  if (!list.length) return null;
+  return h(Section, { title: "Problems" },
+    h("ul", { className: "poly-pm-problems" }, list.map(function (p, i) {
+      return h("li", { key: p.key + ":" + i, className: "poly-pm-problem" },
+        h(StatusDot, { state: "warn" }),
+        h("div", null,
+          h("p", null, h("strong", { className: "poly-mono" }, p.key), ": " + p.message +
+            (p.source === "gateway" ? " (the running gateway says so)" : p.source === "process" ? " (a running process says so)" : "")),
+          h(PmFix, { fix: p.fix, state: s, acts: props.acts, onExperiment: props.onExperiment })));
+    })));
+}
+
+/** A problem's fix: quote the experiment's date, the experiment's card on this view, an action of the server (else its
+    command to copy), a command, or the way to Settings. */
+function PmFix(props) {
+  const fix = props.fix, acts = props.acts;
+  if (!fix) return null;
+  if (fix.quote_until) {
+    return h(PmSaveButton, { label: "Put the date in quotes", changes: { ablation: { share: (props.state.ablation || {}).share || 0, until: fix.quote_until } } });
+  }
+  if (fix.place === "experiment") {
+    return props.onExperiment ? h(Button, { variant: "ghost", onClick: props.onExperiment }, "Change it under Experiment") : null;
+  }
+  if (fix.action) {
+    const asked = acts.poll.data || acts.poll.error;  // while /actions loads, the button says it is checking
+    return acts.byId[fix.action] || !asked ? h(PmAction, { acts: acts, id: fix.action, label: fix.label })
+      : h(CopyCommand, { command: fix.command, note: "this server offers no button for it" });
+  }
+  if (fix.command) return h(CopyCommand, { command: fix.command, note: fix.note });
+  if (fix.view) return h(ViewLink, { view: fix.view }, "Change it under Settings, Polymetis");
+  return null;
+}
+
+POLY.views.push({ id: "skills", label: "Polymetis", order: 50, Component: PmView });
+POLY.help.push(
+  { view: "skills", term: "Watch", text: "Polymetis ranks the skills for each turn, gives each session a level and logs it, and changes nothing a model gets." },
+  { view: "skills", term: "Tip", text: "A hint in a turn's message that names one or two skills that fit it. The model decides whether to load one." },
+  { view: "skills", term: "Would tip, not sent", text: "The skills a tip would have named while tips were off, or in a session of the experiment's group without skills." },
+  { view: "skills", term: "Level", text: "What a local model's requests carry in a session: none, no skills; lean, only the session's own; full, Hermes's whole index. It stays for the session, and changes requests only while smaller local requests are on." },
+  { view: "skills", term: "Score and min_score", text: "How well a skill's name and description share the message's words. A skill needs min_score for a tip, and a new session for lean." },
+  { view: "skills", term: "Candidate", text: "One of the 5 best skills of a turn, which the log keeps with their scores." },
+  { view: "skills", term: "Variant", text: "The request prepared for a local model: full, lean, none, or bare, without tools, to fit a small window." },
+  { view: "skills", term: "Pin and block", text: "A pinned skill ranks first and stays in lean local requests; a blocked one is never ranked or tipped. A block wins over a pin." },
+  { view: "skills", term: "Experiment", text: "A share of new sessions runs without skills, so the report can compare both groups on tool errors, corrections, repeats, failed turns and tokens." },
+  { view: "skills", term: "Group", text: "With or without skills: the experiment's group of a session that started while it ran." });
 
 // --- src/55-view-memory.js
 // --- Memory (p2-memory-ui): Holographic's facts and names as a graph beside the notes folder, what Holographic asks,
@@ -3681,36 +3980,126 @@ function MemorySettings(props) {
 POLY.settingsSections.push({ id: "memory", label: "Memory", order: 30, Component: MemorySettings });
 
 // --- src/57-settings-polymetis.js
-// --- settings section: Polymetis, when it is installed in this profile
+// --- Settings, Polymetis: its settings as Polymetis reads them, with help texts that say what each one changes, for
+// which models and from when [86]; pins and blocks checked against the skill index [101]; levels for the platforms
+// Hermes knows [96]. The experiment is set in the Polymetis view. Without Polymetis, the way to install it [102].
+// p2-polymetis-ui
 
-function PolymetisSettings(props) {
+const PM_SETTING_KEYS = ["apply", "log", "min_score", "max_tips", "pin", "block", "local_tools", "platform_levels"];
+
+/** The names of the tools Hermes has in this profile, through Hermes's own client; null while unknown. */
+function PmUseTools() {
+  const [tools, setTools] = useState(null);
+  useEffect(function () {
+    if (!SDK.api || typeof SDK.api.getToolsets !== "function") return undefined;
+    let alive = true;
+    SDK.api.getToolsets().then(function (sets) {
+      const names = new Set();
+      PmList(sets).forEach(function (t) { PmList(t && t.tools).forEach(function (n) { if (typeof n === "string") names.add(n); }); });
+      if (alive && names.size) setTools(Array.from(names).sort());
+    }, function () {});
+    return function () { alive = false; };
+  }, []);
+  return tools;
+}
+
+/** The platforms for a level: those Hermes knows, with its labels, from the state; else the settings' own list. */
+function PmPlatforms(state, fallback) {
+  const known = state && PmList(state.platforms).length ? state.platforms : PmList(fallback).map(function (p) { return { name: p, label: p }; });
+  return known.filter(function (p) { return p && typeof p.name === "string"; });
+}
+
+/** A level per platform: a select for each platform set, named by Hermes's label, and a select to add one. */
+function PmLevels(props) {
+  const value = PmMapping(props.value), labels = {};
+  const [adding, setAdding] = useState("");
+  props.platforms.forEach(function (p) { labels[p.name] = p.label || p.name; });
+  const free = props.platforms.filter(function (p) { return !(p.name in value); });
+  function update(k, v) { const n = Object.assign({}, value); if (v == null) delete n[k]; else n[k] = v; props.onChange(n); }
+  function name(k) { return labels[k] || k; }
+  return h("div", { className: "poly-hints" },
+    Object.keys(value).map(function (k) {
+      return h("div", { key: k, className: "poly-hint" }, h("span", null, name(k), name(k) !== k ? h("span", { className: "poly-muted poly-mono" }, " " + k) : null),
+        h(Select, { value: value[k], options: props.levels, label: "Level for " + name(k), disabled: props.disabled, onChange: function (v) { update(k, v); } }),
+        h("button", { type: "button", className: "poly-icon-btn", "aria-label": "Remove the level for " + name(k), disabled: props.disabled, onClick: function () { update(k, null); } }, "×"));
+    }),
+    h("div", { className: "poly-route-add" },
+      h(Select, { id: props.id, value: adding, label: "Platform to add", placeholder: "Add a platform…", disabled: props.disabled, "aria-describedby": props["aria-describedby"],
+        options: free.map(function (p) { return [p.name, labels[p.name] !== p.name ? labels[p.name] + " (" + p.name + ")" : p.name]; }), onChange: setAdding }),
+      h(Button, { disabled: !adding || props.disabled, onClick: function () { update(adding, props.levels[0]); setAdding(""); } }, "Add")));
+}
+
+/** [101] Names Polymetis would ignore: not in its skill index, off in Hermes, or pinned and blocked at once. `known`:
+    the names Polymetis can rank (PmKnownSkills); `hermes`: Hermes's own list, or null while unknown. */
+function PmNameNotes(props) {
+  const known = PmList(props.known), names = PmNames(props.names), hermes = PmList(props.hermes);
+  const off = names.filter(function (n) { return known.indexOf(n) < 0 && hermes.some(function (k) { return k.name === n; }); });
+  const unknown = known.length ? names.filter(function (n) { return known.indexOf(n) < 0 && off.indexOf(n) < 0; }) : [];
+  const both = props.blocked ? names.filter(function (n) { return PmNames(props.blocked).indexOf(n) >= 0; }) : [];
+  if (!unknown.length && !off.length && !both.length) return null;
+  return h("div", { className: "poly-pm-name-notes" },
+    unknown.length ? h("p", { className: "poly-pm-warn" }, "Not in the skill index, so Polymetis ignores " + (unknown.length === 1 ? "it" : "them") + ": " + unknown.join(", ") + ". Check the name.") : null,
+    off.length ? h("p", { className: "poly-pm-warn" }, "Off in Hermes, so no request lists " + (off.length === 1 ? "it" : "them") + " and Polymetis ignores " + (off.length === 1 ? "it" : "them") + ": " + off.join(", ") + ".") : null,
+    both.length ? h("p", { className: "poly-pm-warn" }, "Blocked too, and a block wins, so the pin has no effect: " + both.join(", ") + ".") : null);
+}
+
+function PmSettings(props) {
   const pm = props.data.polymetis;
-  if (!pm || !pm.installed) return null;
-  return h(SettingsCard, { id: "polymetis", section: "polymetis", title: "Polymetis", applies: "Mostly from the next session; an ablation after a gateway restart", onSaved: props.onSaved, values: pm.values,
+  const installed = !!(pm && pm.installed);
+  const st = usePoll(installed ? "/polymetis/state" : null, 60000), s = st.data;
+  const tools = PmUseTools();
+  const hermes = PmUseHermesSkills(installed).list, known = PmKnownSkills(pm && pm.skills, hermes);
+  if (!installed) {
+    return h(Card, { title: "Polymetis" },
+      h(EmptyState, { action: h(ViewLink, { view: "skills" }, "Install it in the Polymetis view ", h(Icon, { name: "arrow" })) },
+        "Polymetis is not installed in this profile, so it has no settings here. It chooses the skills for each turn: tips for every model, and smaller requests for local ones."));
+  }
+  const values = {};
+  PM_SETTING_KEYS.forEach(function (k) { values[k] = pm.values[k]; });
+  const platforms = PmPlatforms(s, pm.platforms), problems = PmList(s && s.problems).filter(function (p) { return p.source === "settings"; });
+  const router = (s && s.router) || {}, defaults = (s && s.defaults) || {};
+  return h(SettingsCard, { id: "polymetis", section: "polymetis", title: "Polymetis", applies: "From the next turn; pins and levels per platform from the next session",
+    onSaved: props.onSaved, values: values,
     render: function (d, set, bad) {
+      const apply = PmList(d.apply), localOn = apply.indexOf("local_tools") >= 0, tools0 = PmNames(d.local_tools);
+      const typos = tools ? tools0.filter(function (n) { return tools.indexOf(n) < 0; }) : [];
       return h("div", { className: "poly-form" },
-        h(Field, { id: "poly-apply-tips", label: "Give strong models a tip", help: "One or two relevant skills, named in the turn. Off is shadow mode: deciding and logging only." },
-          h(Switch, { id: "poly-apply-tips", label: "Tips", on: d.apply.indexOf("tips") >= 0, onChange: function (v) { set("apply", v ? d.apply.concat(["tips"]) : d.apply.filter(function (x) { return x !== "tips"; })); } })),
-        h(Field, { id: "poly-apply-local", label: "Smaller requests for local models", help: "Local models behind the router get only the tools below and the chosen skills." },
-          h(Switch, { id: "poly-apply-local", label: "Local tools", on: d.apply.indexOf("local_tools") >= 0, onChange: function (v) { set("apply", v ? d.apply.concat(["local_tools"]) : d.apply.filter(function (x) { return x !== "local_tools"; })); } })),
-        h(Field, { id: "poly-min-score", label: "Least match for a tip", help: "Below this score a turn gets no skill at all.", error: bad === "min_score" ? "From 0 to 1000" : null },
+        problems.length ? h("div", { className: "poly-notes" }, problems.map(function (p, i) {
+          return h("p", { key: i, className: "poly-note" }, h("strong", { className: "poly-mono" }, p.key), ": " + p.message);
+        })) : null,
+        h("p", { className: "poly-muted poly-small" }, "Both switches off is watch mode: Polymetis decides and logs each turn, and changes nothing a model gets. The experiment is set in the ",
+          h(ViewLink, { view: "skills" }, "Polymetis view"), "."),
+        h(Field, { id: "poly-apply-tips", label: "Tips", help: "A hint in the user's message that names up to max_tips skills scoring at least min_score. Every model gets it, cloud and local; only a local request that smaller local requests shape drops it." },
+          h(Switch, { id: "poly-apply-tips", label: "Tips", on: apply.indexOf("tips") >= 0, onChange: function (v) { set("apply", PmApply(apply, "tips", v)); } })),
+        h(Field, { id: "poly-apply-local", label: "Smaller requests for local models", help: "A request the Polytropos router sends to a local model keeps only the tools below, skill_view and the session's own skills, or no skill index at the level none. Cloud models get Hermes's request as it is." },
+          h(Switch, { id: "poly-apply-local", label: "Smaller requests for local models", on: localOn, onChange: function (v) { set("apply", PmApply(apply, "local_tools", v)); } }),
+          localOn && (router.installed === false || router.default === false) ? h("p", { className: "poly-pm-warn" }, router.installed === false
+            ? "The Polytropos router is not installed in this profile, so this changes no request."
+            : "The router is not this profile's default model, so no request goes through it and this changes nothing yet. The Polymetis view can make it the default.") : null),
+        h(Field, { id: "poly-min-score", label: "min_score: the least score for a tip", error: bad === "min_score" ? "From 0 to 1000" : null,
+          help: "Below it a turn gets no tip, and a new session starts at the level none, so its local requests carry no skills. Cloud models keep Hermes's whole index. Try a message in the Polymetis view to see the scale. Tips from the next turn, levels from the next session." },
           h(NumberInput, { id: "poly-min-score", value: d.min_score, min: 0, max: 1000, step: 0.5, onChange: function (v) { set("min_score", v); } })),
-        h(Field, { id: "poly-max-tips", label: "Skills per tip" },
+        h(Field, { id: "poly-max-tips", label: "max_tips: skills per tip", error: bad === "max_tips" ? "A whole number from 0 to 5" : null, help: "0 sends no tip, even with Tips on." },
           h(NumberInput, { id: "poly-max-tips", value: d.max_tips, min: 0, max: 5, onChange: function (v) { set("max_tips", v); } })),
-        h(Field, { id: "poly-pin", label: "Always offer", help: "Pinned skills come first." },
-          h(Chips, { id: "poly-pin", name: "pin", label: "Skill to pin", value: d.pin, suggestions: pm.skills, onChange: function (v) { set("pin", v); } })),
-        h(Field, { id: "poly-block", label: "Never offer", help: "Blocked skills leave the index from the next turn." },
-          h(Chips, { id: "poly-block", name: "block", label: "Skill to block", value: d.block, suggestions: pm.skills, onChange: function (v) { set("block", v); } })),
-        h(Field, { id: "poly-local-tools", label: "Tools for local models" },
-          h(Chips, { id: "poly-local-tools", name: "local_tools", label: "Tool", value: d.local_tools, onChange: function (v) { set("local_tools", v); } })),
-        h(Field, { id: "poly-levels", label: "Level per platform", help: "none: no skills; lean: a short list; full: Hermes's own." },
-          h(Hints, { id: "poly-levels", value: d.platform_levels, platforms: pm.platforms, routes: pm.levels, itemLabel: "Level", onChange: function (v) { set("platform_levels", v); } })),
-        h(Field, { id: "poly-log", label: "Log Polymetis's choices", help: "Needed for the Skills view." },
-          h(Switch, { id: "poly-log", label: "Log", on: d.log, onChange: function (v) { set("log", v); } })));
+        h(Field, { id: "poly-pin", label: "Pin", help: "A pinned skill ranks first and stays in a lean local request. It gets no tip below min_score, and changes nothing for cloud models. Ranking from the next turn, the local request from the next session." },
+          h(Chips, { id: "poly-pin", name: "pin", label: "Skill to pin", value: PmNames(d.pin), suggestions: known, onChange: function (v) { set("pin", v); } }),
+          h(PmNameNotes, { names: d.pin, known: known, hermes: hermes, blocked: d.block })),
+        h(Field, { id: "poly-block", label: "Block", help: "A blocked skill is never ranked or tipped, and leaves lean local requests. Hermes still lists it to cloud models and in full requests; to drop it there, turn it off on Hermes's Skills page." },
+          h(Chips, { id: "poly-block", name: "block", label: "Skill to block", value: PmNames(d.block), suggestions: known, onChange: function (v) { set("block", v); } }),
+          h(PmNameNotes, { names: d.block, known: known, hermes: hermes })),
+        h(Field, { id: "poly-local-tools", label: "Tools for local models", error: !tools0.length ? "Keep at least one tool: without one, a local model at lean or none can only answer in text." : bad === "local_tools" ? "Check these tool names" : null,
+          help: "The tools a smaller local request keeps, besides skill_view. Only while smaller local requests are on." },
+          h(Chips, { id: "poly-local-tools", name: "local_tools", label: "Tool", value: tools0, suggestions: tools, onChange: function (v) { set("local_tools", v); } }),
+          typos.length ? h("p", { className: "poly-pm-warn" }, "Hermes has no tool by " + (typos.length === 1 ? "this name" : "these names") + " in this profile: " + typos.join(", ") + ". A local request leaves " + (typos.length === 1 ? "it" : "them") + " out.") : null,
+          PmList(defaults.local_tools).length && stable(PmNames(defaults.local_tools)) !== stable(tools0) ? h(Button, { variant: "ghost", onClick: function () { set("local_tools", PmNames(defaults.local_tools)); } }, "Use the defaults") : null),
+        h(Field, { id: "poly-levels", label: "Level per platform", help: "A level for every session on a platform, instead of the one its first turn earns: none, no skills and no tips; lean, the session's own skills; full, Hermes's whole index. It changes requests only while smaller local requests are on. From the next session." },
+          h(PmLevels, { id: "poly-levels", value: d.platform_levels, platforms: platforms, levels: PmList(pm.levels), onChange: function (v) { set("platform_levels", v); } })),
+        h(Field, { id: "poly-log", label: "Log the decisions", help: "Each turn's decision, in Polymetis's log on this machine: the Polymetis view and hermes polymetis report read it, and the skill index is saved with it. Off keeps what was logged." },
+          h(Switch, { id: "poly-log", label: "Log the decisions", on: !!d.log, onChange: function (v) { set("log", v); } })));
     } });
 }
 
-POLY.settingsSections.push({ id: "polymetis", label: "Polymetis", order: 50, Component: PolymetisSettings });
+POLY.settingsSections.push({ id: "polymetis", label: "Polymetis", order: 50, Component: PmSettings });
 
 // --- src/57-settings-router.js
 // --- settings section: the router's steps, its log and the context windows
@@ -4643,6 +5032,114 @@ function MemUseSteady(data, key) {
     if (json !== r.json) { r.json = json; r.kept = data; }
   }
   return r.kept;
+}
+
+// --- src/58-polymetis-ui-experiment.js
+// --- Polymetis: the experiment, a part of the Polymetis view (54-view-skills.js). A share of new sessions runs
+// without skills until a day, and the report compares both groups. It is Polymetis's setting ablation, saved through
+// PUT /settings/polymetis; a process starts it at its next load of the plugin, which Start now asks of the gateway.
+// p2-polymetis-ui
+
+function PmExperimentState(ab, gatewayRunning) {
+  const last = ab.until ? " Its last day is " + PmDay(ab.until) + "." : " It runs until you stop it.";
+  if (ab.state === "running") return "Running in the gateway: each new session joins a group as it starts." + last;
+  if (ab.state === "waiting") return "Set, and waiting: the gateway loaded Polymetis before it was set, so it starts at the gateway's next load of the plugin." + last;
+  if (ab.state === "set") return (gatewayRunning ? "Set." : "Set. No gateway runs now, so it starts when one starts, and in each chat started in a terminal.") + last;
+  if (ab.state === "ended") return "Ended on " + PmDay(ab.until) + ": no new session joins a group. The report below still compares the sessions that ran.";
+  if (ab.state === "refused") return "Set, but Polymetis refuses it, so none runs: " + (ab.problem || "its settings have a problem") + ". Save a share and a last day below, or stop it.";
+  return "No experiment is set. Every session gets its skills as Polymetis decides.";
+}
+
+function PmShareOf(ab) { return ab.configured && ab.state !== "ended" ? Math.round(ab.share * 1000) / 10 : 25; }
+function PmUntilOf(ab) { return ab.configured && ab.state !== "ended" ? ab.until || "" : PmToday(7); }
+
+function PmExperiment(props) {
+  const s = props.state, ab = s.ablation || {}, g = s.gateway || {}, acts = props.acts;
+  const rep = props.report.data, summary = (rep && rep.summary) || {};
+  const [share, setShare] = useState(PmShareOf(ab));
+  const [until, setUntil] = useState(PmUntilOf(ab));
+  const [busy, setBusy] = useState(false);
+  useEffect(function () { setShare(PmShareOf(ab)); setUntil(PmUntilOf(ab)); }, [ab.configured, ab.state === "ended", ab.share, ab.until]);
+  const live = ab.configured && ab.state !== "ended";
+  const shareBad = !(typeof share === "number" && share > 0 && share <= 100) ? "A share from 1 to 100 percent" : null;
+  const untilBad = until && until < PmToday(0) ? "A day from today on, or empty to run until you stop it" : null;
+  // a refused one saves as it is too: the save writes share and until alone, which drops a key Polymetis does not read
+  const changed = !live || ab.state === "refused" || share !== PmShareOf(ab) || (until || "") !== (ab.until || "");
+  function save(value) {
+    setBusy(true);
+    PmSave({ ablation: value }).then(function () { setBusy(false); });
+  }
+  const proposal = summary.ablation_proposal;
+  return h(Card, { title: "Experiment", className: "poly-pm-experiment", extra: h(Badge, { tone: ab.state === "running" ? "ok" : ab.state === "waiting" ? "warn" : ab.state === "refused" ? "bad" : "plain" }, PM_ABLATION_WORD[ab.state] || "off") },
+    h("p", { className: "poly-muted" }, "Does this profile do better with its skills? A share of new sessions runs without them: no tip, and the level none, for every model. " +
+      "The report then compares both groups on tool errors, corrections, repeats, failed turns and tokens. A session keeps its group to its end."),
+    h("p", { className: "poly-pm-state", role: "status" }, PmExperimentState(ab, g.running)),
+    ab.state === "waiting" ? h("div", { className: "poly-pm-start" },
+      h(PmAction, { acts: acts, id: "polymetis.reload", label: "Start now" }),
+      h("p", { className: "poly-muted poly-small" }, "Start now asks the gateway to load its plugins again; running sessions keep going, without a group. " +
+        "Chats open in a terminal (CLI or TUI) start it at their next start.")) : null,
+    (!ab.configured || ab.state === "ended") && ab.ready ? h("div", { className: "poly-notes poly-notes-calm" },
+      h("p", null, "The gateway still copies each request, as the experiment needed, until it loads Polymetis again. A restart ends that."),
+      h(CopyCommand, { command: "hermes gateway restart", note: "interrupts the chats that run in the gateway" })) : null,
+    h("div", { className: "poly-form poly-pm-experiment-form" },
+      h(Field, { id: "poly-pm-share", label: "Share of new sessions without skills, in percent", error: shareBad },
+        h(NumberInput, { id: "poly-pm-share", value: share, min: 1, max: 100, step: 1, onChange: setShare })),
+      h(Field, { id: "poly-pm-until", label: "Last day", help: "Empty: it runs until you stop it.", error: untilBad },
+        h("input", { id: "poly-pm-until", type: "date", className: "poly-input", value: until, min: PmToday(0),
+          onChange: function (e) { setUntil(e.target.value); } }))),
+    h("div", { className: "poly-save-row" },
+      h(Button, { variant: live ? "outline" : "primary", disabled: busy || !!shareBad || !!untilBad || !changed,
+        onClick: function () { save({ share: Math.round(share * 10) / 1000, until: until || null }); } },
+        live ? "Save the experiment" : "Start the experiment"),
+      live ? h(Button, { variant: "danger", disabled: busy, onClick: function () { save({ share: 0, until: null }); } }, "Stop the experiment") : null,
+      h("span", { className: "poly-muted poly-small" }, live ? "A new share or day counts from the gateway's next load of the plugin; a stop from the next turn."
+        : "It starts at the gateway's next load of the plugin; this view then offers Start now.")),
+    proposal ? h(PmProposal, { proposal: proposal, onUse: function () { setShare(Math.round(proposal.share * 100)); setUntil(proposal.until || PmToday(7)); } }) : null,
+    h(PmArms, { state: s, report: props.report, days: props.days }));
+}
+
+/** [35] The report's proposal: an experiment week after a new model, as a form to fill or a command. */
+function PmProposal(props) {
+  const p = props.proposal, models = PmList(p.new_models);
+  return h("div", { className: "poly-notes poly-notes-calm poly-pm-proposal" },
+    h("p", null, models.length ? "The report proposes an experiment: this profile uses a new model since the last one (" + PmWords(models) + ")."
+      : "The report proposes an experiment: none ran in the last 90 days."),
+    h("p", null, PmPercent(p.share) + " of new sessions, through " + PmDay(p.until) + "."),
+    h("div", { className: "poly-inline" },
+      h(Button, { onClick: props.onUse }, "Use this proposal"),
+      p.command ? h(CopyCommand, { command: p.command }) : null));
+}
+
+const PM_PER_TURN = [["tool_errors", "Tool errors"], ["corrections", "Corrections"], ["repeats", "Repeats"], ["failed", "Failed"], ["tokens", "Tokens"]];
+
+/** Sessions per group, open now and in the report's window, and the report's comparison per group. */
+function PmArms(props) {
+  const s = props.state, open = PmMapping((s.open_sessions || {}).arms), rep = props.report;
+  const summary = rep.data && rep.data.summary, cmp = summary && summary.comparison;
+  const now = ["normal", "ablation"].filter(function (k) { return open[k]; }).map(function (k) { return PmNum(open[k], 0) + " " + PM_ARM_WORD[k]; });
+  let body;
+  if (!rep.data) body = rep.error ? h(ErrorState, { error: rep.error, title: "Could not read the report", onRetry: rep.reload }) : h(Skeleton, { lines: 2, label: "Reading the report" });
+  else if (rep.data.source === "polytropos") body = h("p", { className: "poly-muted" }, "This Polymetis is older and keeps no groups, so there is nothing to compare. Update it: hermes plugins update polymetis");
+  else if (!cmp) body = h("p", { className: "poly-muted" }, "No experiment ran in the last " + PmCount(props.days, "day") + ", so there is nothing to compare yet.");
+  else {
+    const sub = cmp.subagents;
+    body = h(React.Fragment, null,
+      h(Table, { caption: "Both groups of the experiment, per turn", columns: ["Group", "Sessions", "Turns"].concat(PM_PER_TURN.map(function (c) { return c[1] + " per turn"; })) },
+        ["normal", "ablation"].map(function (k) {
+          const g = PmMapping(cmp.groups && cmp.groups[k]), per = PmMapping(g.per_turn);
+          return h("tr", { key: k }, h("th", { scope: "row" }, PmCapital(PM_ARM_WORD[k])), h("td", null, PmNum(g.sessions, 0)), h("td", null, PmNum(g.turns, 0)),
+            PM_PER_TURN.map(function (c) { return h("td", { key: c[0] }, c[0] === "tokens" ? PmNum(per[c[0]], 0) : PmNum(per[c[0]], 2)); }));
+        })),
+      sub ? h("p", { className: "poly-muted poly-small" }, "Subagents: " + ["normal", "ablation"].map(function (k) {
+        const x = PmMapping(sub[k]);
+        return PM_ARM_WORD[k] + " " + PmNum(x.subagents, 0) + ", " + PmNum(x.tokens_each, 0) + " tokens each";
+      }).join("; ") + ".") : null,
+      cmp.left_out ? h("p", { className: "poly-muted poly-small" }, PmCount(cmp.left_out, "turn") + " left out: Polymetis saw no request of theirs.") : null,
+      h("p", { className: "poly-muted poly-small" }, "Fewer per turn is better. A difference over a few sessions is chance: let it run a week or more."));
+  }
+  return h(Section, { title: "Groups" },
+    h("p", null, "Open now: " + (now.length ? now.join(", ") : "no session in a group") + "."),
+    body);
 }
 
 // --- src/58-view-onboarding.js
@@ -6366,6 +6863,238 @@ function MemRowMeta(n) {
   return words.length ? h("span", { className: "poly-mem-row-meta" }, words.join(" · ")) : null;
 }
 
+// --- src/59-polymetis-ui-decisions.js
+// --- Polymetis: its decisions as turns run, a part of the Polymetis view (54-view-skills.js). Each turn's level,
+// candidates and tip in words, from Polymetis's live file and its log (GET /polymetis/decisions), with the routing
+// log's requests of the turn, matched by the hashed turn id (docs/dev/live.md). Filtered, and paged without a cap.
+// p2-polymetis-ui
+
+const PM_FILTERS = ["platform", "level", "tip", "loaded", "outcome", "arm"];
+const PM_NO_FILTER = { platform: "", level: "", tip: "", loaded: "", outcome: "", arm: "" };
+const PM_PAGE = 50;
+const PM_PHASE = { started: "started", classifying: "the router classifies it", decided: "the router chose a route", skip: "the router skipped a model",
+  trying: "trying a model", routed: "sent to a model", failed: "a model failed, trying the next", waiting: "waiting for a model",
+  thinking: "the model thinks", answering: "the model answers", done: "answered", cut: "cut off", stopped: "stopped" };
+const PM_VARIANT = { full: "full: all its tools and Hermes's skill index", lean: "lean: local_tools, skill_view and the session's own skills",
+  none: "none: local_tools without a skill index", bare: "bare: no tools and no skill index, to fit its window" };
+
+function PmQuery(days, f, skill) {
+  const q = new URLSearchParams();
+  q.set("days", String(days));
+  PM_FILTERS.forEach(function (k) { if (f[k]) q.set(k, f[k]); });
+  if (skill) q.set("skill", skill);
+  return q.toString();
+}
+
+function PmNames(v) { return PmList(v).filter(function (n) { return typeof n === "string" && n; }); }
+function PmWord(code) { return String(code || "unknown").replace(/_/g, " "); }
+
+/** The models that answered a turn: Polymetis logs up to 3, the first and those the router fell back to. A running
+    turn has none yet; a finished one without any names the model it asked for. */
+function PmAnswered(r) {
+  const names = PmNames(r.answered_by);
+  return names.length ? names.join(", ") : r.live ? null : r.model || null;
+}
+
+/** Why the session of a decision has its level, in a sentence. */
+function PmLevelWhy(r) {
+  const reason = r.level_reason || "", min = typeof r.min_score === "number" ? " (" + PmNum(r.min_score) + ")" : "";
+  if (reason === "match") return "lean: a skill scored at least min_score" + min + " at the session's first turn, so a local model gets only the session's own skills.";
+  if (reason === "no_match") return "none: no skill scored min_score" + min + " at the session's first turn, so it gets no tips and a local model no skill index.";
+  if (reason === "upgrade") return "lean: the session started at none, and moved to lean at its first turn whose best skill scored min_score" + min + ".";
+  if (reason === "no_index") return "none: the session's requests carried no skill index, so there was nothing to rank.";
+  if (reason === "ablation") return "none: the session is in the experiment's group without skills.";
+  if (reason.indexOf("platform:") === 0) return (r.level || "?") + ": platform_levels sets it for " + reason.slice(9) + ".";
+  return r.level ? r.level + (reason ? " (" + PmWord(reason) + ")" : "") + "." : "Not decided yet: the turn runs.";
+}
+
+/** Why a candidate is or is not in the tip, by Polymetis's rules (docs/poly-panel.md, explain). */
+function PmWhy(r, name, score, best) {
+  const tip = PmNames(r.tip);
+  if (tip.indexOf(name) >= 0) return r.tip_given ? "named in the tip" : "the tip would name it";
+  if (r.level === "none") return "no tip at the level none";
+  if (typeof r.min_score === "number" && score < r.min_score) return "below min_score";
+  if (score < best / 2) return "below half of the best";
+  if (typeof r.max_tips === "number" && tip.length >= r.max_tips) return "over max_tips";
+  return "";
+}
+
+function PmTipText(r) {
+  const tip = PmNames(r.tip);
+  if (tip.length && r.tip_given) return "Tip sent, naming " + PmWords(tip) + ".";
+  if (tip.length) {
+    return "A tip would name " + PmWords(tip) + ". Not sent: " + (r.arm === "ablation" ? "the session is in the experiment's group without skills."
+      : "tips were off (Watch, or only smaller local requests).");
+  }
+  if (r.live && r.candidates == null) return "No tip yet: the turn is not ranked yet.";
+  if (r.level === "none") return "No tip: the level none gives none.";
+  return "No tip: no skill scored min_score" + (typeof r.min_score === "number" ? " (" + PmNum(r.min_score) + ")" : "") + ".";
+}
+
+function PmTools(v) {
+  if (Array.isArray(v)) return v.join(", ");
+  return Object.entries(PmMapping(v)).map(function (e) { return e[0] + " ×" + PmNum(e[1], 0); }).join(", ");
+}
+
+function PmDecisions(props) {
+  const s = props.state, skill = props.skill;
+  const [days, setDays] = useState(7);
+  const [f, setF] = useState(PM_NO_FILTER);
+  const query = PmQuery(days, f, skill);
+  const first = usePoll("/polymetis/decisions?" + query + "&limit=" + PM_PAGE, 5000);
+  const [list, setList] = useState({ query: null, rows: [], total: 0 });
+  const [older, setOlder] = useState({ busy: false, error: null });
+  const [open, setOpen] = useState({});
+  const asked = useRef(query), stale = useRef(null);
+  if (asked.current !== query) stale.current = first.data;  // until the new path answers, the poll still holds the old one's
+  asked.current = query;
+  useEffect(function () {  // a new first page: keep the older rows shown before, unless nothing of it is left
+    const d = first.data;
+    if (!d || d === stale.current) return;
+    const rows = PmList(d.rows);
+    setList(function (old) {
+      const keys = new Set(rows.map(function (r) { return r.key; }));
+      if (old.query !== query || !old.rows.some(function (r) { return keys.has(r.key); })) return { query: query, rows: rows, total: d.total, facets: d.facets, running: d.running };
+      const kept = old.rows.filter(function (r) { return !keys.has(r.key) && !r.live; });
+      return { query: query, rows: rows.concat(kept), total: d.total, facets: d.facets, running: d.running };
+    });
+  }, [first.data, query]);
+  useEffect(function () { setOlder({ busy: false, error: null }); }, [query]);
+  function more() {
+    const q = query, have = list.rows;
+    setOlder({ busy: true, error: null });
+    api("/polymetis/decisions?" + q + "&skip=" + have.length + "&limit=" + PM_PAGE).then(function (d) {
+      if (asked.current !== q) return;  // the filters changed while it read
+      setList(function (old) {
+        const keys = new Set(old.rows.map(function (r) { return r.key; }));
+        return Object.assign({}, old, { rows: old.rows.concat(PmList(d.rows).filter(function (r) { return !keys.has(r.key); })), total: d.total });
+      });
+      setOlder({ busy: false, error: null });
+    }, function (e) { if (asked.current === q) setOlder({ busy: false, error: problem(e) }); });
+  }
+  function filter(k) { return function (v) { setF(Object.assign({}, f, { [k]: v })); }; }
+  const shown = list.query === query ? list : null;
+  const facets = (shown && shown.facets) || {};
+  const filtered = skill || PM_FILTERS.some(function (k) { return f[k]; });
+  function options(values, words, current) {
+    const all = PmList(values).slice();
+    if (current && all.indexOf(current) < 0) all.push(current);
+    return all.map(function (v) { return [v, (words && words[v]) || PmWord(v)]; });
+  }
+  const bar = h("div", { className: "poly-pm-filters", role: "group", "aria-label": "Filter the decisions" },
+    h(Select, { id: "poly-pm-f-days", label: "Days", value: String(days), options: [["1", "Last day"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"]],
+      onChange: function (v) { setDays(Number(v)); } }),
+    h(Select, { id: "poly-pm-f-platform", label: "Platform", value: f.platform, placeholder: "Every platform", options: options(facets.platforms, null, f.platform), onChange: filter("platform") }),
+    h(Select, { id: "poly-pm-f-level", label: "Level", value: f.level, placeholder: "Every level", options: [["none", "none"], ["lean", "lean"], ["full", "full"], ["undecided", "undecided"]], onChange: filter("level") }),
+    h(Select, { id: "poly-pm-f-tip", label: "Tip", value: f.tip, placeholder: "Tip or not", options: [["sent", "Tip sent"], ["not_sent", "Would tip, not sent"], ["none", "No tip"]], onChange: filter("tip") }),
+    h(Select, { id: "poly-pm-f-loaded", label: "Loaded", value: f.loaded, placeholder: "Loaded or not", options: [["yes", "Loaded a skill"], ["no", "Loaded none"]], onChange: filter("loaded") }),
+    h(Select, { id: "poly-pm-f-outcome", label: "Outcome", value: f.outcome, placeholder: "Every outcome", options: options(["running"].concat(PmList(facets.outcomes)), null, f.outcome), onChange: filter("outcome") }),
+    h(Select, { id: "poly-pm-f-arm", label: "Experiment group", value: f.arm, placeholder: "Every group", options: options(["normal", "ablation", "none"], PM_ARM_WORD, f.arm), onChange: filter("arm") }),
+    skill ? h("span", { className: "poly-chip poly-chip-on poly-pm-skill-chip" }, "Skill: " + skill,
+      h("button", { type: "button", className: "poly-icon-btn", "aria-label": "Show the decisions of every skill, not only " + skill, onClick: function () { props.setSkill(""); } }, "×")) : null,
+    filtered ? h(Button, { variant: "ghost", onClick: function () { setF(PM_NO_FILTER); props.setSkill(""); } }, "Clear filters") : null);
+  let body;
+  if (!shown) {
+    body = first.error ? h(ErrorState, { error: first.error, title: "Could not read the decisions", onRetry: first.reload })
+      : h(Skeleton, { lines: 4, label: "Reading the decisions" });
+  } else if (!shown.rows.length) {
+    body = filtered ? h(EmptyState, { action: h(Button, { onClick: function () { setF(PM_NO_FILTER); props.setSkill(""); } }, "Clear filters") }, "No decision of the last " + PmCount(days, "day") + " matches these filters.")
+      : s.log && !s.log.on ? h(EmptyState, { action: h(PmSaveButton, { label: "Turn the log on", changes: { log: true } }) }, "The log is off, so Polymetis writes no decision down.")
+      : h(EmptyState, null, "No decision in the last " + PmCount(days, "day") + ". Polymetis decides at each turn of a chat while it is on" + (s.enabled ? "." : ", and it is off now."));
+  } else {
+    body = h(React.Fragment, null,
+      first.error ? h(Problem, { text: "Could not read new decisions (" + first.error + "). These are the last ones read." }) : null,
+      h(Table, { caption: "Polymetis's decisions, newest first", className: "poly-pm-decisions", columns: ["Time", "Platform", "Level", "Tip", "Loaded", "Answered by", "Outcome"] },
+        shown.rows.map(function (r) {
+          const on = !!open[r.key], id = "poly-pm-d-" + r.key.replace(/[^A-Za-z0-9_-]/g, "_");
+          function toggle() { setOpen(Object.assign({}, open, { [r.key]: !on })); }
+          return h(React.Fragment, { key: r.key },
+            h("tr", { className: "poly-row poly-pm-row" + (on ? " poly-row-open" : "") + (r.live ? " poly-pm-live" : ""), onClick: toggle },
+              h("td", null, h("button", { type: "button", className: "poly-pm-rowbtn", "aria-expanded": on, "aria-controls": on ? id : undefined,
+                "aria-label": (r.live ? "Running turn" : "Decision") + " at " + PmTime(r.time) + (r.platform ? " on " + r.platform : "") + ": " + (on ? "hide" : "show") + " the details",
+                onClick: function (e) { if (e && e.stopPropagation) e.stopPropagation(); toggle(); } }, PmTime(r.time))),
+              h("td", null, r.platform || "unknown"),
+              h("td", null, h(Badge, { tone: r.level ? "level-" + r.level : "plain" }, r.level || "undecided")),
+              h("td", null, PmNames(r.tip).length ? PmNames(r.tip).join(", ") + (r.tip_given ? "" : " (not sent)") : "none"),
+              h("td", null, PmNames(r.used_skills).join(", ") || "none"),
+              h("td", { className: "poly-mono" }, PmAnswered(r) || (r.live ? "not yet" : "unknown")),
+              h("td", null, r.live ? h("span", { className: "poly-pm-running" }, h(StatusDot, { state: "ok" }), (r.route && PM_PHASE[r.route.phase]) || "running") : PmWord(r.outcome))),
+            on ? h("tr", { className: "poly-row-map poly-pm-detail-row" }, h("td", { colSpan: 7, id: id }, h(PmDecisionDetail, { row: r, openRow: props.openRow }))) : null);
+        })),
+      h("div", { className: "poly-more poly-pm-more" },
+        h("span", { className: "poly-muted", role: "status" }, "Showing " + PmNum(shown.rows.length, 0) + " of " + PmCount(shown.total, "decision") +
+          (shown.running ? "; " + PmNum(shown.running, 0) + " running now" : "") + "."),
+        shown.total > shown.rows.length ? h(Button, { disabled: older.busy, "aria-busy": older.busy, onClick: more }, older.busy ? "Reading older decisions…" : "Show older decisions") : null,
+        h(Problem, { text: older.error ? "Could not read older decisions: " + older.error : null })));
+  }
+  return h(Card, { title: "Decisions", className: "poly-pm-decisions-card" },
+    h("p", { className: "poly-muted" }, "Each turn as Polymetis decided it, newest first, with the turns that run now. Open one for the why, and for its requests in the routing log."),
+    bar, body);
+}
+
+/** One decision in words: the session's level, the candidates against min_score, the tip, the local request, the
+    turn, its settings, and the router's requests of the turn. */
+function PmDecisionDetail(props) {
+  const r = props.row, cands = PmList(r.candidates).filter(function (c) { return Array.isArray(c) && c.length > 1; });
+  const best = cands.reduce(function (m, c) { return Math.max(m, Number(c[1]) || 0); }, 0);
+  const pins = PmNames(r.pin), route = r.route;
+  return h("div", { className: "poly-stack poly-pm-detail" },
+    route ? h("p", { className: "poly-pm-now" }, h(StatusDot, { state: "ok" }), "Now: " + (PM_PHASE[route.phase] || PmWord(route.phase)) + (route.slot ? ", " + route.slot : ""),
+      route.slot ? h(Where, { local: !!route.local }) : null) : null,
+    h("p", null, h("strong", null, "Level "), PmLevelWhy(r)),
+    cands.length ? h("div", null,
+      h("p", { className: "poly-small poly-muted" }, "The best candidates, scored by the words they share with the message. The line marks min_score."),
+      h("ol", { className: "poly-pm-cands" }, cands.map(function (c) {
+        const score = Number(c[1]) || 0, why = PmWhy(r, c[0], score, best);
+        return h("li", { key: c[0], className: "poly-pm-cand" },
+          h("span", { className: "poly-mono poly-pm-cand-name" }, c[0], pins.indexOf(c[0]) >= 0 ? h(Badge, { tone: "plain", className: "poly-pm-tag" }, "pinned") : null),
+          h(PmScore, { score: score, top: best, min: r.min_score, tone: PmNames(r.tip).indexOf(c[0]) >= 0 ? "ok" : null }),
+          h("span", { className: "poly-pm-cand-score" }, PmNum(score) + (why ? " · " + why : "")));
+      }))) : h("p", { className: "poly-muted" }, r.candidates == null ? "No candidates: the turn was not ranked" + (r.live ? " yet." : ".") : "No skill shared a word with the message."),
+    h("p", null, h("strong", null, "Tip "), PmTipText(r)),
+    h("p", null, h("strong", null, "Local request "), r.local ? (PM_VARIANT[r.local] || r.local) + (PmNames(r.chosen).length ? ". The session's skills: " + PmNames(r.chosen).join(", ") + "." : ".")
+      : "none prepared: the turn went to a cloud model, or smaller local requests were off."),
+    h(KeyValue, { items: [
+      ["Answered by", PmAnswered(r)],
+      ["Tokens", r.tokens_in != null ? PmNum(r.tokens_in, 0) + " in, " + PmNum(r.tokens_out, 0) + " out" + (r.api_calls != null ? ", over " + PmCount(r.api_calls, "API call") : "") : null],
+      ["Took", typeof r.duration_ms === "number" ? PmNum(r.duration_ms / 1000, 1) + " s" : null],
+      ["Loaded skills", PmNames(r.used_skills).join(", ") || (r.live ? null : "none")],
+      ["Tools used", PmTools(r.used_tools) || null],
+      ["Tool errors", r.tool_errors ? PmNum(r.tool_errors, 0) : null],
+      ["Outcome", r.live ? null : PmWord(r.outcome) + (r.correction ? ", the next message corrected it" : "") + (r.repeat ? ", the next message repeated it" : "")],
+      ["Group", r.arm ? PM_ARM_WORD[r.arm] || r.arm : null],
+      ["Settings then", "apply " + (PmNames(r.apply).join(" and ") || "nothing (Watch)") + (r.min_score != null ? ", min_score " + PmNum(r.min_score) : "") +
+        (r.max_tips != null ? ", max_tips " + PmNum(r.max_tips, 0) : "") + (pins.length ? ", pins " + pins.join(", ") : "")],
+    ] }),
+    h(Section, { title: "Requests in the routing log" }, h(PmRequests, { row: r, openRow: props.openRow })));
+}
+
+function PmRequests(props) {
+  const reqs = props.row.requests;
+  if (reqs == null) return h("p", { className: "poly-muted" }, "This Polymetis writes no turn id, so its turns cannot be matched to the routing log. Update it: hermes plugins update polymetis");
+  if (!reqs.length) {
+    return h("p", { className: "poly-muted" }, props.row.live ? "No request of this turn in the routing log yet."
+      : "No request of this turn is in the routing log: it went to a model without the Polytropos router, or before the router logged turns.");
+  }
+  return h("ul", { className: "poly-pm-requests" }, reqs.map(function (q, i) { return h(PmRequest, { key: i, req: q, openRow: props.openRow }); }));
+}
+
+function PmRequest(props) {
+  const q = props.req;
+  const [map, setMap] = useState(false);
+  return h("li", { className: "poly-pm-request" },
+    h("div", { className: "poly-inline" },
+      h("span", null, PmTime(q.time)), h(Where, { local: !!q.local }),
+      h("span", { className: "poly-mono" }, q.slot || q.error || "no model answered"),
+      q.tier ? h("span", { className: "poly-muted" }, q.tier + " route") : null,
+      h(Button, { variant: "ghost", "aria-expanded": map, onClick: function () { setMap(!map); } }, map ? "Hide the route" : "Show the route"),
+      // the routing log opens a row of its first page only, which holds the newest 50 requests
+      typeof props.openRow === "function" && q.on_first_page ? h(Button, { variant: "ghost", onClick: function () { props.openRow(q); } }, "Open in the routing log") : null),
+    typeof props.openRow === "function" && !q.on_first_page ? h("p", { className: "poly-muted poly-small" },
+      "Older than the routing log's first page of 50 requests, so it cannot open there; Show older requests in the routing log reaches it.") : null,
+    map ? h(RouteMap, { row: q }) : null);
+}
+
 // --- src/59-view-parts-doctor.js
 // --- the Doctor view: every check of the last run, grouped by part, each fix as a button or a command to copy [50],
 // a part checked again on its own, and the run's output with its exit code, open when the run failed [10].
@@ -6932,6 +7661,252 @@ function MemTagDetails(props) {
     h(MemLinks, { title: "Notes", items: notes, onSelect: props.onSelect }));
 }
 
+// --- src/60-polymetis-ui-skills.js
+// --- Polymetis: the skills, a part of the Polymetis view (54-view-skills.js), and the skills no turn loaded, which
+// the report and the card under Hermes's Skills page (73) show. Per skill: how often it was a candidate, tipped and
+// loaded, its scores, Pin and Block, checked against the skill index [101]. [94] Every skill Hermes has joins in
+// through Hermes's own client (SDK.api), with Turn off in Hermes and its SKILL.md, before Polymetis saved an index.
+// p2-polymetis-ui
+
+const PM_SORTS = [["loaded", "Loaded most"], ["candidate", "Candidate most"], ["tipped", "Tipped most"], ["least", "Loaded least"], ["name", "Name"]];
+
+function PmSorted(skills, by) {
+  const list = skills.slice();
+  function n(k, key) { return Number(k[key]) || 0; }
+  list.sort(function (a, b) {
+    if (by === "name") return a.name.localeCompare(b.name);
+    const diff = by === "least" ? n(a, "loaded") - n(b, "loaded") || n(a, "candidate") - n(b, "candidate")
+      : n(b, by) - n(a, by) || n(b, "candidate") - n(a, "candidate");
+    return diff || a.name.localeCompare(b.name);
+  });
+  return list;
+}
+
+/** Hermes's own list of this profile's skills, [{name, description, category, enabled}], through its client (it adds
+    the profile): { can, list, error, reload }. `can` is false without SDK.api.getSkills; `list` is null until it
+    answers. Nothing is asked while `on` is false. */
+function PmUseHermesSkills(on) {
+  const can = !!(SDK.api && typeof SDK.api.getSkills === "function");
+  const [got, setGot] = useState({ list: null, error: null });
+  const [asked, setAsked] = useState(0);
+  useEffect(function () {
+    if (!can || !on) return undefined;
+    let alive = true;
+    SDK.api.getSkills().then(function (list) {
+      if (alive) setGot({ list: PmList(list).filter(function (k) { return k && typeof k.name === "string" && k.name; }), error: null });
+    }, function (e) { if (alive) setGot(function (g) { return { list: g.list, error: problem(e) }; }); });
+    return function () { alive = false; };
+  }, [can, on, asked]);
+  return { can: can, list: got.list, error: got.error, reload: function () { setAsked(function (n) { return n + 1; }); } };
+}
+
+/** The names Polymetis can rank: once Hermes's list is known, the skills Hermes has on, which the index it sends holds;
+    before that, the names of the index Polymetis saved. */
+function PmKnownSkills(index, hermes) {
+  if (!hermes) return PmNames(index);
+  return PmList(hermes).filter(function (k) { return k.enabled !== false; }).map(function (k) { return k.name; }).sort();
+}
+
+/** Turn a skill on or off in Hermes for this profile, through Hermes's own client. Resolves to "on", "off", or "kept"
+    when Hermes keeps one of its essential skills on; rejects when Hermes refused. A recheck that fails skips only the
+    check for an essential skill: the skill is off then. */
+function PmToggleSkill(name, on) {
+  return SDK.api.toggleSkill(name, on).then(function () {
+    if (on || typeof SDK.api.getSkills !== "function") return on ? "on" : "off";
+    return SDK.api.getSkills().then(function (skills) {
+      return PmList(skills).some(function (k) { return k && k.name === name && k.enabled; }) ? "kept" : "off";
+    }, function () { return "off"; });
+  });
+}
+
+/** The server's rows (the saved index, pins and blocks, with the log's counts) joined by name with Hermes's list, so
+    every skill Hermes has gets a row. `hermes` on a row: "on" or "off" in Hermes, absent when Hermes does not list it. */
+function PmMergeSkills(rows, hermes) {
+  const by = {};
+  PmList(rows).forEach(function (k) { if (k && typeof k.name === "string") by[k.name] = Object.assign({}, k); });
+  PmList(hermes).forEach(function (k) {
+    const row = by[k.name] || (by[k.name] = { name: k.name, in_index: false, pinned: false, blocked: false, disabled_in_hermes: [],
+      candidate: 0, tipped: 0, would_tip: 0, loaded: 0, last_loaded: null, scores: [] });
+    row.category = row.category || (typeof k.category === "string" ? k.category : "");
+    row.description = row.description || (typeof k.description === "string" ? k.description : "");
+    row.hermes = k.enabled === false ? "off" : "on";
+  });
+  return Object.keys(by).map(function (n) { return by[n]; });
+}
+
+/** What is off about a skill, as badges in words: pinned, blocked, a pin without effect, a name Polymetis cannot rank,
+    and off in Hermes. `listed`: Hermes's list is known, so a name it lacks is no skill at all. */
+function PmSkillMarks(k, listed) {
+  // Hermes's own list is the fresher: the index it sends holds the skills it has on, and a name it lacks is no skill
+  const known = listed ? k.hermes === "on" : k.in_index, named = listed ? !!k.hermes : k.in_index;
+  const off = k.hermes ? (k.hermes === "off" ? ["*"] : []).concat(PmList(k.disabled_in_hermes).filter(function (p) { return p !== "*"; }))
+    : PmList(k.disabled_in_hermes);
+  return [
+    k.pinned ? h(Badge, { key: "pin", tone: "local" }, "pinned") : null,
+    k.blocked ? h(Badge, { key: "block", tone: "bad" }, "blocked") : null,
+    k.pinned && (k.blocked || !known) ? h(Badge, { key: "nopin", tone: "warn", title: k.blocked ? "It is blocked too, and a block wins over a pin."
+      : k.hermes === "off" ? "Hermes has it off, so no request lists it." : "Polymetis keeps only pins its skill index has." }, "pin has no effect") : null,
+    (k.pinned || k.blocked) && !named ? h(Badge, { key: "index", tone: "warn", title: "Polymetis ignores a pin or block of a name its skill index lacks. Check the name." },
+      listed ? "no such skill in Hermes" : "not in the skill index") : null,
+    off.length ? h(Badge, { key: "hermes", tone: "plain" }, off.indexOf("*") >= 0 ? "off in Hermes" : "off in Hermes on " + off.join(", ")) : null,
+  ];
+}
+
+/** A skill's SKILL.md, read through Hermes's own client when it opens. */
+function PmSkillDoc(props) {
+  const [doc, setDoc] = useState({ data: null, error: null });
+  const [asked, setAsked] = useState(0);
+  useEffect(function () {
+    let alive = true;
+    setDoc({ data: null, error: null });
+    SDK.api.getSkillContent(props.name).then(function (d) { if (alive) setDoc({ data: d || {}, error: null }); },
+      function (e) { if (alive) setDoc({ data: null, error: problem(e) }); });
+    return function () { alive = false; };
+  }, [props.name, asked]);
+  if (doc.error) return h(ErrorState, { error: doc.error, title: "Could not read the SKILL.md of " + props.name, onRetry: function () { setAsked(asked + 1); } });
+  if (!doc.data) return h(Skeleton, { lines: 4, label: "Reading the SKILL.md of " + props.name });
+  const text = typeof doc.data.content === "string" ? doc.data.content : "";
+  return h("div", { className: "poly-stack poly-pm-skilldoc" },
+    typeof doc.data.path === "string" && doc.data.path ? h("p", { className: "poly-muted poly-small" }, "In ", h("code", { className: "poly-mono" }, doc.data.path)) : null,
+    text.trim() ? h("pre", { className: "poly-pm-skillmd", tabIndex: 0, "aria-label": "The SKILL.md of " + props.name }, text)
+      : h("p", { className: "poly-muted" }, "This SKILL.md is empty."));
+}
+
+function PmSkillTable(props) {
+  const s = props.state, set = s.settings || {};
+  const sk = usePoll("/polymetis/skills?days=" + props.days, 60000);
+  const hermes = PmUseHermesSkills(true);
+  const [find, setFind] = useState("");
+  const [sort, setSort] = useState("loaded");
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState(null);
+  const [marks, setMarks] = useState({});  // name -> "busy", "kept" or "failed", while Hermes turns a skill on or off
+  const [docs, setDocs] = useState({});  // name -> true while its SKILL.md shows
+  const d = sk.data, listed = !!hermes.list;
+  const toggles = hermes.can && typeof SDK.api.toggleSkill === "function";
+  const reads = !!(SDK.api && typeof SDK.api.getSkillContent === "function");
+  function change(key, name, on) {
+    const list = PmNames(set[key]);
+    setBusy(key + ":" + name);
+    PmSave({ [key]: on ? list.concat([name]) : list.filter(function (n) { return n !== name; }) }).then(function () { setBusy(null); sk.reload(); });
+  }
+  function mark(name, value) { setMarks(function (m) { return Object.assign({}, m, { [name]: value }); }); }
+  function turn(name, on) {
+    mark(name, "busy");
+    PmToggleSkill(name, on).then(function (now) {
+      mark(name, now === "kept" ? "kept" : undefined);
+      notify(now === "kept" ? "Hermes keeps " + name + " on: it is one of its essential skills" : name + (on ? ": on in Hermes" : ": off in Hermes"), now === "kept" ? "error" : "success");
+      hermes.reload();
+      sk.reload();
+    }, function (e) {
+      mark(name, "failed");
+      notify("Hermes could not turn " + name + (on ? " on: " : " off: ") + problem(e), "error");
+    });
+  }
+  const skills = d ? PmMergeSkills(d.skills, hermes.list) : [];
+  let body;
+  if (!d) {
+    body = sk.error ? h(ErrorState, { error: sk.error, title: "Could not read the skills", onRetry: sk.reload }) : h(Skeleton, { lines: 4, label: "Reading the skills" });
+  } else if (!skills.length && hermes.can && !listed && !hermes.error) {
+    body = h(Skeleton, { lines: 4, label: "Reading Hermes's skills" });
+  } else if (!skills.length) {
+    body = listed ? h(EmptyState, null, "Hermes has no skill in this profile, and no name is pinned or blocked.")
+      : h(EmptyState, null, "No skill index saved yet. Polymetis saves the skills Hermes lists at a turn's first request, while log is on; the table fills from there.");
+  } else {
+    const text = find.trim().toLowerCase();
+    const found = PmSorted(skills.filter(function (k) {
+      return !text || (k.name + " " + (k.category || "") + " " + (k.description || "")).toLowerCase().indexOf(text) >= 0;
+    }), sort);
+    const rows = all || text ? found : found.slice(0, 25);
+    body = h(React.Fragment, null,
+      sk.error ? h(Problem, { text: "Could not read the skills again (" + sk.error + "). This shows the last answer." }) : null,
+      found.length ? h(Table, { caption: "Skills, last " + PmCount(d.days, "day"), className: "poly-pm-skills",
+        columns: ["Skill", "Candidate", "Tip sent", "Would tip", "Loaded", "Scores", "Last loaded", "Actions"] },
+        rows.map(function (k) {
+          const scores = PmList(k.scores), m = marks[k.name], open = !!docs[k.name];
+          const docId = "poly-pm-doc-" + k.name.replace(/[^A-Za-z0-9_-]/g, "_");
+          const on = k.hermes === "on";
+          return h(React.Fragment, { key: k.name },
+            h("tr", null,
+              h("th", { scope: "row", className: "poly-pm-skill" },
+                h("div", { className: "poly-inline" }, h("span", { className: "poly-mono" }, k.name), PmSkillMarks(k, listed)),
+                k.description || k.category ? h("div", { className: "poly-muted poly-small poly-pm-desc" }, [k.category, k.description].filter(Boolean).join(" · ")) : null),
+              h("td", null, PmNum(k.candidate, 0)), h("td", null, PmNum(k.tipped, 0)), h("td", null, PmNum(k.would_tip, 0)), h("td", null, PmNum(k.loaded, 0)),
+              h("td", null, scores.length > 1 ? h(Sparkline, { values: scores, label: "Scores of " + k.name }) : scores.length ? PmNum(scores[0]) : h("span", { className: "poly-muted" }, "none")),
+              h("td", null, k.last_loaded ? PmTime(k.last_loaded) : "never"),
+              h("td", null, h("div", { className: "poly-pm-skill-actions" },
+                h(Button, { variant: "ghost", disabled: !!busy, "aria-label": (k.pinned ? "Unpin " : "Pin ") + k.name, onClick: function () { change("pin", k.name, !k.pinned); } }, k.pinned ? "Unpin" : "Pin"),
+                h(Button, { variant: "ghost", disabled: !!busy, "aria-label": (k.blocked ? "Unblock " : "Block ") + k.name, onClick: function () { change("block", k.name, !k.blocked); } }, k.blocked ? "Unblock" : "Block"),
+                toggles && k.hermes ? m === "kept" ? h("span", { className: "poly-muted poly-small" }, "Hermes keeps it on: an essential skill")
+                  : h(Button, { variant: "ghost", disabled: m === "busy", "aria-busy": m === "busy", "aria-label": (on ? "Turn off " : "Turn on ") + k.name + " in Hermes",
+                    onClick: function () { turn(k.name, !on); } },
+                    m === "busy" ? (on ? "Turning off…" : "Turning on…") : m === "failed" ? "Try again" : on ? "Turn off in Hermes" : "Turn on in Hermes") : null,
+                reads && k.hermes ? h(Button, { variant: "ghost", "aria-expanded": open, "aria-controls": open ? docId : undefined,
+                  "aria-label": (open ? "Hide" : "Show") + " SKILL.md of " + k.name,
+                  onClick: function () { setDocs(Object.assign({}, docs, { [k.name]: !open })); } }, open ? "Hide SKILL.md" : "Show SKILL.md") : null,
+                h(Button, { variant: "ghost", "aria-label": "Show the decisions with " + k.name, onClick: function () { props.onDecisions(k.name); } }, "Decisions")))),
+            open ? h("tr", { className: "poly-row-map poly-pm-skilldoc-row" }, h("td", { colSpan: 8, id: docId }, h(PmSkillDoc, { name: k.name }))) : null);
+        })) : h(EmptyState, null, "No skill matches “" + find.trim() + "”."),
+      found.length > rows.length ? h("div", { className: "poly-more" }, h(Button, { onClick: function () { setAll(true); } }, "Show all " + PmCount(found.length, "skill"))) : null);
+  }
+  return h(Card, { title: "Skills", className: "poly-pm-skills-card" },
+    h("p", { className: "poly-muted" }, (listed ? "Every skill Hermes has in this profile" : "Each skill of the index Polymetis saved") + ", and each name pinned or blocked, with the last " +
+      PmCount(props.days, "day") + " of decisions. A pin ranks first and stays in a lean local request, but gets no tip below min_score; a block stops ranking, tips and lean " +
+      "local requests, and wins over a pin. Hermes still lists both to cloud models; Turn off in Hermes takes a skill out of what Hermes lists to every model."),
+    hermes.error ? h(ErrorState, { error: hermes.error, title: "Could not read Hermes's skills, so only Polymetis's own show", onRetry: hermes.reload }) : null,
+    d && skills.length ? h("div", { className: "poly-pm-filters" },
+      h("input", { id: "poly-pm-skill-find", type: "search", className: "poly-input", value: find, placeholder: "Find a skill", "aria-label": "Find a skill",
+        onChange: function (e) { setFind(e.target.value); } }),
+      h(Select, { id: "poly-pm-skill-sort", label: "Sort the skills", value: sort, options: PM_SORTS, onChange: setSort })) : null,
+    body);
+}
+
+/** [87] The skills no turn loaded, by the rule of hermes polymetis report: once the log covers 14 days, the index's
+    skills that no turn of the window loaded. Turning one off in Hermes takes it out of the skill index that Hermes
+    sends; a block in Polymetis only stops Polymetis ranking and tipping it. */
+function PmUnused(props) {
+  const u = props.unused, set = (props.state && props.state.settings) || {};
+  const [marks, setMarks] = useState({});  // name -> "busy", "off", "kept" or "failed"
+  const [all, setAll] = useState(false);
+  const hermes = !!(SDK.api && typeof SDK.api.toggleSkill === "function");
+  if (u == null) return h("p", { className: "poly-muted" }, "Polymetis has no skill index yet, so it cannot tell which skills no turn loaded.");
+  if (u.skills == null) {
+    return h("p", { className: "poly-muted" }, "Polymetis's log covers " + PmCount(Math.floor(u.log_days || 0), "day") + "; this list needs " + PmNum(u.needs_days || 14, 0) +
+      ", so a skill that is used now and then is not named too soon.");
+  }
+  if (!u.skills.length) return h("p", { className: "poly-muted" }, "Every skill in the index was loaded at least once in the last " + PmCount(props.days, "day") + ".");
+  function mark(name, value) { setMarks(function (m) { return Object.assign({}, m, { [name]: value }); }); }
+  function turn(name, on) {
+    mark(name, "busy");
+    PmToggleSkill(name, on).then(function (now) {
+      mark(name, now === "on" ? undefined : now);
+      notify(now === "kept" ? "Hermes keeps " + name + " on: it is one of its essential skills" : name + (on ? ": on again in Hermes" : ": off in Hermes"), now === "kept" ? "error" : "success");
+    }, function (e) {
+      mark(name, on ? "off" : "failed");
+      notify("Hermes could not turn " + name + (on ? " on: " : " off: ") + problem(e), "error");
+    });
+  }
+  const blocked = PmNames(set.block), names = all ? u.skills : u.skills.slice(0, 30);
+  return h("div", { className: "poly-stack poly-pm-unused" },
+    h("p", null, "No turn loaded " + (u.skills.length === 1 ? "this skill" : "these " + PmNum(u.skills.length, 0) + " skills") + " in the last " + PmCount(props.days, "day") +
+      ". Hermes still lists each one, with its description, in every request that carries its skill index. Turning one off in Hermes takes it out of that index; " +
+      "a block in Polymetis only stops Polymetis ranking and tipping it."),
+    hermes ? null : h(CopyCommand, { command: "hermes config edit", note: "list them under skills: disabled:, then start new chats" }),
+    h("ul", { className: "poly-pm-unused-list" }, names.map(function (name) {
+      const m = marks[name], isBlocked = blocked.indexOf(name) >= 0;
+      return h("li", { key: name, className: "poly-pm-unused-item" },
+        h("span", { className: "poly-mono" }, name),
+        hermes && m === "off" ? h(React.Fragment, null, h(Badge, { tone: "plain" }, "off in Hermes"),
+          h(Button, { variant: "ghost", "aria-label": "Turn " + name + " on again in Hermes", onClick: function () { turn(name, true); } }, "Undo")) : null,
+        m === "kept" ? h("span", { className: "poly-muted poly-small" }, "Hermes keeps it on: an essential skill") : null,
+        hermes && m !== "off" && m !== "kept" ? h(Button, { variant: "outline", disabled: m === "busy", "aria-busy": m === "busy", "aria-label": "Turn " + name + " off in Hermes",
+          onClick: function () { turn(name, false); } }, m === "busy" ? "Turning off…" : m === "failed" ? "Try again" : "Turn off in Hermes") : null,
+        isBlocked ? h(Badge, { tone: "bad" }, "blocked in Polymetis")
+          : h(PmSaveButton, { variant: "ghost", label: "Block in Polymetis", name: "Block " + name + " in Polymetis", changes: { block: blocked.concat([name]) } }));
+    })),
+    names.length < u.skills.length ? h(Button, { onClick: function () { setAll(true); } }, "Show all " + PmCount(u.skills.length, "skill")) : null);
+}
+
 // --- src/61-memory-ui-answers.js
 // --- p2-memory-ui: what Holographic asks (its contradictions and the nightly review's questions) with the buttons that
 // answer them, the week's changes, and MEMORY.md and USER.md with how much of their limit they use. An answer that
@@ -7253,6 +8228,238 @@ function MemEntry(props) {
       confirmLabel: ask ? (change.busy ? ask.busy : ask.label) : "", cancelLabel: "Cancel", loading: !!change.busy,
       onConfirm: function () { if (!change.busy && asking) run(asking); }, onCancel: function () { if (!change.busy) setAsking(null); } }));
 }
+
+// --- src/61-polymetis-ui-try.js
+// --- Polymetis: Try a message, a part of the Polymetis view (54-view-skills.js). Polymetis's own explain() ranks the
+// skills for a message as a turn would, with the level and the tip it would give and the score scale [95], through
+// POST /polymetis/explain. The message goes to this dashboard's server only, and it keeps nothing.
+// p2-polymetis-ui
+
+const PM_WHY = { tip: "in the tip", level_none: "no tip at the level none", below_min_score: "below min_score",
+  below_half_of_best: "below half of the best", over_max_tips: "over max_tips" };
+
+function PmTry(props) {
+  const s = props.state, set = s.settings || {}, idx = s.index || {};
+  const [text, setText] = useState("");
+  const [platform, setPlatform] = useState("");
+  const [min, setMin] = useState(null);
+  const [max, setMax] = useState(null);
+  const [run, setRun] = useState({ busy: false, result: null, error: null });
+  const can = s.importable !== false;
+  function rank() {
+    const body = { message: text.trim() };
+    if (platform) body.platform = platform;
+    if (min != null) body.min_score = min;
+    if (max != null) body.max_tips = max;
+    setRun({ busy: true, result: run.result, error: null });
+    post("/polymetis/explain", body).then(function (res) { setRun({ busy: false, result: res, error: null }); },
+      function (e) { setRun({ busy: false, result: null, error: problem(e) }); });
+  }
+  const minBad = min != null && !(min >= 0 && min <= 1000) ? "From 0 to 1000" : null;
+  const maxBad = max != null && !(max >= 0 && max <= 5 && max === Math.round(max)) ? "A whole number from 0 to 5" : null;
+  return h(Card, { title: "Try a message", className: "poly-pm-try" },
+    h("p", { className: "poly-muted" }, "Polymetis ranks the skills for a message as it would at a turn: the scores, the level a new session would get, and the tip. " +
+      "The message goes to this dashboard's server only, which ranks it with Polymetis's code and keeps nothing; no model sees it."),
+    !can ? h(EmptyState, null, "Polytropos cannot read Polymetis's code in this profile, so it cannot rank a message. Reinstall it: hermes plugins update polymetis") : h(React.Fragment, null,
+      h("div", { className: "poly-form" },
+        h(Field, { id: "poly-pm-try-text", label: "Message", help: "As a user would write it, up to 4000 characters." },
+          h("textarea", { id: "poly-pm-try-text", className: "poly-input poly-pm-textarea", rows: 3, maxLength: 4000, value: text,
+            onChange: function (e) { setText(e.target.value); },
+            onKeyDown: function (e) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && text.trim() && !run.busy) { e.preventDefault(); rank(); } } })),
+        h(Field, { id: "poly-pm-try-platform", label: "Skill index", help: PmList(idx.platforms).length ? "The skills Hermes listed on one platform, or on all of them." : "No skill index saved yet: Polymetis saves one at a turn's first request, while log is on." },
+          h(Select, { id: "poly-pm-try-platform", value: platform, placeholder: "Every platform", options: PmList(idx.platforms), onChange: setPlatform })),
+        h(Field, { id: "poly-pm-try-min", label: "min_score", help: "Empty: the saved " + PmNum(set.min_score) + ".", error: minBad },
+          h(NumberInput, { id: "poly-pm-try-min", value: min, min: 0, max: 1000, step: 0.5, onChange: setMin })),
+        h(Field, { id: "poly-pm-try-max", label: "max_tips", help: "Empty: the saved " + PmNum(set.max_tips, 0) + ".", error: maxBad },
+          h(NumberInput, { id: "poly-pm-try-max", value: max, min: 0, max: 5, onChange: setMax }))),
+      h("div", { className: "poly-save-row" },
+        h(Button, { variant: "primary", disabled: !text.trim() || run.busy || !!minBad || !!maxBad, "aria-busy": run.busy, onClick: rank }, run.busy ? "Ranking…" : "Rank the skills"),
+        h("span", { className: "poly-muted poly-small" }, "Ctrl+Enter in the message ranks it too.")),
+      h(ErrorState, { error: run.error, title: "Could not rank the skills", onRetry: text.trim() ? rank : null }),
+      run.result ? h(PmExplained, { result: run.result }) : null));
+}
+
+/** explain()'s answer: the level and why, the tip, the ranked skills against min_score, the scale, and what a real
+    turn may do differently. */
+function PmExplained(props) {
+  const r = props.result, skills = PmList(r.skills), tip = PmNames(r.tip);
+  const best = skills.reduce(function (m, k) { return Math.max(m, Number(k.score) || 0); }, 0);
+  const sc = r.scale;
+  return h("div", { className: "poly-stack poly-pm-explained", role: "region", "aria-label": "The ranking", "aria-live": "polite" },
+    h("p", null, h("strong", null, "Level "), h(Badge, { tone: "level-" + r.level }, r.level || "?"), " " + (r.level_why || "")),
+    h("p", null, h("strong", null, "Tip "), tip.length ? "it would name " + PmWords(tip) + (r.tip_given ? ", and send it." : ", and not send it: tips are off in this profile.")
+      : "none: " + (r.level === "none" ? "the level none gives none." : "no skill scores min_score (" + PmNum(r.min_score) + ").")),
+    skills.length ? h("ol", { className: "poly-pm-cands" }, skills.map(function (k) {
+      return h("li", { key: k.name, className: "poly-pm-cand" },
+        h("span", { className: "poly-mono poly-pm-cand-name" }, k.name, k.pinned ? h(Badge, { tone: "plain", className: "poly-pm-tag" }, "pinned") : null),
+        h(PmScore, { score: k.score, top: best, min: r.min_score, tone: k.why === "tip" ? "ok" : null }),
+        h("span", { className: "poly-pm-cand-score" }, PmNum(k.score) + " · " + (PM_WHY[k.why] || PmWord(k.why))));
+    })) : h("p", { className: "poly-muted" }, r.index_skills ? "No skill shares a word with this message." : "There is no skill index to rank: Polymetis saves one at a turn's first request, while log is on."),
+    sc ? h("p", { className: "poly-small poly-pm-scale" }, "The scale, with " + PmCount(sc.skills, "skill") + " in the index: a word of the message that few skill names have adds about " +
+      PmNum(sc.rare_name_word) + " to a skill whose name has it, such a word in a description about " + PmNum(sc.rare_description_word) + ", and a common word about " +
+      PmNum(sc.common_word) + ". min_score " + PmNum(r.min_score) + (sc.rare_name_word > 0 ? " takes about " + PmCount(Math.max(1, Math.ceil(r.min_score / sc.rare_name_word)), "rare name word") : "") + ".") : null,
+    h("p", { className: "poly-muted poly-small" }, "Ranked against " + (r.index === "all" || !r.index ? "the skills of every platform" : "the skills Hermes listed on " + r.index) +
+      (r.index_skills != null ? ", " + PmCount(r.index_skills, "skill") : "") + ", with max_tips " + PmNum(r.max_tips, 0) + "." +
+      (r.can_explain === false ? " This Polymetis has no explain of its own, so Polytropos ranked by the same rules; a newer Polymetis says it in its own words." : "")),
+    PmList(r.problems).length ? h("div", { className: "poly-notes" }, PmList(r.problems).map(function (p, i) { return h("p", { key: i, className: "poly-note" }, p); })) : null,
+    h("p", { className: "poly-muted poly-small" }, "A real turn can differ: a later turn keeps its session's level, a session in the experiment's group without skills gets none, " +
+      "a message with images gets no tip, and a session whose requests carry no skill index gets none."));
+}
+
+// --- src/62-polymetis-ui-report.js
+// --- Polymetis: the report and Polymetis's files, parts of the Polymetis view (54-view-skills.js). The report has
+// the numbers of hermes polymetis report (GET /polymetis/report: Polymetis's own report.summary) [100], the tips
+// split into sent and not sent [84], and what the log adds: level reasons, tokens per level, turns per day and the
+// best scores against min_score [93].
+// p2-polymetis-ui
+
+const PM_LEVEL_ORDER = ["none", "lean", "full", "undecided"];
+
+function PmCounts(mapping, words) {
+  const list = Object.entries(PmMapping(mapping));
+  return list.length ? list.map(function (e) { return ((words && words[e[0]]) || PmWord(e[0])) + " " + PmNum(e[1], 0); }).join(", ") : "none";
+}
+
+function PmShare(part, whole) { return whole ? " (" + PmPercent(part / whole) + ")" : ""; }
+
+/** Chats per level as one bar of parts, with a legend that says the numbers. */
+function PmLevelBar(props) {
+  const levels = PmMapping(props.levels);
+  const keys = PM_LEVEL_ORDER.filter(function (k) { return levels[k]; }).concat(Object.keys(levels).filter(function (k) { return PM_LEVEL_ORDER.indexOf(k) < 0 && levels[k]; }));
+  const total = keys.reduce(function (n, k) { return n + levels[k]; }, 0);
+  if (!total) return h("p", { className: "poly-muted" }, "No chat in this window.");
+  return h("div", null,
+    h("div", { className: "poly-pm-levels", "aria-hidden": "true" }, keys.map(function (k) {
+      return h("span", { key: k, className: "poly-pm-level poly-pm-level-" + k, style: { flexGrow: levels[k] } });
+    })),
+    h("ul", { className: "poly-legend poly-pm-legend" }, keys.map(function (k) {
+      return h("li", { key: k }, h("span", { className: "poly-pm-swatch poly-pm-level-" + k, "aria-hidden": "true" }), k + " " + PmNum(levels[k], 0) + PmShare(levels[k], total));
+    })));
+}
+
+/** Columns of a count per bucket, as an image whose name says what matters; `mark` draws a line at a bucket. */
+function PmColumns(props) {
+  const values = props.items.map(function (i) { return i.value; }), top = Math.max.apply(null, values.concat([1]));
+  return h("div", { className: "poly-pm-columns" + (props.className ? " " + props.className : ""), role: "img", "aria-label": props.label },
+    props.items.map(function (i, n) {
+      return h("span", { key: n, className: "poly-pm-column" + (i.marked ? " poly-pm-column-mark" : "") + (i.dim ? " poly-pm-column-dim" : ""), title: i.title },
+        h("span", { className: "poly-pm-column-fill", style: { height: (100 * i.value) / top + "%" } }));
+    }));
+}
+
+function PmReport(props) {
+  const rep = props.report, d = rep.data;
+  const chips = h("div", { className: "poly-chips", role: "group", "aria-label": "Report window" }, [7, 30, 90].map(function (n) {
+    const on = props.days === n;
+    return h("button", { key: n, type: "button", className: "poly-chip" + (on ? " poly-chip-on" : ""), "aria-pressed": on, "aria-label": "Report of the last " + n + " days",
+      onClick: function () { props.setDays(n); } }, n + " days");
+  }));
+  let body;
+  if (!d) {
+    body = rep.error ? h(ErrorState, { error: rep.error, title: "Could not read the report", onRetry: rep.reload }) : h(Skeleton, { lines: 5, label: "Reading the report" });
+  } else {
+    const sm = PmMapping(d.summary), ex = PmMapping(d.extras), tips = PmMapping(sm.tips), loaded = PmMapping(sm.loaded);
+    body = !sm.turns ? h(React.Fragment, null,
+      h(EmptyState, null, "No turn in the last " + PmCount(d.days, "day") + (d.log_lines ? "; the log has older ones." : ". Polymetis logs each turn while it is on and log is on.")),
+      h(Section, { title: "Skills no turn loaded" }, h(PmUnused, { unused: sm.unused, days: d.days, state: props.state })))
+    : h(React.Fragment, null,
+      rep.error ? h(Problem, { text: "Could not read the report again (" + rep.error + "). This shows the last answer." }) : null,
+      d.source === "polytropos" ? h("p", { className: "poly-notes poly-notes-calm" }, "This Polymetis has no report of its own, so Polytropos counted these numbers from its log by the same rules. " +
+        "A newer Polymetis adds the comparison of the experiment and its proposal: hermes plugins update polymetis") : null,
+      h("div", { className: "poly-stats" },
+        h(Stat, { value: sm.sessions, label: "chats" }), h(Stat, { value: sm.turns, label: "turns" }),
+        h(Stat, { value: tips.sent, label: "turns with a tip sent" }), h(Stat, { value: loaded.turns, label: "turns that loaded a skill" })),
+      h(Section, { title: "Tips" },
+        h("ul", { className: "poly-pm-facts" },
+          h("li", null, "With a tip sent: " + PmNum(tips.loaded_with_tip, 0) + " of " + PmCount(tips.sent, "turn") + " loaded a skill the tip named" + PmShare(tips.loaded_with_tip, tips.sent) + "."),
+          h("li", null, "Would tip, not sent: " + PmNum(tips.loaded_without_tip, 0) + " of " + PmCount(tips.not_sent, "turn") + " loaded a skill the tip would have named" +
+            PmShare(tips.loaded_without_tip, tips.not_sent) + ". These ran with tips off, or in the experiment's group without skills."),
+          h("li", null, "Loaded without a matching tip: " + PmNum(loaded.without_matching_tip, 0) + " of the " + PmCount(loaded.turns, "turn") + " that loaded a skill."))),
+      h(Section, { title: "Levels per chat" }, h(PmLevelBar, { levels: sm.levels }),
+        h("p", { className: "poly-muted poly-small" }, "Why: " + PmCounts(ex.level_reasons, { match: "a match", no_match: "no match", no_index: "no skill index", upgrade: "moved up to lean", ablation: "the experiment" }) + ".")),
+      h(KeyValue, { items: [
+        ["Platforms", PmCounts(sm.platforms) + " turns"],
+        ["Loaded most", Object.keys(PmMapping(sm.most_loaded)).length ? PmCounts(sm.most_loaded, {}) : "no skill loaded"],
+        ["Local requests", Object.keys(PmMapping(sm.local)).length ? PmCounts(sm.local) + " turns" + (typeof sm.local_misses === "number" ? "; " + PmNum(sm.local_misses, 0) + " whose tip named a skill the local request left out" : "")
+          : "none prepared: no turn went to a local model while smaller local requests were on"],
+        ["Tokens per turn by level", PmTokens(ex.tokens_by_level)],
+        ["Tokens per turn by local request", Object.keys(PmMapping(ex.tokens_by_variant)).length ? PmTokens(ex.tokens_by_variant) : null],
+        ["Outcomes", PmCounts(sm.outcomes)],
+        ["Tool errors", PmNum(sm.tool_errors, 0)],
+        ["Corrections and repeats", PmNum(sm.corrections, 0) + " turns the next message corrected, " + PmNum(sm.repeats, 0) + " it repeated"],
+      ] }),
+      PmList(ex.per_day).length ? h(Section, { title: "Turns per day" }, h(PmPerDay, { days: ex.per_day })) : null,
+      h(Section, { title: "Best score per turn" }, h(PmBest, { best: ex.best_scores, min: (props.state.settings || {}).min_score })),
+      h(Section, { title: "Skills no turn loaded" }, h(PmUnused, { unused: sm.unused, days: d.days, state: props.state })),
+      h("p", { className: "poly-muted poly-small" }, "The same numbers as ", h("code", null, "hermes polymetis report --days " + d.days), ", from " + PmCount(d.log_lines, "line") + " of log."));
+  }
+  return h(Card, { title: "Report", className: "poly-pm-report", extra: chips }, body);
+}
+
+function PmTokens(groups) {
+  const list = Object.entries(PmMapping(groups));
+  return list.length ? list.map(function (e) { return e[0] + " " + PmNum(e[1].tokens, 0) + " over " + PmCount(e[1].turns, "turn"); }).join("; ") : "no turn with a model call";
+}
+
+function PmPerDay(props) {
+  const days = props.days, total = days.reduce(function (n, x) { return n + x.turns; }, 0);
+  const top = days.reduce(function (m, x) { return x.turns > m.turns ? x : m; }, days[0]);
+  return h(PmColumns, { className: "poly-pm-perday", label: PmCount(total, "turn") + " over " + PmCount(days.length, "day") + (top.turns ? "; most on " + PmDay(top.day) + ", " + PmNum(top.turns, 0) : "") + ".",
+    items: days.map(function (x) { return { value: x.turns, title: PmDay(x.day) + ": " + PmCount(x.turns, "turn") + ", " + PmNum(x.tips, 0) + " with a tip sent, " + PmNum(x.loaded, 0) + " loaded a skill" }; }) });
+}
+
+/** [93] How the best skill of each turn scored, against min_score: where to set it. */
+function PmBest(props) {
+  const bins = PmList(props.best && props.best.bins), min = props.min;
+  if (!bins.length) return h("p", { className: "poly-muted" }, "No turn with candidates in this window.");
+  const total = bins.reduce(function (n, b) { return n + b.turns; }, 0);
+  const below = typeof min === "number" ? bins.reduce(function (n, b) { return n + (b.to != null && b.to <= min ? b.turns : 0); }, 0) : null;
+  return h("div", null,
+    h(PmColumns, { className: "poly-pm-best", label: PmCount(total, "turn") + " by their best score" + (below != null ? "; " + PmNum(below, 0) + " scored below min_score " + PmNum(min) : "") + ".",
+      items: bins.map(function (b) {
+        return { value: b.turns, dim: typeof min === "number" && b.to != null && b.to <= min, marked: typeof min === "number" && b.from <= min && (b.to == null || min < b.to),
+          title: PmNum(b.from) + (b.to == null ? " and more" : " to " + PmNum(b.to)) + ": " + PmCount(b.turns, "turn") };
+      }) }),
+    h("p", { className: "poly-muted poly-small" }, "From " + PmNum(bins[0].from) + " on the left to " + PmNum(bins[bins.length - 1].from) + " and more on the right. " +
+      (below != null ? "Paler: below min_score " + PmNum(min) + ", so no tip, and a new session starts at none. The outlined column holds min_score." : "")));
+}
+
+/** [104] Polymetis's own files in this profile, and the one action on them. */
+function PmFiles(props) {
+  const fl = usePoll("/polymetis/files", 60000), d = fl.data;
+  let body;
+  if (!d) body = fl.error ? h(ErrorState, { error: fl.error, title: "Could not list Polymetis's files", onRetry: fl.reload }) : h(Skeleton, { lines: 2, label: "Listing Polymetis's files" });
+  else if (!PmList(d.files).length) body = h(EmptyState, null, d.folder ? "Polymetis has written no file yet." : "Polymetis has no folder of its own here yet: it makes one at its first turn.");
+  else {
+    const kinds = { log: "decision log", index: "skill index", status: "status", other: "other" };
+    body = h(Table, { caption: "Polymetis's files", columns: ["File", "Holds", "Size", "Changed"] }, PmList(d.files).map(function (f) {
+      return h("tr", { key: f.name }, h("td", { className: "poly-mono" }, f.name), h("td", null, kinds[f.kind] || f.kind), h("td", null, PmSize(f.bytes)), h("td", null, PmTime(f.modified)));
+    }));
+  }
+  return h(Card, { title: "Polymetis's files", className: "poly-pm-files" },
+    d && d.folder ? h("p", null, "In ", h("code", { className: "poly-mono" }, d.folder)) : null,
+    body,
+    h("p", { className: "poly-muted poly-small" }, "They stay on this machine. The log holds each turn's platform, model, level, skills, scores and counts, never the messages."),
+    h(PmAction, { acts: props.acts, id: "polymetis.clear_decisions", label: "Clear the decision log", variant: "danger", onDone: function () { fl.reload(); } }));
+}
+
+// --- src/63-overview-polymetis-ui.js
+// --- Polymetis on the Overview [103]: on or off, its mode, its last decision, the experiment and its problems, with
+// the way to its view. It only reads GET /polymetis/state; without Polymetis in this profile it shows nothing.
+// p2-polymetis-ui
+
+function PmOverviewCard() {
+  const st = usePoll("/polymetis/state", 15000), s = st.data;
+  if (!s) {
+    return st.error && !st.missing ? h(Card, { title: "Polymetis" }, h(ErrorState, { error: st.error, title: "Could not read Polymetis's state", onRetry: st.reload })) : null;
+  }
+  if (!s.installed) return null;
+  const sum = PmSummary(s);
+  return h(Card, { title: "Polymetis", className: "poly-pm-overview", extra: h(ViewLink, { view: "skills" }, "Open Polymetis ", h(Icon, { name: "arrow" })) },
+    h(HealthTile, { icon: "brain", state: sum.state, title: "Skill choices", line: sum.text, detail: sum.detail }));
+}
+
+POLY.overviewCards.push({ id: "polymetis", order: 25, Component: PmOverviewCard });
 
 // --- src/66-view-achievements.js
 // --- p2-achievements: the Achievements view. The level and its XP, the days with requests, the badges by category in
@@ -7691,23 +8898,47 @@ function RgSavingsCard(props) {
 POLY.slots.push({ slot: "analytics:top", Component: AnalyticsCard });
 
 // --- src/71-slot-skills.js
-// --- the card on Hermes's Skills page: Polymetis's skill choices
+// --- the card on Hermes's Skills page [116]: Polymetis on or off, its modes and the level per platform, each saved
+// at once through PUT /settings/polymetis, and the numbers of its report. Nothing without Polymetis in the profile.
+// p2-polymetis-ui
 
-function SkillsCard() {
-  const s = usePoll("/skills", 60000);
-  const d = s.data;
-  if (!d || !d.installed) return null;
-  const tips = d.tips || { turns: 0, hits: 0 };
-  return h("div", { className: "poly poly-slot" }, h(Card, { title: "Polymetis skill choices",
-    extra: h(ViewLink, { view: "skills" }, "Details ", h(Icon, { name: "arrow" })) },
-    h("p", { className: "poly-muted" }, (d.apply || []).length ? "Applies " + d.apply.join(" and ") + "." : "Shadow mode: deciding and logging only."),
-    h("div", { className: "poly-stats" },
-      h(Stat, { value: d.records || 0, label: "decisions, last 30 days" }),
-      h(Stat, { value: tips.turns ? pct(tips.hits, tips.turns) + "%" : "no tips", label: "of turns with a tip loaded that skill" }),
-      h(Stat, { value: (d.unused || []).length, label: "skills never offered or used" }))));
+function PmSkillsCard() {
+  const st = usePoll("/polymetis/state", 15000), s = st.data, installed = !!(s && s.installed);
+  const rep = usePoll(installed ? "/polymetis/report?days=30" : null, 60000);
+  const acts = PmUseActions();
+  const [pending, setPending] = useState(null);  // what is being saved, shown until the state has it
+  if (!installed) return null;
+  const set = Object.assign({}, s.settings || {}, pending || {}), apply = PmList(set.apply);
+  function save(changes) {
+    setPending(Object.assign({}, pending || {}, changes));
+    PmSave(changes).then(function () { setPending(null); });
+  }
+  const sm = rep.data && rep.data.summary, tips = (sm && sm.tips) || {}, unused = sm && sm.unused && sm.unused.skills;
+  return h("div", { className: "poly poly-slot" }, h(Card, { title: "Polymetis skill choices", className: "poly-pm-slot",
+    extra: h(ViewLink, { view: "skills" }, "Open Polymetis ", h(Icon, { name: "arrow" })) },
+    h("div", { className: "poly-pm-onoff" },
+      h(StatusDot, { state: s.enabled ? "ok" : "off" }),
+      h("div", { className: "poly-pm-onoff-text" }, h("strong", null, s.enabled ? PM_MODE_LINE[s.mode] || "On" : "Off in this profile"),
+        h("p", { className: "poly-muted poly-small" }, s.enabled ? "It ranks the skills for each turn by the words of the message." : "Hermes does not load it: it decides, logs and changes nothing.")),
+      h(PmAction, { key: s.enabled ? "off" : "on", acts: acts, id: s.enabled ? "polymetis.disable" : "polymetis.enable", label: s.enabled ? "Turn off" : "Turn on", variant: "outline" })),
+    h("div", { className: "poly-pm-slot-modes" },
+      h("label", { className: "poly-pm-switch-row", htmlFor: "poly-pm-slot-tips" },
+        h(Switch, { id: "poly-pm-slot-tips", on: apply.indexOf("tips") >= 0, disabled: !!pending, onChange: function (v) { save({ apply: PmApply(apply, "tips", v) }); } }),
+        h("span", null, "Tips", h("span", { className: "poly-muted poly-small" }, " for every model"))),
+      h("label", { className: "poly-pm-switch-row", htmlFor: "poly-pm-slot-local" },
+        h(Switch, { id: "poly-pm-slot-local", on: apply.indexOf("local_tools") >= 0, disabled: !!pending, onChange: function (v) { save({ apply: PmApply(apply, "local_tools", v) }); } }),
+        h("span", null, "Smaller local requests", h("span", { className: "poly-muted poly-small" }, " through the Polytropos router"))),
+      h("p", { className: "poly-muted poly-small" }, apply.length ? "Both count from the next turn." : "Both off: Polymetis only watches. Each switch counts from the next turn.")),
+    h(Field, { id: "poly-pm-slot-levels", label: "Level per platform", help: "From the next session. It changes requests only while smaller local requests are on; none also means no tips." },
+      h(PmLevels, { id: "poly-pm-slot-levels", value: set.platform_levels, platforms: PmPlatforms(s, []), levels: PmList(s.levels), disabled: !!pending,
+        onChange: function (v) { save({ platform_levels: v }); } })),
+    sm && sm.turns ? h("div", { className: "poly-stats" },
+      h(Stat, { value: sm.turns, label: "turns, last 30 days" }),
+      h(Stat, { value: tips.sent ? PmPercent(tips.loaded_with_tip / tips.sent) : "no tip sent", label: "of the turns with a tip sent loaded a skill it named" }),
+      h(Stat, { value: Array.isArray(unused) ? unused.length : "not yet", label: "skills no turn loaded" })) : null));
 }
 
-POLY.slots.push({ slot: "skills:top", Component: SkillsCard });
+POLY.slots.push({ slot: "skills:top", Component: PmSkillsCard });
 
 // --- src/72-slot-header.js
 // --- the status dot in Hermes's sidebar (slot header-right): the worst level of the attention list, a link to the
@@ -8062,6 +9293,23 @@ function PartsPluginsCard() {
 }
 
 POLY.slots.push({ slot: "plugins:top", Component: PartsPluginsCard });
+
+// --- src/73-slot-skills-bottom-polymetis-ui.js
+// --- under Hermes's Skills page [87] [116]: the skills no turn loaded in 30 days, by the rule of hermes polymetis
+// report, each with Turn off in Hermes and Block in Polymetis. Nothing until there are some.
+// p2-polymetis-ui
+
+function PmSkillsBottom() {
+  const st = usePoll("/polymetis/state", 15000), s = st.data, installed = !!(s && s.installed);
+  const rep = usePoll(installed ? "/polymetis/report?days=30" : null, 60000);
+  const sm = rep.data && rep.data.summary, unused = sm && sm.unused;
+  if (!installed || !unused || !PmList(unused.skills).length) return null;
+  return h("div", { className: "poly poly-slot" }, h(Card, { title: "Skills no turn loaded", className: "poly-pm-slot",
+    extra: h(ViewLink, { view: "skills" }, "Open Polymetis ", h(Icon, { name: "arrow" })) },
+    h(PmUnused, { unused: unused, days: rep.data.days, state: s })));
+}
+
+POLY.slots.push({ slot: "skills:bottom", Component: PmSkillsBottom });
 
 // --- src/74-freellmapi-ui-banner.js
 // --- the header-banner slot above Hermes's pages (freellmapi-ui). The banner [112]: one line while cloud turns

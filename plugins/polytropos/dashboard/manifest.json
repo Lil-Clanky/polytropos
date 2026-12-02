@@ -5,7 +5,7 @@
   "icon": "Activity",
   "version": "0.4.0",
   "tab": { "path": "/polytropos", "position": "end" },
-  "slots": ["analytics:top", "skills:top", "header-right", "plugins:top", "env:top", "header-banner", "logs:top", "models:top", "chat:top", "sessions:top", "overlay", "pre-main"],
+  "slots": ["analytics:top", "skills:top", "header-right", "plugins:top", "env:top", "header-banner", "logs:top", "models:top", "chat:top", "sessions:top", "overlay", "pre-main", "skills:bottom"],
   "entry": "dist/index.js",
   "css": "dist/style.css",
   "api": "plugin_api.py"

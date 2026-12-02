@@ -921,3 +921,87 @@ def achievements_seen(body: dict = Body(...)):
     board.forget(("achievements", str(home)))
     return {"seen": seen}
 # --- end p2-achievements
+# --- p2-polymetis-ui: the Polymetis view (docs/dev/polymetis-ui.md). Polymetis's own code decides, imported from the
+# profile's plugin folder. Its files hold names, scores and hashes; still personal, so never in the browser's cache.
+import re as _pm_re  # noqa: E402
+
+polymetis_panel = importlib.import_module(_pkg.__name__ + ".polymetis_panel")
+_PM_CHOICES = {"level": ("none", "lean", "full", "undecided"), "tip": ("sent", "not_sent", "none"),
+               "loaded": ("yes", "no"), "arm": ("normal", "ablation", "none")}
+
+
+def _pm(response: Response, call):
+    """A Polymetis answer, never cached, with its errors as a sentence to show: never a traceback, never a value."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return call()
+    except polymetis_panel.Unavailable as error:
+        raise HTTPException(status_code=409, detail=str(error))
+    except OSError as error:  # a file another process holds, on Windows
+        raise HTTPException(status_code=409, detail=f"Polymetis's files could not be read ({type(error).__name__}). "
+                                                    "Try again in a moment.")
+    except Exception as error:  # Polymetis's own code
+        raise HTTPException(status_code=500, detail=f"Polymetis's code failed ({type(error).__name__}). Run hermes "
+                                                    "polytropos doctor.")
+
+
+@router.get("/polymetis/state")
+def polymetis_state(response: Response):
+    return _pm(response, lambda: polymetis_panel.state(_home()))
+
+
+@router.get("/polymetis/decisions")
+def polymetis_decisions(response: Response, days: int = Query(7, ge=1, le=90), skip: int = Query(0, ge=0, le=10**6),
+                        limit: int = Query(50, ge=1, le=200), platform: str = Query("", max_length=80),
+                        level: str = Query(""), tip: str = Query(""), loaded: str = Query(""),
+                        outcome: str = Query("", max_length=40), arm: str = Query(""),
+                        skill: str = Query("", max_length=80)):
+    filters = {"level": level, "tip": tip, "loaded": loaded, "arm": arm}
+    for key, value in filters.items():
+        if value and value not in _PM_CHOICES[key]:
+            raise HTTPException(status_code=400, detail=f"{key} must be one of {', '.join(_PM_CHOICES[key])}")
+    for key, value in (("platform", platform), ("skill", skill)):
+        if value and not polymetis_panel.NAME.fullmatch(value):
+            raise HTTPException(status_code=400, detail=f"{key} must be a {key}'s name")
+    if outcome and not _pm_re.fullmatch(r"[a-z_]{1,40}", outcome):
+        raise HTTPException(status_code=400, detail="outcome must be an outcome's name, such as completed or failed")
+    filters.update(platform=platform, outcome=outcome, skill=skill)
+    return _pm(response, lambda: polymetis_panel.decisions(_home(), filters, days=days, skip=skip, limit=limit))
+
+
+@router.get("/polymetis/report")
+def polymetis_report(response: Response, days: int = Query(30, ge=1, le=90)):
+    return _pm(response, lambda: polymetis_panel.report(_home(), days))
+
+
+@router.get("/polymetis/skills")
+def polymetis_skills(response: Response, days: int = Query(30, ge=1, le=90)):
+    return _pm(response, lambda: polymetis_panel.skills_table(_home(), days))
+
+
+@router.get("/polymetis/files")
+def polymetis_files(response: Response):
+    return _pm(response, lambda: polymetis_panel.files(_home()))
+
+
+@router.post("/polymetis/explain")
+def polymetis_explain(response: Response, body: Any = Body(default=None)):
+    """[95] Rank a typed message as Polymetis would. The message stays in this process: it is not logged, stored or
+    sent anywhere, and no error repeats it."""
+    if not isinstance(body, dict) or set(body) - {"message", "platform", "min_score", "max_tips"}:
+        raise HTTPException(status_code=400, detail="Send message, and optionally platform, min_score and max_tips")
+    message, platform = body.get("message"), body.get("platform") or ""
+    if not isinstance(message, str) or not message.strip() or len(message) > polymetis_panel.MESSAGE_MAX:
+        raise HTTPException(status_code=400, detail="message must be text of 1 to 4,000 characters")
+    if not isinstance(platform, str) or (platform and not polymetis_panel.NAME.fullmatch(platform)):
+        raise HTTPException(status_code=400, detail="platform must be a platform's name")
+    overrides = {}
+    for key, low, high, kinds in (("min_score", 0, 1000, (int, float)), ("max_tips", 0, 5, (int,))):
+        value = body.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, kinds) or not low <= value <= high:
+            raise HTTPException(status_code=400, detail=f"{key} must be a number from {low} to {high}")
+        overrides[key] = value
+    return _pm(response, lambda: polymetis_panel.explain(_home(), message, platform.lower(), overrides))
+# --- end p2-polymetis-ui

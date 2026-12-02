@@ -1102,3 +1102,87 @@ Hermes's own Achievements page gets a **Polytropos** section above its list, wit
 
 The routes are `GET /api/plugins/polytropos/achievements` and `POST /api/plugins/polytropos/achievements/seen`, which takes `{"n": <the number of the newest unlock shown>}`. [docs/dev/achievements.md](dev/achievements.md) lists every field.
 <!-- end p2-achievements -->
+<!-- p2-polymetis-ui -->
+## The Polymetis view
+
+The tab's Polymetis view, which was called Skills, shows what Polymetis does in this profile and changes it. It reads
+Polymetis's own code and files, so its numbers are those of `hermes polymetis report`. Its text is English; numbers
+and dates follow the dashboard's language.
+
+**On and off.** The top says whether Hermes loads Polymetis in this profile, with a button that runs Hermes's own
+`hermes plugins enable polymetis` or `disable`. Either one loads or unloads it in the running gateway at once; a chat
+open in a terminal (CLI or TUI) keeps its state until it starts again. Its settings and its log stay.
+
+**The modes.** Each mode says what it changes, for which models and from when:
+
+| Mode | What it changes | From |
+|---|---|---|
+| Watch | Nothing a model gets: Polymetis ranks the skills, gives each session a level and logs it | the next turn |
+| Tips | A hint in the user's message naming up to `max_tips` skills that score at least `min_score`. Every model gets it; a local request that smaller local requests shape drops it | the next turn |
+| Smaller local requests | A request the Polytropos router sends to a local model keeps only `local_tools`, `skill_view` and the session's own skills (lean), or no skill index (none). Cloud models get Hermes's request as it is. It needs the router as the profile's model; the view says when it is not | the next turn; a running session keeps its level |
+| Experiment | A share of new sessions runs without skills, for every model | the gateway's next load of the plugin |
+
+The facts below say which Polymetis the gateway runs and since when, whether the log is on, the open sessions, and
+the skill index. Problems with the settings, as Polymetis reads them and as the running processes found them, come
+with their fix: a button, a command to copy, or the way to Settings. An end date of the experiment without quotes
+makes every new session fail; the view's fix saves it as a string.
+
+**The experiment.** Set a share of new sessions (1 to 100 percent) and a last day, or none to run until you stop it,
+and press Start the experiment. A running gateway starts it at its next load of the plugin: Start now asks Hermes to
+load the gateway's plugins again. Running sessions keep going without a group; a chat open in a terminal starts it at
+its next start. Stop ends it from the next turn. The view shows the sessions open in each group and the report's
+comparison: tool errors, corrections, repeats, failed turns and tokens per turn, for both groups. After a stop, the
+gateway still copies each request until it loads Polymetis again; a restart ends that. When Polymetis refuses the
+experiment's values, such as a share above 100 percent, the view says so and why: none runs until you save a share
+and a last day again, or stop it.
+
+**Decisions.** Each turn as Polymetis decided it, newest first, with the turns that run now; filter them by days,
+platform, level, tip, loaded skills, outcome and group, and page back with Show older decisions. Open one to read why
+the session has its level, how each candidate scored against `min_score` and why it is or is not in the tip, what the
+local request kept, the models that answered, the turn's tokens, tools and outcome, the settings it ran with, and its
+requests in the routing log with their route. A request among the routing log's newest 50 opens there.
+
+**Skills.** Every skill Hermes has in this profile, and each name pinned or blocked, with how often it was a
+candidate, tipped, would have been tipped and loaded, its last scores and when a turn last loaded it. Pin and Block
+save at once. Turn off in Hermes and Turn on in Hermes change the skill for this profile, as Hermes's Skills page
+does; Hermes keeps its essential skills on, and the table says so. Show SKILL.md shows the skill's file. A pin of a
+skill Hermes has off or lacks, or of a blocked skill, has no effect, and the table says so.
+
+**Try a message.** Type a message to see the skills ranked as at a turn, the level a new session would get, the tip,
+and the scale of the scores, with the saved `min_score` and `max_tips` or values to try. The message goes only to the
+dashboard's server, which ranks it with Polymetis's code and keeps nothing.
+
+**The report.** The numbers of `hermes polymetis report` for 7, 30 or 90 days: chats and turns, the tips sent and the
+tips not sent apart, levels per chat and why, platforms, the skills loaded most, local requests, tokens per turn by
+level, outcomes, turns per day, and each turn's best score against `min_score`. The skills no turn loaded (once the
+log covers 14 days) each get Turn off in Hermes, which takes the skill out of the index Hermes sends to every model,
+with Undo, and Block in Polymetis, which only stops Polymetis ranking and tipping it. Hermes keeps its essential skills
+on.
+
+**Polymetis's files.** Where Polymetis keeps its log, status and skill index, their sizes, and Clear the decision log,
+which asks first and cannot be undone.
+
+Not installed, the view offers Install Polymetis, which runs `hermes plugins install Lil-Clanky/polymetis --enable`.
+
+### Settings, Polymetis
+
+Settings, Polymetis holds the same settings with what each changes and from when. A level per platform lists the
+platforms Hermes knows, with its labels, and changes requests only while smaller local requests are on. `local_tools`
+cannot be empty: without a tool, a local model at lean or none can only answer in text. When each setting counts:
+
+| Setting | Counts from |
+|---|---|
+| `apply`, `log`, `max_tips`, `block`, `local_tools` | the next turn |
+| `min_score` | tips from the next turn, levels from the next session |
+| `pin` | ranking from the next turn, the lean local request from the next session |
+| `platform_levels` | the next session |
+| `ablation` | the next load of the plugin; its end from the next turn |
+
+### Elsewhere
+
+The Overview has a Polymetis card: on or off, the mode, the last decision, the experiment and the problems. On
+Hermes's Skills page, the card at the top turns Polymetis on and off and sets its modes and levels per platform at
+once, and a card at the bottom (`skills:bottom`) lists the skills no turn loaded. `hermes polytropos status` has a
+line on Polymetis, and the doctor checks that it is on, that its settings and log folder are fine, that smaller local
+requests can work, and whether an experiment waits for a load of the plugin.
+<!-- end p2-polymetis-ui -->

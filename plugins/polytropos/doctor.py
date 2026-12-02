@@ -709,3 +709,12 @@ def format_report(results: list[CheckResult]) -> str:
         if r.fix:
             lines.append(f"        {r.fix}")
     return "\n".join(lines)
+
+
+# --- p2-polymetis-ui [103]: Polymetis's own checks, quick enough for the attention list (polymetis_panel.py)
+from .polymetis_panel import check_polymetis  # noqa: E402
+
+CHECKS += (check_polymetis,)
+QUICK += (check_polymetis,)
+PARTS["polymetis"] = "polymetis"
+# --- end p2-polymetis-ui

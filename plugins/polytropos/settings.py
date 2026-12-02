@@ -256,6 +256,10 @@ def _polymetis(config: dict, values: dict) -> list[tuple[str, Any]]:
             value = _int(value, key, 0, 5)
         elif key in ("pin", "block", "local_tools"):
             value = _names(value, key)
+            # --- p2-polymetis-ui [97]: without tools a local model at lean or none can only answer in text
+            if key == "local_tools" and not value:
+                raise Invalid(key, "keep at least one tool for local models")
+            # --- end p2-polymetis-ui
         elif key == "platform_levels":
             if not isinstance(value, dict):
                 raise Invalid(key, "expected a mapping of platform to level")
