@@ -1,5 +1,6 @@
 """The client the router provider hands to Hermes: one tier per turn, then the first usable model."""
 
+import asyncio
 import contextlib
 import copy
 import functools
@@ -19,13 +20,13 @@ from urllib.parse import urlsplit
 import openai
 from openai.types.chat import ChatCompletionChunk
 
-from . import live, memory, trace
+from . import live, memory, ponytail, tally, trace
 from ._shared import canary, guard, livefiles
 from ._shared.bridge import PLATFORM_HEADER, SESSION_HEADER, TURN_HEADER, TurnInfo, lookup_turn
 from ._shared.paths import state_dir
 from .classifier import classify
-from .config import RouterConfig, Slot, Upstream, window
-from .decisions import Decision, DecisionCache, decide, last_user
+from .config import PINNED, RouterConfig, Slot, Upstream, chain, models, on_machine, pinned, window
+from .decisions import SAME_ROUTES, Decision, DecisionCache, decide, last_user
 from .streams import GuardedStream
 from .tokens import estimate_tokens
 from .toolcheck import _get, broken_tool_calls
@@ -38,6 +39,13 @@ HOOKS_MODULE = "polytropos_router_hooks"  # where other plugins, such as Polymet
 VARIANT = re.compile(r"[A-Za-z0-9_.-]{1,32}")  # a hook's name for its request, as traces take it: no message text
 STEPS_TITLE = "Polytropos router"  # first line of the steps block; the router takes the block out of replayed messages
 _NAMES = {"freellmapi": "FreeLLMAPI", "ollama": "Ollama"}  # upstream names as the default settings spell them
+LOCAL_ONLY = "polytropos_local_only"  # set on an error of the model local: Hermes must not take the turn elsewhere
+MAX_HOPS = 10  # FreeLLMAPI names at most ten hops in its headers
+TRAIL_CAP = 1024  # and cuts X-Fallback-Trail at this length (TRAIL_HEADER_MAX_LENGTH)
+# FreeLLMAPI's fallback headers (server/src/lib/fallback-loop.ts): "; "-joined hops, maybe ending in "+N more"
+_TRAIL = re.compile(r"(?P<model>.+) key(?P<key>[0-9]+)=(?P<why>[a-z_]+)")
+_DETAIL = re.compile(r"(?P<model>.+?) key(?P<key>[0-9]+)=(?P<why>[a-z_]+) t=(?P<t>[0-9]+)\+(?P<ms>[0-9]+)ms"
+                     r"(?: msg=.*)?")
 logger = logging.getLogger("hermes_plugins.polytropos_router")
 _matrices: dict[Callable[[], canary.Matrix], tuple[float, canary.Matrix]] = {}  # loader -> (loaded at, matrix)
 _matrices_lock = threading.Lock()
@@ -54,6 +62,8 @@ def _version() -> str:
 
 
 VERSION = _version()
+# FreeLLMAPI files requests by client (server/src/lib/client-classifier.ts), Hermes's under hermes-agent
+USER_AGENT = f"hermes-agent polytropos-router/{VERSION}"
 
 
 class RouterError(RuntimeError):
@@ -62,6 +72,15 @@ class RouterError(RuntimeError):
 
 class UpstreamDown(RouterError):
     """Every model the router tried refused the connection: nothing listens at its upstream, so a retry fails too."""
+
+
+class LocalOnly(RouterError):
+    """No model on this machine can take a request of the model ``local``. ``overflow``: the request is too big for
+    every local window, so a compressed conversation can still fit."""
+
+    def __init__(self, message: str, overflow: bool = False):
+        super().__init__(message)
+        self.overflow = overflow
 
 
 class _Refused(Exception):
@@ -98,6 +117,10 @@ class _Call:
     ended_why: str | None = None  # why a stream was cut
     pressure: str | None = None  # the pressure at which the memory guard cut the stream
     attempt: float = 0.0  # when the latest model was tried, monotonic
+    model: str = "auto"  # what Hermes asked for: auto, local, cloud or a route's name
+    ponytail: set[str] = field(default_factory=set)  # local slots whose request lost ponytail's rules
+    hops: list[dict] | None = None  # FreeLLMAPI's failed attempts before its answer, from its headers
+    hops_total: int | None = None  # how many attempts failed, by its X-Fallback-Attempts
 
     def ms(self, since: float | None = None) -> int:
         return int((time.monotonic() - (self.started if since is None else since)) * 1000)
@@ -191,10 +214,64 @@ def _attempt(entry: dict, will_retry: bool) -> dict:
     return {"will_retry": will_retry, **{k: entry[k] for k in ("ms", "pressure") if k in entry}}
 
 
-def _memory_of(call: "_Call", label: str) -> dict | None:
+def _left_out(call: "_Call", label: str) -> dict | None:
     """What the router left out of a model's request, for its live step."""
-    return {"memory": "dropped"} if label in call.dropped else {"memory": "stripped"} if label in call.stripped \
-        else None
+    out = {"memory": "dropped"} if label in call.dropped else {"memory": "stripped"} if label in call.stripped else {}
+    if label in call.ponytail:
+        out["ponytail"] = "stripped"
+    return out or None
+
+
+def _routed(call: "_Call") -> dict:
+    """What FreeLLMAPI said about its answer, for the live step ``routed``."""
+    return {k: v for k, v in (("via", call.via), ("hops", call.hops), ("hops_total", call.hops_total)) if v}
+
+
+def _hops(headers: Any) -> tuple[list[dict] | None, int | None]:
+    """FreeLLMAPI's own fallback before its answer: each failed attempt as {model, key, why}, with ``t`` and ``ms``
+    when it sent the detail header, and how many attempts failed. Never the error messages the detail header holds."""
+    attempts = headers.get("x-fallback-attempts") or ""
+    total = int(attempts) if re.fullmatch(r"[0-9]{1,6}", attempts) else None
+    hops = _parse_hops(headers.get("x-fallback-detail"), _DETAIL) or \
+        _parse_hops(headers.get("x-fallback-trail"), _TRAIL)
+    return hops or None, total
+
+
+def _parse_hops(text: str | None, pattern: re.Pattern) -> list[dict]:
+    parts = (text or "").split("; ")
+    if pattern is _TRAIL and len(text or "") >= TRAIL_CAP - 3:  # FreeLLMAPI cut the header: maybe in its last hop
+        parts = parts[:-1]
+    hops = []
+    for part in parts[:MAX_HOPS]:  # a detail part cut off before its timing matches no pattern
+        found = pattern.fullmatch(part)
+        if found:
+            hop = {"model": found["model"][:100], "key": int(found["key"]), "why": found["why"]}
+            if pattern is _DETAIL:
+                hop.update(t=int(found["t"]), ms=int(found["ms"]))
+            hops.append(hop)
+    return hops
+
+
+def _no_local(skipped: list[dict]) -> LocalOnly:
+    """The error of the model local when the filters left no model on this machine."""
+    if not skipped:
+        return LocalOnly("polytropos-router: the model local needs a model on this machine in the routes, and there "
+                         "is none. Add one to the router settings, or pick another model.")
+    whys = sorted({s["why"] for s in skipped})
+    if whys == ["window"]:
+        need, size = max(s["need"] for s in skipped), max(s["window"] for s in skipped)
+        return LocalOnly(f"polytropos-router: this request needs about {round(need / 1000)}k tokens, more than the "
+                         f"largest local window ({round(size / 1000)}k). Compress the conversation, or pick another "
+                         "model.", overflow=True)
+    reasons = {"window": "too big for its window", "guard": "the memory guard refused it",
+               "fit": "it does not fit in free memory"}
+    return LocalOnly("polytropos-router: no model on this machine can take this request now ("
+                     + "; ".join(reasons[w] for w in whys) + "). Try again later, or pick another model.")
+
+
+def _local_only(error: BaseException) -> None:
+    with contextlib.suppress(AttributeError, TypeError):
+        setattr(error, LOCAL_ONLY, True)
 
 
 def _decided(decision: Decision, seconds: float, why: str | None = None, classifier: str = "") -> str:
@@ -206,6 +283,12 @@ def _decided(decision: Decision, seconds: float, why: str | None = None, classif
         return f"{who} {what} ({seconds:.1f} s), so the default route: {decision.tier}"
     if decision.reason.startswith("hint:"):
         return f"Route {decision.tier} for turns from {decision.reason[5:]}"
+    if decision.reason.startswith("model:"):
+        name = decision.reason[6:]
+        return {"local": "Model local: models on this machine only",
+                "cloud": "Model cloud: cloud models only"}.get(name, f"Model {name}: the {name} route, no classifier")
+    if why == SAME_ROUTES:
+        return f"Classifier skipped: routes identical, so the default route: {decision.tier}"
     return f"Default route: {decision.tier}"
 
 
@@ -214,6 +297,13 @@ def _steps(call: _Call) -> str:
     label = _label(call.slot)
     kept = ["Recalled memory left out to fit the window"] if label in call.dropped else \
         ["Stored memories stayed on this machine"] if label in call.stripped else []
+    if label in call.ponytail:
+        kept.append("Ponytail rules left out for the local model")
+    if call.hops:
+        shown = call.hops[:3]
+        more = max(call.hops_total or 0, len(call.hops)) - len(shown)
+        kept.append("FreeLLMAPI tried first: " + ", ".join(f"{h['model']} {h['why']}" for h in shown)
+                    + (f" and {more} more" if more > 0 else ""))
     lines = [*call.notes, *kept, f"Model: {label}" + (f" → {call.via}" if call.via else "")]
     return STEPS_TITLE + "".join(f"\n- {line}" for line in lines)
 
@@ -377,6 +467,36 @@ def _abort(client: Any) -> None:
                     sock.close()
 
 
+_END = object()
+
+
+def _loop_running() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+class _AsyncStream:
+    """A routed stream for ``async for``: each chunk is read on a worker thread, so the event loop never waits."""
+
+    def __init__(self, stream: GuardedStream):
+        self._stream, self._chunks = stream, iter(stream)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        chunk = await asyncio.to_thread(next, self._chunks, _END)
+        if chunk is _END:
+            raise StopAsyncIteration
+        return chunk
+
+    def close(self) -> None:  # Hermes closes a stream with close() when it has one (_close_chunk_stream)
+        self._stream.close()
+
+
 class RouterClient:
     """OpenAI-shaped client. Upstream clients are made on first use, one per upstream."""
 
@@ -418,43 +538,65 @@ class RouterClient:
                 raise RouterError("polytropos-router: the client is closed")
             if name not in self._clients:
                 up = self.cfg.upstreams[name]
+                extra = {}
+                if up.api_key_env == "FREELLMAPI_API_KEY":
+                    extra["default_headers"] = {"User-Agent": USER_AGENT}
                 if up.api_key_env == "FREELLMAPI_API_KEY" and self.api_key:
                     key = self.api_key
                 else:
                     key = (up.api_key_env and self._env_lookup(up.api_key_env)) or "none"
-                self._clients[name] = self._factory(base_url=up.base_url, api_key=key, max_retries=0)
+                self._clients[name] = self._factory(base_url=up.base_url, api_key=key, max_retries=0, **extra)
             return self._clients[name]
 
     def _create(self, **kwargs: Any) -> Any:
+        """chat.completions.create. Hermes awaits it in its asynchronous auxiliary calls, such as reading an image
+        (async_call_llm in agent/auxiliary_client.py): on a thread with a running event loop it returns a coroutine
+        that routes the request on a worker thread, so the loop never waits on an upstream."""
+        if _loop_running():
+            return self._acreate(kwargs)
+        return self._route(**kwargs)
+
+    async def _acreate(self, kwargs: dict) -> Any:
+        result = await asyncio.to_thread(self._route, **kwargs)
+        return _AsyncStream(result) if isinstance(result, GuardedStream) else result
+
+    def _route(self, **kwargs: Any) -> Any:
         started = time.monotonic()  # the trace's duration counts the choice of the tier too
         exact = _identity(kwargs)  # first: the plugin's headers must never reach an upstream
         if isinstance(kwargs.get("messages"), list):
             kwargs["messages"] = _without_steps(kwargs["messages"])
         messages = kwargs.get("messages") or []
         found = last_user(messages)
+        model = kwargs.get("model")
+        model = model if isinstance(model, str) and model in models(self.cfg) else "auto"
         # per request: the plugin's headers name the turn; without them the hooks' guess from the last user message,
         # which two sessions can share
         turn = exact or (lookup_turn(found[1]) if found else None)
         request = live.begin(self._live_folder(), self._profile, turn)
         try:
-            decision, fresh, why = self._decision(messages, turn, request)
+            decision, fresh, why = self._decision(messages, turn, request, model)
         except BaseException as error:
             request.end("failed", why=_error_kind(error))  # else the turn looks busy until it goes stale
             raise
-        call = _Call(decision, kwargs, started=started, turn=turn, live=request)
-        request.route(decision.tier, decision.reason)
+        call = _Call(decision, kwargs, started=started, turn=turn, live=request, model=model)
+        request.route(decision.tier, decision.reason, model)
         if fresh:
             seconds = time.monotonic() - started
             classifier = _label(self.cfg.classifier) if self.cfg.classifier else ""
             call.notes.append(_decided(decision, seconds, why, classifier))
             if decision.reason.startswith("classifier"):
                 call.classifier_ms, call.classifier_why = int(seconds * 1000), why
-            detail = {"tier": decision.tier, "reason": decision.reason, "classifier_ms": call.classifier_ms}
+            elif why:  # the router skipped the classifier
+                call.classifier_why = why
+            detail = {"tier": decision.tier, "reason": decision.reason, "classifier_ms": call.classifier_ms,
+                      "model": None if model == "auto" else model}
             request.step("decided", why=why, detail={k: v for k, v in detail.items() if v is not None})
         try:
             slots = self._candidates(call)
             i, result, watchdog = self._first(call, slots)
         except BaseException as error:
+            if model == "local":
+                _local_only(error)
             self._finish(call, "failed", error)  # a request that no model took is traced too
             raise
         slot, rest = slots[i], slots[i + 1:]
@@ -496,6 +638,8 @@ class RouterClient:
             try:
                 i, upstream, retry_watchdog = self._first(call, rest)
             except Exception as error:
+                if call.model == "local":
+                    _local_only(error)
                 call.error = error  # the trace that on_close writes says how the stream ended
                 raise
             call.slot = call.decision.pinned = rest[i]
@@ -531,20 +675,24 @@ class RouterClient:
 
     def _local(self, slot: Slot) -> bool:
         """The model runs on this machine: a local upstream, and not one of Ollama's cloud models."""
-        return self.cfg.upstreams[slot.upstream].local and not memory.cloud_model(slot.model)
+        return on_machine(self.cfg, slot)
 
-    def _decision(self, messages: list, turn: Any = None, request: Any = None) -> tuple[Decision, bool, str | None]:
-        """The turn's decision; whether it was made now rather than taken from the cache; and, when the classifier
-        gave no tier, why. A turn from another session with the same words gets its own, so its channel hint counts."""
-        key = DECISIONS.key_for(messages, session=getattr(turn, "session_id", "") or "")
+    def _decision(self, messages: list, turn: Any = None, request: Any = None,
+                  model: str = "auto") -> tuple[Decision, bool, str | None]:
+        """The turn's decision; whether it was made now rather than taken from the cache; and why the classifier gave
+        no tier, or why the router did not ask it. A turn from another session with the same words gets its own, so
+        its channel hint counts."""
+        key = DECISIONS.key_for(messages, session=getattr(turn, "session_id", "") or "",
+                                model="" if model == "auto" else model)
         decision = DECISIONS.get(key) if key else None
         if decision is not None:
             return decision, False, None
         why: list[str] = []
-        decision = decide(self.cfg, messages, classify_fn=lambda text: self._classify(text, why, request), turn=turn)
+        decision = decide(self.cfg, messages, classify_fn=lambda text: self._classify(text, why, request), turn=turn,
+                          model=model)
         if key:
             DECISIONS.put(key, decision)
-        return decision, True, (why[0] if why else None) if decision.reason == "classifier_error" else None
+        return decision, True, (why[0] if why else None) if decision.reason == "classifier_error" else decision.why
 
     def _classify(self, text: str, why: list | None = None, request: Any = None) -> str | None:
         """The classifier's tier, or None; then ``why`` gets the reason: ``guard`` or ``fit`` for a local classifier
@@ -579,11 +727,9 @@ class RouterClient:
 
     def _candidates(self, call: _Call) -> list[Slot]:
         cfg, decision, tools = self.cfg, call.decision, call.kwargs.get("tools")
-        chain = cfg.routes.get(decision.tier) or cfg.routes[cfg.default_route]
-        if decision.tier == "simple":
-            chain += cfg.routes.get("complex", ())
         hard = []
-        for s in dict.fromkeys(chain):
+        # local and cloud: every route's models on this machine, or elsewhere; else the chain of the turn's route
+        for s in pinned(cfg, call.model) if call.model in PINNED else chain(cfg, decision.tier):
             local = self.cfg.upstreams[s.upstream].local  # only local slots have hard filters
             need = local and _need(self._kwargs_for(call, s))
             why = local and self._unusable(s, need)
@@ -596,6 +742,8 @@ class RouterClient:
                 call.live.step("skip", _label(s), self._local(s), why, sizes or None)
             else:
                 hard.append(s)
+        if not hard and call.model == "local":
+            raise _no_local(call.skipped)  # never on to a cloud model
         matrix, results = functools.partial(_matrix, self._matrix_loader), functools.cache(self._local_results)
         slots = [s for s in hard if not tools or self._canary_ok(s, matrix, results)] or hard
         for s in [s for s in hard if s not in slots]:  # kept as the last resort
@@ -629,6 +777,11 @@ class RouterClient:
                 # The hooks see the request whole: Polymetis knows its session by the full text of the user messages.
                 size = window(self.cfg, slot)
                 shaped, variant = _shape(call.kwargs, slot, size)
+                if self.cfg.ponytail_local == "strip" and self._local(slot):
+                    lighter = ponytail.strip(shaped)
+                    if lighter is not shaped:
+                        shaped = lighter
+                        call.ponytail.add(label)
                 # A model whose memories are stripped anyway needs no drop; a window of 0 takes nothing at all.
                 if (not private and size > 0 and _need(shaped) > size
                         and (lighter := memory.drop_recall(shaped, lambda r: _need(r) <= size))):
@@ -665,9 +818,12 @@ class RouterClient:
             label, local, call.attempt = _label(slot), self._local(slot), time.monotonic()
             try:
                 kwargs = self._kwargs_for(call, slot)
-                call.live.step("trying", label, local, detail=_memory_of(call, label))
+                call.live.step("trying", label, local, detail=_left_out(call, label))
                 call.attempt = time.monotonic()
-                return (i, *self._start(kwargs, slot, call))
+                started = self._start(kwargs, slot, call)
+                if call.via or call.hops_total or call.hops:
+                    call.live.step("routed", label, local, detail=_routed(call))
+                return (i, *started)
             except _Refused:
                 call.skipped.append({"slot": label, "why": "guard", "t": call.ms()})
                 call.notes.append(f"{label} skipped: the memory guard refused it")
@@ -680,7 +836,8 @@ class RouterClient:
                 # says nothing about the request as it came
                 refused = isinstance(error, (openai.BadRequestError, openai.UnprocessableEntityError)) or \
                     not isinstance(error, openai.OpenAIError)
-                changed = (call.shaped.get(label, (None, None))[1] is not None or label in call.dropped) and refused
+                changed = (call.shaped.get(label, (None, None))[1] is not None or label in call.dropped
+                           or label in call.ponytail) and refused
                 falls = _falls_back(error) or changed
                 pressure = call.tripped.pop(label, None)  # the memory guard stopped this model
                 entry = call.failure(label, "guard_stop" if pressure else _failure(error), pressure)
@@ -706,7 +863,7 @@ class RouterClient:
 
     def _start(self, kwargs: dict, slot: Slot, call: _Call | None = None) -> tuple[Any, contextlib.ExitStack | None]:
         """Send the request to one slot. A stream gets back the stack that stops its watchdog. The upstream's
-        X-Routed-Via header goes to ``call``."""
+        X-Routed-Via and fallback headers go to ``call``."""
         up = self.cfg.upstreams[slot.upstream]
         if up.local and not guard.judge(self._guard_read()).allowed:  # fresh signals right before a local call
             raise _Refused
@@ -725,6 +882,7 @@ class RouterClient:
                 result = response.parse()
                 if call is not None:
                     call.via = (response.headers.get("x-routed-via") or "")[:100] or None
+                    call.hops, call.hops_total = _hops(response.headers)
             return result, (stack.pop_all() if kwargs.get("stream") else None)
 
     def _trip(self, slot: Slot, client: Any, call: Any = None, reason: str = "") -> None:
@@ -768,6 +926,7 @@ class RouterClient:
         """One line per request, without message text. ``error``: no model took the request, and the line says why."""
         if not self.cfg.save_traces:
             return
+        path, record = self._trace_path or state_dir() / "router-traces.jsonl", None
         try:  # a trace must never fail the turn, nor replace the error that ended it
             label = _label(call.slot) if call.slot and call.ended != "failed" else None
             turn = call.turn
@@ -777,20 +936,25 @@ class RouterClient:
                       "tier": call.decision.tier, "reason": call.decision.reason, "slot": label,
                       "served_by": call.via, "retried": call.retried, "fell_back_from": call.fell_back_from,
                       "failed": call.failed, "skipped": call.skipped, "memory_mode": self.cfg.memory_to_cloud,
-                      "duration_ms": int((time.monotonic() - call.started) * 1000)}
+                      "duration_ms": int((time.monotonic() - call.started) * 1000), "model": call.model}
             if label:
                 sent = self._kwargs_for(call, call.slot)
                 record["tokens_est"] = estimate_tokens(sent.get("messages") or [], sent.get("tools"))
+                record["local"] = self._local(call.slot)
             for key, value in (("usage", call.usage), ("classifier_ms", call.classifier_ms),
                                ("classifier_why", call.classifier_why),
                                ("shaped", call.shaped.get(label, (None, None))[1]),
                                ("memory", "dropped" if label in call.dropped else
                                 "stripped" if label in call.stripped else None),
+                               ("ponytail", "stripped" if label in call.ponytail else None),
+                               ("hops", call.hops), ("hops_total", call.hops_total),
                                ("ended", call.ended), ("ended_why", call.ended_why), ("pressure", call.pressure),
                                *call.timing().items(),
                                ("error", error and _error_kind(error))):
                 if value is not None:
                     record[key] = value
-            trace.write_trace(self._trace_path or state_dir() / "router-traces.jsonl", record)
+            trace.write_trace(path, record)
         except Exception as problem:
             logger.debug("polytropos-router: trace not written: %s", type(problem).__name__)
+        if record is not None:
+            tally.count(path.parent, self._profile, record)  # never raises

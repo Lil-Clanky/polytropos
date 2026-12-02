@@ -20,7 +20,7 @@ from ._shared import bridge, livefiles
 COALESCE_S = 0.1
 MAX_STEPS = 200  # a long tool loop keeps its newest steps
 PRUNE_S = 10.0  # one process clears old files at most this often
-WAITS = frozenset({"classifying", "decided", "trying", "waiting", "thinking", "answering"})  # written at once
+WAITS = frozenset({"classifying", "decided", "trying", "routed", "waiting", "thinking", "answering"})  # written at once
 CURRENT = frozenset({"trying", "thinking", "answering"})  # the steps that name the model at work
 logger = logging.getLogger("hermes_plugins.polytropos_router")
 
@@ -46,11 +46,12 @@ class Request:
     def __init__(self, turn: _Turn | None):
         self._turn, self.started, self._ended = turn, time.monotonic(), False
 
-    def route(self, tier: str, reason: str) -> None:
-        """The turn's decision, also when a request reuses it and adds no step."""
+    def route(self, tier: str, reason: str, model: str = "auto") -> None:
+        """The turn's decision and the model Hermes asked for, also when a request reuses the decision and adds no
+        step."""
         if self._turn is not None:
             with _lock:
-                self._turn.data.update(tier=tier, reason=reason)
+                self._turn.data.update(tier=tier, reason=reason, model=model)
 
     def step(self, kind: str, slot: str | None = None, local: bool | None = None, why: str | None = None,
              detail: dict | None = None) -> None:
@@ -98,8 +99,8 @@ def begin(folder: Path | None, profile: str | None, turn: Any) -> Request:
                 state = _turns[name] = _Turn(folder, name, {
                     "turn": key, "session": session, "platform": getattr(turn, "platform", "") or None,
                     "profile": profile, "started": now, "updated": now, "phase": "started", "running": True,
-                    "tier": None, "reason": None, "slot": None, "local": None, "steps": [], "usage": None,
-                    "duration_ms": None, "ttft_ms": None, "thinking_ms": None})
+                    "tier": None, "reason": None, "model": None, "slot": None, "local": None, "via": None,
+                    "steps": [], "usage": None, "duration_ms": None, "ttft_ms": None, "thinking_ms": None})
             state.inflight += 1
             state.data["running"] = True
     except Exception as problem:
@@ -123,6 +124,8 @@ def _add(turn: _Turn, kind: str, slot: str | None, local: bool | None, why: str 
             data.update(fields or {}, phase=kind, updated=time.time())
             if kind in CURRENT:
                 data["slot"], data["local"] = slot, local
+            if kind in ("trying", "routed"):  # the model behind FreeLLMAPI's auto, once it says
+                data["via"] = (detail or {}).get("via") if kind == "routed" else None
             if kind == "answering" and data["ttft_ms"] is None:
                 data["ttft_ms"] = t_ms  # the turn's first answer: what the user waited for
             if not (end or kind in WAITS or now - turn.written >= COALESCE_S):

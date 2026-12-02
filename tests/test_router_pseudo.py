@@ -1,0 +1,117 @@
+"""The models local, cloud, simple and complex next to auto ([113]): Hermes's model picker lists them, and each keeps
+its promise. local never moves a request to a cloud model, and tells Hermes not to either."""
+
+import pytest
+
+import polytropos_router
+from polytropos_router.client import LocalOnly, UpstreamDown
+from polytropos_router.config import FLOOR, RouterConfig, Slot, Upstream, models, reported_context
+from test_router_client import (CLS, MODEL, SIMPLE, WARNING, acted, classified, cloud, config, down,  # noqa: F401
+                                fresh_state, local, router, steps_of, turn)
+from test_router_live import fresh_live, traced, turns_in  # noqa: F401
+
+OLLAMA_CLOUD = "gpt-oss:120b-cloud"  # an Ollama model that runs elsewhere
+ASKED = dict(status_code=None, error_code="", message="", body={})  # how Hermes calls classify_api_error
+
+
+def _verdict(error, model="local"):
+    return polytropos_router.classify_api_error(error, model=model, **ASKED)
+
+
+def test_local_takes_only_models_on_this_machine(local, cloud, tmp_path):
+    local.script(MODEL, {"content": "from local"})
+    rc = router(local, cloud, trace_path=tmp_path / "traces.jsonl")
+    reply = rc.chat.completions.create(model="local", messages=turn("hoi"))
+    assert reply.choices[0].message.content == "from local"
+    assert acted(local) == [MODEL] and acted(cloud) == [] and classified(cloud) == []
+    assert steps_of(reply.choices[0].message.reasoning_content)[0] == "Model local: models on this machine only"
+    (record,) = traced(tmp_path / "traces.jsonl")
+    assert (record["model"], record["tier"], record["reason"], record["local"]) == ("local", "complex", "model:local",
+                                                                                     True)
+    (live_turn,) = turns_in(tmp_path / "live")
+    decided = next(s for s in live_turn["steps"] if s["kind"] == "decided")
+    assert live_turn["model"] == "local" and decided["detail"] == {"tier": "complex", "reason": "model:local",
+                                                                   "model": "local"}
+
+
+@pytest.mark.parametrize("problem", ["window", "guard", "down", "none", "failed"])
+def test_local_never_falls_back_to_the_cloud(local, cloud, problem):
+    cfg, kw, text = config(local, cloud), {}, "hoi"
+    if problem == "window":
+        text = "x" * 40_000  # more than the local window of 8192
+    elif problem == "guard":
+        kw["guard_read"] = lambda: WARNING
+    elif problem == "down":
+        cfg = down(cfg, "ollama")
+    elif problem == "none":
+        cfg = config(local, cloud, simple=(Slot("freellmapi", "auto"),))
+    else:
+        local.script(MODEL, {"status": 500})
+    with pytest.raises(Exception) as caught:
+        router(local, cloud, cfg, **kw).chat.completions.create(model="local", messages=turn(text))
+    assert acted(cloud) == [] and classified(cloud) == []
+    verdict = _verdict(caught.value)
+    assert verdict["should_fallback"] is False  # Hermes's fallback providers can be cloud ones
+    if problem == "window":
+        assert isinstance(caught.value, LocalOnly) and caught.value.overflow
+        assert verdict == {"reason": "context_overflow", "should_compress": True, "should_fallback": False}
+        assert "more than the largest local window (8k)" in str(caught.value)
+    else:
+        assert verdict == {"reason": "unknown", "retryable": False, "should_fallback": False}
+    if problem in ("guard", "none"):
+        assert isinstance(caught.value, LocalOnly) and str(caught.value).startswith("polytropos-router: ")
+    if problem == "down":
+        assert isinstance(caught.value, UpstreamDown)
+
+
+def test_other_models_keep_hermess_fallback():
+    assert _verdict(UpstreamDown("polytropos-router: no answer"), "auto") == {
+        "reason": "unknown", "retryable": False, "should_fallback": True}
+
+
+def test_cloud_takes_only_models_elsewhere(local, cloud):
+    cfg = config(local, cloud, simple=(Slot("ollama", MODEL), Slot("ollama", OLLAMA_CLOUD)))
+    cloud.script("auto", {"status": 429})
+    local.script(OLLAMA_CLOUD, {"content": "from a cloud model on ollama"})
+    reply = router(local, cloud, cfg).chat.completions.create(model="cloud", messages=turn("hoi"))
+    assert reply.choices[0].message.content == "from a cloud model on ollama"
+    assert acted(cloud) == ["auto"] and acted(local) == [OLLAMA_CLOUD] and classified(cloud) == []
+
+
+@pytest.mark.parametrize("model, answered", [("simple", MODEL), ("complex", "auto")])
+def test_a_route_name_takes_that_route_without_the_classifier(local, cloud, tmp_path, model, answered):
+    rc = router(local, cloud, trace_path=tmp_path / "traces.jsonl")
+    rc.chat.completions.create(model=model, messages=turn("hoi"))
+    assert classified(cloud) == [] and acted(local) + acted(cloud) == [answered]
+    (record,) = traced(tmp_path / "traces.jsonl")
+    assert (record["model"], record["tier"], record["reason"]) == (model, model, f"model:{model}")
+
+
+def test_any_other_name_is_auto(local, cloud, tmp_path):
+    cloud.script(CLS, SIMPLE)
+    rc = router(local, cloud, trace_path=tmp_path / "traces.jsonl")
+    rc.chat.completions.create(model="gpt-4o", messages=turn("hoi"))
+    assert len(classified(cloud)) == 1 and traced(tmp_path / "traces.jsonl")[0]["model"] == "auto"
+
+
+def test_another_model_in_the_same_chat_gets_its_own_decision(local, cloud):
+    cloud.script(CLS, SIMPLE)
+    rc, messages = router(local, cloud), turn("hoi")
+    rc.chat.completions.create(model="auto", messages=messages)
+    rc.chat.completions.create(model="complex", messages=messages)
+    assert acted(local) == [MODEL] and acted(cloud) == ["auto"] and len(classified(cloud)) == 1
+
+
+def test_each_model_reports_a_window_hermes_accepts():
+    upstreams = {"big": Upstream("big", "http://b/v1", context_window=200_000),
+                 "small": Upstream("small", "http://s/v1", context_window=100_000),
+                 "gpu": Upstream("gpu", "http://g/v1", local=True, context_window=131_072),
+                 "tiny": Upstream("tiny", "http://t/v1", local=True, context_window=8192)}
+    cfg = RouterConfig(upstreams, {"simple": (Slot("tiny", "a"), Slot("big", "x")), "complex": (Slot("small", "y"),),
+                                   "lab": (Slot("gpu", "b"),)}, None)
+    assert reported_context(cfg) == reported_context(cfg, "cloud") == 100_000  # the smallest cloud window of all
+    assert reported_context(cfg, "simple") == reported_context(cfg, "complex") == 100_000  # simple goes on to complex
+    assert reported_context(cfg, "lab") == reported_context(cfg, "local") == 131_072  # the largest local window
+    tiny = RouterConfig({"tiny": upstreams["tiny"]}, {"complex": (Slot("tiny", "a"),)}, None)
+    assert reported_context(tiny, "local") == reported_context(tiny, "complex") == FLOOR  # never below Hermes's minimum
+    assert models(cfg) == ["auto", "local", "cloud", "simple", "complex", "lab"]

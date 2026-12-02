@@ -211,7 +211,8 @@ def test_upstream_clients_use_env_lookup_without_retries(local, cloud):
     cloud.script(CLS, SIMPLE, SIMPLE)
     rc.chat.completions.create(model="auto", messages=turn("hoi"))
     rc.chat.completions.create(model="auto", messages=turn("hoi again"))
-    assert made == [{"base_url": cloud.base_url, "api_key": "from-env", "max_retries": 0},
+    assert made == [{"base_url": cloud.base_url, "api_key": "from-env", "max_retries": 0,
+                     "default_headers": {"User-Agent": client_mod.USER_AGENT}},  # FreeLLMAPI files it under Hermes
                     {"base_url": local.base_url, "api_key": "none", "max_retries": 0}]
     assert {r["_auth"] for r in cloud.requests} == {"Bearer from-env"}
 
@@ -247,7 +248,8 @@ def test_trace_file_mode(local, cloud, tmp_path):
     expected = {"time": ANY, "v": client_mod.VERSION, "profile": None, "session": None, "platform": None,
                 "turn": None, "tier": "simple", "reason": "classifier", "slot": "ollama/llama3.2:3b",
                 "served_by": None, "retried": False, "fell_back_from": [], "failed": [], "skipped": [],
-                "memory_mode": "strip", "tokens_est": ANY, "duration_ms": ANY, "ended": "done"}
+                "memory_mode": "strip", "tokens_est": ANY, "duration_ms": ANY, "ended": "done", "model": "auto",
+                "local": True}
     first = {**expected, "usage": {"in": 1, "out": 1}, "classifier_ms": ANY}  # the second reuses the decision
     assert [json.loads(line) for line in path.read_text().splitlines()] == [first, {**expected, "ttft_ms": ANY}]
     assert "private" not in path.read_text() and re.fullmatch(r"\d+\.\d+\.\d+", client_mod.VERSION)
