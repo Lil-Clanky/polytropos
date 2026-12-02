@@ -974,13 +974,13 @@ def test_setup_writes_single_keys_and_records_no_secret(tmp_home, monkeypatch):
     assert cli.handle(parse("setup"), cli.Effects(run=run, ask=lambda q: asked.append(q) or "y")) == 0
     assert asked == ["Make the Polytropos router the default model (provider polytropos-router, model auto)? [y/N] "]
     assert run.commands() == [["hermes", "config", "set", key, value] for key, value in (
-        (R + "routes.complex", '["freellmapi/auto"]'), (R + "routes.simple", '["freellmapi/auto"]'),
-        (R + "classifier", "freellmapi/auto"), (R + "upstreams.freellmapi", json.dumps(UPSTREAM)),
+        (R + "routes.complex", '["freellmapi/auto:smart"]'), (R + "routes.simple", '["freellmapi/auto:fast"]'),
+        (R + "classifier", "freellmapi/auto:fast"), (R + "upstreams.freellmapi", json.dumps(UPSTREAM)),
         ("model.provider", "polytropos-router"), ("model.default", "auto"))]
     assert config_changes(load_state(), str(home)) == [
-        {"key": R + "routes.complex", "old": None, "new": ["freellmapi/auto"]},
-        {"key": R + "routes.simple", "old": None, "new": ["freellmapi/auto"]},
-        {"key": R + "classifier", "old": None, "new": "freellmapi/auto"},
+        {"key": R + "routes.complex", "old": None, "new": ["freellmapi/auto:smart"]},
+        {"key": R + "routes.simple", "old": None, "new": ["freellmapi/auto:fast"]},
+        {"key": R + "classifier", "old": None, "new": "freellmapi/auto:fast"},
         {"key": R + "upstreams.freellmapi", "old": None, "new": UPSTREAM},
         {"key": "model.provider", "old": "openrouter", "new": "polytropos-router"},
         {"key": "model.default", "old": "some/model", "new": "auto"}]

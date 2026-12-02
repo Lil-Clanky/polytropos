@@ -399,7 +399,7 @@ def ctx(tmp_home):
 
 def test_the_doctor_says_how_to_start_this_freellmapi(ctx, tmp_home, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_home / ".config"))
-    assert d.check_freellmapi(ctx)[0].fix == "hermes polytropos install"
+    assert d.check_freellmapi(ctx)[0].fix == "hermes polytropos install --only freellmapi"
     desktop_config(tmp_home, monkeypatch, {"port": 31416})
     if sys.platform != "win32":
         assert d.check_freellmapi(ctx)[0].fix == "Open FreeLLMAPI's desktop app"

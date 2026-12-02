@@ -215,7 +215,10 @@ def check_freellmapi(ctx: DoctorContext) -> list[CheckResult]:
                             "upstreams.freellmapi.base_url of the polytropos-router entry in config.yaml")]
     if not found.listening:
         label = f"FreeLLMAPI is not running on {where}"
-        if ctx.platform != "win32" and load_state().shared.get("freellmapi", {}).get("mode") == "external":
+        if ctx.platform == "win32":  # Polytropos runs no FreeLLMAPI there
+            return [CheckResult("fail", label, "On Windows FreeLLMAPI runs as its own desktop app",
+                                fix=_start_fix(ctx, fl, services))]
+        if load_state().shared.get("freellmapi", {}).get("mode") == "external":
             return [CheckResult("fail", label, "FreeLLMAPI runs in external mode, so Polytropos does not start it. "
                                                "Start it where it runs")]  # an install would replace it
         return [CheckResult("fail", label, fix=_start_fix(ctx, fl, services))]

@@ -21,6 +21,7 @@
 @keyframes poly-count { from { --poly-n: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
+  .poly-graph * { transition: none !important; animation: none !important; }
   .poly, .poly *, .poly *::before, .poly *::after { animation: none !important; transition: none !important; }
   .poly-node { opacity: 1; }
   .poly-map-line, .poly-map-drop, .poly-map-junction { transform: none; }

@@ -372,3 +372,11 @@ Polytropos works with both; nothing it calls changed shape.
 - Reading the Windows app's files from WSL (`/mnt/c/Users/...`): which Windows user, and where Windows is mounted, are guesses, and without mirrored networking the app cannot serve WSL anyway. Install's probe of port 31415 covers the case that works.
 - Starting the desktop app on Linux: its AppImage, deb and rpm builds have no one place to start them from.
 - The views, the router's defaults and fallback headers, setup (it still offers `127.0.0.1:3001` as the default URL in WSL), and the generic `/attention` and `/actions` wiring.
+
+## Wiring in the integration branch
+
+- `GET /attention` adds `freellmapi_attention(status())` to the doctor's items. When FreeLLMAPI's health reports a fail
+  or warn state, the doctor's own items with part `freellmapi` are left out, so one cause shows once.
+- Every action in `ACTIONS` is also registered in the generic registry (`actions.py`), with part `freellmapi`, so
+  `GET /actions`, `POST /actions/<id>` and `GET /jobs/<job>` run it as a job. The POST is the confirmation. The
+  `/freellmapi/actions` routes stay for the FreeLLMAPI views.

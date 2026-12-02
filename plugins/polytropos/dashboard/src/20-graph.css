@@ -64,6 +64,3 @@
 .poly-graph-c-warning { color: var(--pg-warning); }
 .poly-graph-c-danger { color: var(--pg-danger); }
 
-@media (prefers-reduced-motion: reduce) {
-  .poly-graph * { transition: none !important; animation: none !important; }
-}

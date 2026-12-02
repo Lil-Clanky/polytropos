@@ -243,6 +243,7 @@ def test_attention_and_parts_answer_in_their_shape(api, monkeypatch):
     monkeypatch.setattr(api.module.attention, "quick", lambda home, version: [
         {"id": "rtk", "part": "rtk", "status": "warn", "label": "rtk's plugin is off", "detail": "",
          "fix": "hermes plugins enable rtk-rewrite"}])
+    monkeypatch.setattr(api.module.fl, "freellmapi_attention", lambda status: [])
     got = api.client.get(url + "attention").json()
     assert set(got) == {"items", "checked_at", "doctor_at"} and got["doctor_at"] is None
     assert got["items"] == [{"id": "rtk", "part": "rtk", "level": "warn", "title": "rtk's plugin is off", "detail": "",

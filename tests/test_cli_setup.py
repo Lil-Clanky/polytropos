@@ -59,7 +59,7 @@ def test_setup_writes_the_classifier_the_router_used_when_it_adds_the_upstream(t
     monkeypatch.setenv("FREELLMAPI_API_KEY", "sk-test-key")
     run = FakeRun()
     assert cli.handle(parse("setup"), cli.Effects(run=run, ask=lambda q: "n")) == 0
-    assert [c[3:] for c in run.commands()] == [[R + "classifier", "freellmapi/auto"],
+    assert [c[3:] for c in run.commands()] == [[R + "classifier", "freellmapi/auto:fast"],
                                                [R + "upstreams.freellmapi", cli._value(UPSTREAM)]]
 
 

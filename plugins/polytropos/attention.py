@@ -55,3 +55,15 @@ def view(home: Path, hermes_version: str | None = None, *, now: Callable[[], flo
             items.append(_item(r, home))
     items.sort(key=lambda item: LEVELS.index(item["level"]))
     return {"items": items, "checked_at": fresh["checked_at"], "doctor_at": last.get("time") if last else None}
+
+
+def merge(data: dict, extra: list[dict], *, unhealthy: bool = False) -> dict:
+    """/attention with FreeLLMAPI's own items added. While its health names a problem, the doctor's FreeLLMAPI items
+    go, so one cause shows once; the doctor's stay when FreeLLMAPI's check gave nothing."""
+    if not extra:
+        return data
+    items = [i for i in data["items"] if not (unhealthy and i.get("part") == "freellmapi")]
+    known = {i["id"] for i in items}
+    items += [i for i in extra if i["id"] not in known]
+    items.sort(key=lambda i: LEVELS.index(i["level"]) if i["level"] in LEVELS else len(LEVELS))
+    return {**data, "items": items}

@@ -939,3 +939,33 @@ def run_action(action_id: str, home: Path, params: dict | None = None) -> dict:
     if action.confirm and params.get("confirm") is not True:
         raise Problem(400, "Confirm this action first.", confirm=action.confirm)
     return action.run(home, params)
+
+
+# --- orchestrator: the same actions in the tab's generic registry (actions.py), so an attention fix or a part can run
+# them by id. Each runs as a job; the POST to /actions/<id> is the confirmation, as for every generic action.
+from . import actions as _generic  # noqa: E402
+from . import jobs as _jobs  # noqa: E402
+
+_ALONE = {"freellmapi.start", "freellmapi.stop", "freellmapi.restart", "freellmapi.install_store"}
+
+
+def _as_job(a: Action) -> Callable:
+    def run(args: dict, job: "_jobs.Job") -> dict:
+        try:
+            result = a.run(job.home, {"confirm": True})
+        except Problem as problem:
+            raise _jobs.JobError(str(problem))
+        if isinstance(result, dict) and isinstance(result.get("message"), str):
+            job.say(result["message"])
+        return result
+    return run
+
+
+def _why_not(a: Action) -> Callable[[Path], str | None]:
+    return lambda home: None if a.available(home) else "FreeLLMAPI does not offer this on this machine now"
+
+
+for _a in ACTIONS.values():
+    if _a.id not in _generic.REGISTRY:  # a reload must not register twice
+        _generic.action(_a.id, _a.label, "freellmapi", _a.confirm, available=_why_not(_a),
+                        alone=_a.id in _ALONE)(_as_job(_a))

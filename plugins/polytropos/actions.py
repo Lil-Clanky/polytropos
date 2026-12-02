@@ -284,6 +284,6 @@ def _doctor(args: dict, job: jobs.Job) -> dict:
     return {**report(job.home, last["results"], last["time"]), "exit_code": code}
 
 
-MODULES = ("parts",)  # modules whose @action functions join the registry, imported once this module has loaded
+MODULES = ("parts", "freellmapi_api")  # modules whose actions join the registry, imported once this has loaded
 for _module in MODULES:
     importlib.import_module(f"{__package__}.{_module}")

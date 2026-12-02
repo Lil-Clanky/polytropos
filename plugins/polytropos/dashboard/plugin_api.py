@@ -432,7 +432,14 @@ def get_job(job_id: str):
 
 @router.get("/attention")
 def get_attention():
-    return attention.view(_home(), _hermes_version())
+    data = attention.view(_home(), _hermes_version())
+    try:  # orchestrator: FreeLLMAPI's own health items, from the cached /status
+        current = status()
+        extra = fl.freellmapi_attention(current)
+        health = (current.get("freellmapi") or {}).get("health") or {}
+    except Exception:  # its check failed: the doctor's items stay
+        extra, health = [], {}
+    return attention.merge(data, extra, unhealthy=health.get("state") not in (None, "healthy"))
 
 
 @router.get("/parts")

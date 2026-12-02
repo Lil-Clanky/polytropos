@@ -42,7 +42,8 @@ def test_the_doctor_checks_freellmapi_where_setup_points_the_router(home, monkey
                                only_at_moved(seen), "0.23.3")
     [result] = doctor.check_freellmapi(ctx)
     assert result.status == "ok" and result.label.endswith(f"127.0.0.1:{MOVED}")
-    assert seen[-1] == (f"http://127.0.0.1:{MOVED}/v1/models", {"Authorization": "Bearer sk-address-test-key"})
+    assert (f"http://127.0.0.1:{MOVED}/v1/models", {"Authorization": "Bearer sk-address-test-key"}) in seen
+    assert seen[-1] == (f"http://127.0.0.1:{MOVED}/readyz", {})
     assert all(f":{PORT}/" not in url for url, _ in seen)
 
 
