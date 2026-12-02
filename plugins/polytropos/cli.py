@@ -723,7 +723,9 @@ def _install_memory(args, home: Path, state: State, fx: Effects, lock: dict) -> 
         return False
     plugin = home / "plugins" / "holographic"
     if not (plugin / "plugin.yaml").is_file():  # from the plugin catalog of the Hermes that runs, at its pin
-        command = ["hermes", "plugins", "install", "holographic"]
+        # --enable: Hermes prepares a memory provider's Python packages (numpy, for search by meaning) only for an
+        # install it makes the provider; --yes-deps answers that question where no terminal can (--yes, the tab)
+        command = ["hermes", "plugins", "install", "holographic", "--enable"] + (["--yes-deps"] if fx.yes else [])
         if not _run(fx, command):
             print("Holographic was not installed. Run this yourself and try again: hermes plugins install holographic")
             return False

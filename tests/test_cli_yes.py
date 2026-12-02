@@ -44,7 +44,7 @@ def test_install_with_yes_installs_the_defaults_and_names_the_flag_for_the_rest(
     cmds = run.commands()
     assert ["uv", "tool", "install", f"git+{LOCK['stack-canary']['repo']}@{LOCK['stack-canary']['ref']}"] in cmds
     assert not [c for c in cmds if c[:3] == ["npm", "install", "-g"] or c[0] == "ollama"]  # no optional program
-    assert ["hermes", "plugins", "install", "holographic"] not in cmds  # no memory
+    assert not [c for c in cmds if c[:4] == ["hermes", "plugins", "install", "holographic"]]  # no memory
     out = capsys.readouterr().out
     for name in ("opencode", "qmd", "context7", "ollama"):
         assert f"Install {name}? No: --yes does not answer this. Use --only {name} or --all-optional." in out

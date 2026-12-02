@@ -63,7 +63,7 @@ def test_memory_sets_up_holographic_with_embeddings_from_the_local_ollama(tmp_ho
         home = home_with(tmp_home, ollama=ollama.url)
         run = FakeRun(on={("hermes", "plugins", "install"): holographic_installed(home)})
         assert cli.handle(parse("install", "--only", "memory"), cli.Effects(run=run, ask=lambda q: "n")) == 0
-    assert run.commands()[0] == ["hermes", "plugins", "install", "holographic"]
+    assert run.commands()[0] == ["hermes", "plugins", "install", "holographic", "--enable"]
     assert sets(run) == {"memory.provider": "holographic", "plugins.hermes-memory-store.prefetch_max_tokens": "500",
                          "plugins.hermes-memory-store.embeddings": "true",
                          "plugins.hermes-memory-store.embedding_url": f"{ollama.url}/v1",
@@ -72,9 +72,21 @@ def test_memory_sets_up_holographic_with_embeddings_from_the_local_ollama(tmp_ho
     assert list(sets(run))[-1] == cli.EMBEDDINGS_ON  # on only once the local address and the empty key are set
     state = load_state()
     assert state.shared["embedding-model"]["installed_by_us"] is False  # it was there: uninstall never deletes it
-    assert {"ran": ["hermes", "plugins", "install", "holographic"],
+    assert {"ran": ["hermes", "plugins", "install", "holographic", "--enable"],
             "added": str(home / "plugins" / "holographic")} in state.profiles[str(home)]["integrations"]
     assert ollama.posts == []  # no pull for a model that is there
+
+
+def test_memory_says_yes_to_holographics_packages_only_when_the_user_did(tmp_home):
+    """Hermes prepares a memory provider's Python packages only with --enable, and without a terminal only with
+    --yes-deps; Holographic's search by meaning needs numpy."""
+    home = home_with(tmp_home)
+    for yes, command in ((True, ["hermes", "plugins", "install", "holographic", "--enable", "--yes-deps"]),
+                         (False, ["hermes", "plugins", "install", "holographic", "--enable"])):
+        run = FakeRun(on={("hermes", "plugins", "install"): holographic_installed(home)})
+        cli.handle(parse("install", "--only", "memory"), cli.Effects(run=run, ask=lambda q: "n", yes=yes))
+        assert run.commands()[0] == command
+        (home / "plugins" / "holographic" / "plugin.yaml").unlink()
 
 
 def test_memory_pulls_the_embedding_model_and_falls_back_to_words_when_that_fails(tmp_home, monkeypatch, capsys):

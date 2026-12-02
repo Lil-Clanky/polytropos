@@ -219,8 +219,9 @@ _INSTALLS = (  # (name for install --only, part, label, confirm, available)
     ("qmd", "qmd", "Install qmd", None, _needs("npm")),
     ("context7", "context7", "Install context7", None, _needs("npm")),
     ("ollama", "ollama", "Install Ollama", "This downloads Ollama's macOS release into ~/.local.", _ollama_here),
-    ("memory", "holographic", "Set up memory", "This makes Holographic this profile's memory provider and pulls its "
-     "embedding model (about 274 MB) into the local Ollama. Restart the gateway afterwards.", None),
+    ("memory", "holographic", "Set up memory", "This installs Holographic with its Python packages, makes it this "
+     "profile's memory provider and pulls its embedding model (about 274 MB) into the local Ollama. Restart the gateway "
+     "afterwards.", None),
 )
 for _name, _part, _label, _confirm, _available in _INSTALLS:
     action(f"install.{_name}", _label, _part, _confirm, available=_available,
