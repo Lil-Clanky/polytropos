@@ -1,39 +1,66 @@
-/* the route map: the request's path, drawn left to right; passed-over models branch off below */
-.poly-map { overflow-x: auto; padding: 10px 2px 4px; }
-.poly-map-cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); }
-.poly-map-col { position: relative; padding: 0 6px; }
-.poly-map-branched .poly-map-col { min-height: 158px; }
-.poly-map-line {
-  position: absolute; top: 27px; left: 0; right: 0; height: 2px; background: var(--poly-strong);
-  transform: scaleX(0); transform-origin: left center; animation: poly-draw 0.22s ease-out forwards;
-  animation-delay: calc(var(--poly-i) * 120ms);
+/* the route map (22-route-map.js): the turn's line runs left to right; a model passed over or failed bends away below
+   it. The resting state is the drawn one and the animations only bring it in, so without motion all of it is there. */
+.poly-live-map { margin: 4px 0 2px; }
+.poly-live-map-scroll { overflow-x: auto; overflow-y: hidden; padding: 6px 0 8px; }
+.poly-live-canvas { position: relative; }
+.poly-live-svg { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
+.poly-live-stops { position: relative; display: grid; grid-auto-flow: column; list-style: none; margin: 0; padding: 0; }
+.poly-live-stop {
+  display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; padding: 26px 8px 0; text-align: center;
+  font-size: 0.78rem; line-height: 1.35; animation: poly-node-in 0.3s var(--poly-ease) both; animation-delay: var(--poly-live-d, 0ms);
 }
-.poly-map-first .poly-map-line { left: 50%; }
-.poly-map-last .poly-map-line { right: 50%; }
-.poly-map-junction {
-  position: absolute; top: 22px; left: calc(50% - 6px); width: 12px; height: 12px; border-radius: 50%; z-index: 1;
-  background: var(--poly-card); border: 2px solid var(--poly-strong); transform: scale(0);
-  animation: poly-pop 0.2s var(--poly-ease) forwards; animation-delay: calc(var(--poly-i) * 120ms + 100ms);
+.poly-live-branch { padding-top: 56px; }
+.poly-live-stop-title { font-weight: 600; font-size: 0.84rem; overflow-wrap: anywhere; }
+.poly-live-stop-sub { color: var(--poly-muted); overflow-wrap: anywhere; }
+.poly-live-stop-note { color: var(--poly-ok-text); font-size: 0.74rem; }
+.poly-live-stop-fail .poly-live-stop-sub, .poly-live-stop-end .poly-live-stop-sub { overflow-wrap: anywhere; }
+.poly-live-stop-fail .poly-live-stop-sub { color: var(--poly-bad-text); }
+.poly-live-lit.poly-live-local .poly-live-stop-title { color: var(--poly-ok-text); }
+
+.poly-live-rail, .poly-live-spur {
+  fill: none; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 0;
+  animation: poly-trace 0.3s ease-out both; animation-delay: var(--poly-live-d, 0ms);
 }
-.poly-map-drop {
-  position: absolute; top: 34px; left: calc(50% - 1px); width: 2px; height: 42px; transform: scaleY(0); transform-origin: top center;
-  animation: poly-drop 0.2s ease-out forwards; animation-delay: calc(var(--poly-i) * 120ms + 150ms);
+.poly-live-rail { stroke: var(--poly-strong); stroke-width: 2; }
+.poly-live-flow { stroke-dasharray: 0.1 0.1; animation: poly-trace 2.4s linear infinite; }  /* the way into the stop that runs now */
+.poly-live-spur { stroke-width: 1.5; animation-delay: calc(var(--poly-live-d, 0ms) + 120ms); }
+.poly-live-spur-skip, .poly-live-spur-hop { stroke: var(--poly-muted); }
+.poly-live-spur-fail { stroke: var(--poly-bad); }
+.poly-live-spur-hop { stroke-width: 1.2; }
+.poly-live-mark {
+  fill: var(--poly-card); stroke: var(--poly-strong); stroke-width: 2; transform-box: fill-box; transform-origin: center;
+  animation: poly-pop-in 0.25s var(--poly-ease) both; animation-delay: calc(var(--poly-live-d, 0ms) + 200ms);
 }
-.poly-map-drop-skip { background: repeating-linear-gradient(to bottom, var(--poly-muted) 0 4px, transparent 4px 8px); }
-.poly-map-drop-fail { background: var(--poly-bad); }
-.poly-node {
-  position: relative; z-index: 1; background: var(--poly-card); border: 1px solid var(--poly-line); border-radius: var(--poly-radius);
-  padding: 8px 10px; font-size: 0.8rem; min-height: 54px; opacity: 0;
-  animation: poly-node-in 0.3s var(--poly-ease) forwards; animation-delay: calc(var(--poly-i) * 120ms + 60ms);
+.poly-live-mark-route, .poly-live-mark-answering { fill: var(--poly-strong); }
+.poly-live-mark-skip, .poly-live-mark-hop, .poly-live-mark-wait { stroke: var(--poly-muted); stroke-dasharray: 2 2; }
+.poly-live-mark-thinking { stroke: var(--poly-muted); }
+.poly-live-mark-fail, .poly-live-mark-end-failed { fill: var(--poly-bad); stroke: none; }
+.poly-live-mark-end-done, .poly-live-mark-end-stopped { fill: var(--poly-strong); stroke: none; }
+.poly-live-mark-end-cut { fill: var(--poly-warn); stroke: none; }
+.poly-live-mark-lit.poly-live-local { fill: var(--poly-local); stroke: var(--poly-local); }
+.poly-live-mark-lit.poly-live-cloud { fill: var(--poly-cloud); stroke: var(--poly-cloud); }
+.poly-live-halo {
+  fill: none; stroke-width: 4; stroke-opacity: 0.35; transform-box: fill-box; transform-origin: center;
+  animation: poly-pop-in 0.5s var(--poly-ease) both; animation-delay: calc(var(--poly-live-d, 0ms) + 260ms);
 }
-.poly-map-branch .poly-node { margin-top: 76px; }
-.poly-node-title { font-weight: 600; font-size: 0.86rem; overflow-wrap: anywhere; }
-.poly-node-up { color: var(--poly-muted); font-family: var(--poly-mono); font-size: 0.72rem; }
-.poly-node-sub { color: var(--poly-muted); margin-top: 3px; line-height: 1.35; overflow-wrap: anywhere; }
-.poly-node-sub strong { color: var(--poly-text); font-weight: 500; }
-.poly-node-skip { border-style: dashed; }
-.poly-node-fail { border-color: color-mix(in srgb, var(--poly-bad) 55%, var(--poly-line)); }
-.poly-node-error { border-color: var(--poly-bad); }
-.poly-node-answer { border-color: var(--poly-local); animation: poly-node-in 0.3s var(--poly-ease) forwards, poly-glow 1.4s ease-out forwards; animation-delay: calc(var(--poly-i) * 120ms + 60ms), calc(var(--poly-i) * 120ms + 200ms); }
-.poly-node-memory { color: var(--poly-ok-text); margin-top: 3px; }
-.poly-node-dropped { color: var(--poly-warn-text); }
+.poly-live-halo.poly-live-local { stroke: var(--poly-local); }
+.poly-live-halo.poly-live-cloud { stroke: var(--poly-cloud); }
+.poly-live-now {
+  animation: poly-pop-in 0.25s var(--poly-ease) both, poly-pulse 1.4s ease-in-out infinite;
+  animation-delay: calc(var(--poly-live-d, 0ms) + 200ms), calc(var(--poly-live-d, 0ms) + 450ms);
+}
+
+/* the small form, in a strip: the line alone */
+.poly-live-mini { display: inline-flex; flex: none; align-items: center; }
+.poly-live-mini .poly-live-svg { position: static; }  /* no words under it: the line takes its own room */
+.poly-live-mini .poly-live-rail, .poly-live-mini .poly-live-mark { stroke-width: 1.5; }
+.poly-live-mini .poly-live-halo { stroke-width: 2.5; }
+
+/* a turn of several requests: one at a time */
+.poly-live-reqs { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; font-size: 0.78rem; color: var(--poly-muted); }
+.poly-live-req {
+  min-width: 26px; height: 24px; padding: 0 6px; font: inherit; color: var(--poly-text); background: none; cursor: pointer;
+  border: 1px solid var(--poly-line); border-radius: var(--poly-radius);
+}
+.poly-live-req:hover:not(:disabled) { border-color: var(--poly-strong); }
+.poly-live-req:disabled { opacity: 0.45; cursor: default; }

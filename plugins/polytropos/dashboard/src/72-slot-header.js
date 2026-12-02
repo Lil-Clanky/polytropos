@@ -1,5 +1,6 @@
 // --- the status dot in Hermes's sidebar (slot header-right): the worst level of the attention list, a link to the
-// Overview. In a collapsed sidebar it shrinks to the dot, the size of Hermes's own icon buttons there.
+// Overview. In a collapsed sidebar it shrinks to the dot, the size of Hermes's own icon buttons there. While a turn
+// runs, a ring around the dot beats (still under reduced motion) and its name says what the turn does.
 
 const COMPACT_BELOW = 120;  // px of sidebar: Hermes's collapsed sidebar is 56 px wide, the open one 256 px
 
@@ -19,9 +20,17 @@ function headerState(att, status) {
     : !fl.running ? "Polytropos: FreeLLMAPI is not running" : "Polytropos: " + (!fl.healthy ? "FreeLLMAPI is not ready" : "local turns paused, " + g.reason) };
 }
 
+/** What the running turns do, after the dot's words: "; a turn runs: thinking on qwen3:8b locally". */
+function LiveHeaderWords(running) {
+  if (!running.length) return "";
+  const doing = LiveLower(LivePhaseWords(LiveModelOfTurn(running[0])));
+  return running.length > 1 ? "; " + plural(running.length, "turn") + " run, the newest: " + doing : "; a turn runs: " + doing;
+}
+
 function HeaderStatus() {
   const att = useAttention();
   const status = usePoll(att.supported ? null : "/status", 60000);
+  const running = LiveRunningTurns(LiveUseFeed());
   const box = useRef(null);
   const [compact, setCompact] = useState(false);
   const shown = headerState(att, status.data);
@@ -35,9 +44,10 @@ function HeaderStatus() {
     return function () { watch.disconnect(); };
   }, [ready]);
   if (!shown) return null;
+  const text = shown.text + LiveHeaderWords(running);
   return h("span", { ref: box, className: "poly poly-header-slot" },
-    h(ViewLink, { view: "overview", className: "poly-header-pill" + (compact ? " poly-header-compact" : ""), label: shown.text, title: shown.text },
-      h(StatusDot, { state: shown.state }),
+    h(ViewLink, { view: "overview", className: "poly-header-pill" + (compact ? " poly-header-compact" : "") + (running.length ? " poly-live-header-running" : ""), label: text, title: text },
+      h("span", { className: "poly-live-dot" }, h(StatusDot, { state: shown.state })),
       compact ? null : h("span", { className: "poly-header-name" }, "Polytropos")));
 }
 

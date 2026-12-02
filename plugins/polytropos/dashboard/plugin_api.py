@@ -592,3 +592,22 @@ def freellmapi_action(action_id: str, body: dict | None = Body(None)):
     """Run one action of fl.ACTIONS; one with a confirm question needs {"confirm": true}."""
     home = _home()
     return _fl_run(home, lambda: fl.run_action(action_id, home, body or {}))
+
+
+# --- p2-live-ui
+# The titles of the chats that the live views name (docs/dev/live-ui.md).
+from fastapi.responses import JSONResponse as _LiveJSON  # noqa: E402
+
+live_ui = importlib.import_module(_pkg.__name__ + ".live_ui")
+
+
+@router.get("/sessions/titles")
+def session_titles(ids: str = Query("", max_length=13_000)):
+    """{"titles": {id: title}} for 1 to 100 of this profile's chats, from Hermes's session store; ids as for
+    /sessions/models."""
+    try:
+        wanted = live.session_ids(ids)
+    except ValueError as error:
+        return _LiveJSON({"error": str(error)}, status_code=400)
+    return live_ui.titles(_home(), wanted)
+# --- end p2-live-ui
