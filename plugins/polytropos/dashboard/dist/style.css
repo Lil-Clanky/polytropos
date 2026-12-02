@@ -788,6 +788,83 @@
   animation: poly-pulse 1.2s ease-in-out infinite;
 }
 
+/* --- src/58-view-onboarding.css */
+/* the Setup view (p2-onboarding): one framed row per step; its left edge and number say the state, dashed while a step
+   waits, is skipped or does not apply here, so the state never rests on colour alone */
+.poly-onb-lead { margin: 0 0 12px; color: var(--poly-muted); font-size: 0.88rem; max-width: 75ch; }
+.poly-onb-back { margin-top: 10px; }
+.poly-onb-stale { margin: 0; font-size: 0.82rem; }
+.poly-onb-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.poly-onb-step {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; padding: 12px 14px;
+  border: 1px solid var(--poly-line); border-left: 3px solid var(--poly-line); background: var(--component-card-background, var(--poly-card));
+  animation: poly-rise 0.3s var(--poly-ease) backwards; animation-delay: calc(var(--poly-i, 0) * 35ms);
+}
+.poly-onb-step-ok { border-left-color: var(--poly-local); }
+.poly-onb-step-todo { border-left-color: var(--poly-strong); }
+.poly-onb-step-unknown { border-left-color: var(--poly-warn); }
+.poly-onb-step-wait, .poly-onb-step-skipped, .poly-onb-step-na { border-left-style: dashed; }
+.poly-onb-step-skipped .poly-onb-step-title, .poly-onb-step-na .poly-onb-step-title, .poly-onb-step-wait .poly-onb-step-title { color: var(--poly-muted); }
+.poly-onb-num {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; box-sizing: border-box;
+  border: 1px solid var(--poly-line); font-family: var(--poly-mono); font-size: 0.78rem; color: var(--poly-muted);
+}
+.poly-onb-step-todo .poly-onb-num { color: var(--poly-text); border-color: var(--poly-strong); }
+.poly-onb-step-ok .poly-onb-num { color: var(--poly-ok-text); border-color: color-mix(in srgb, var(--poly-local) 50%, transparent); animation: poly-pop-in 0.35s var(--poly-ease) backwards; }
+.poly-onb-step-unknown .poly-onb-num { color: var(--poly-warn-text); border-color: color-mix(in srgb, var(--poly-warn) 50%, transparent); }
+.poly-onb-step-wait .poly-onb-num, .poly-onb-step-skipped .poly-onb-num, .poly-onb-step-na .poly-onb-num { border-style: dashed; }
+.poly-onb-body { min-width: 0; }
+.poly-onb-step-head, .poly-onb-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.poly-onb-step-title { margin: 0; font-size: 0.95rem; font-weight: 600; }
+.poly-onb-optional { font-size: 0.76rem; }
+.poly-onb-detail { margin: 4px 0 0; color: var(--poly-muted); font-size: 0.86rem; max-width: 75ch; overflow-wrap: anywhere; }
+.poly-onb-warning { margin: 8px 0 0; padding: 8px 10px; border-left: 3px solid var(--poly-warn); background: color-mix(in srgb, var(--poly-warn) 8%, transparent); font-size: 0.86rem; max-width: 75ch; }
+.poly-onb-warning strong { color: var(--poly-warn-text); }
+.poly-onb-do { display: flex; flex-direction: column; align-items: flex-start; }
+.poly-onb-why { margin: 8px 0 0; color: var(--poly-muted); font-size: 0.8rem; }
+.poly-onb-link { margin: 8px 0 0; }
+.poly-onb-link-note { font-size: 0.8rem; }
+.poly-onb-restart { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-top: 8px; font-size: 0.84rem; }
+.poly-onb-restart .poly-action, .poly-onb-restart .poly-cmd { flex-basis: 100%; }
+.poly-onb-saved { margin: 6px 0 0; font-size: 0.84rem; max-width: 75ch; }
+.poly-onb-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+
+/* the token savers, and ponytail's level */
+.poly-onb-items { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.poly-onb-item { padding: 10px 12px; background: var(--poly-sunk); border: 1px solid var(--poly-line); }
+.poly-onb-item-na { border-style: dashed; }
+.poly-onb-level { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; font-size: 0.84rem; }
+.poly-onb-level-label { font-weight: 600; }
+.poly-onb-level .poly-cmd { flex-basis: 100%; margin-top: 0; }
+.poly-onb-level .poly-action { flex-basis: 100%; margin-top: 0; }
+
+/* which providers may see prompts */
+.poly-onb-providers { margin-top: 10px; font-size: 0.86rem; }
+.poly-onb-providers-head { margin: 0 0 6px; font-weight: 600; }
+.poly-onb-provider-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.poly-onb-provider { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.poly-onb-provider-note { flex-basis: 100%; font-size: 0.8rem; }
+.poly-onb-more { margin-top: 10px; }
+.poly-onb-more summary { cursor: pointer; color: var(--poly-muted); }
+.poly-onb-more .poly-onb-provider-list { margin-top: 8px; }
+
+/* finishing, and the summary once finished */
+.poly-onb-finish { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
+.poly-onb-finish p { margin: 0; flex-basis: 100%; font-size: 0.86rem; }
+.poly-onb-last { margin: 8px 0 0; font-size: 0.84rem; }
+.poly-onb-summary { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.poly-onb-summary-row {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent); font-size: 0.88rem;
+  animation: poly-rise 0.3s var(--poly-ease) backwards;
+}
+.poly-onb-summary-row:last-child { border-bottom: 0; }
+.poly-onb-look { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--poly-line); }
+.poly-onb-allset-links { margin-top: 14px; }
+
+/* the Overview's card */
+.poly-onb-next { margin: 10px 0 8px; font-size: 0.9rem; }
+
 /* --- src/58-view-parts.css */
 /* the Parts view: a card per part, the updates, stack-canary's verdicts, whatsapp-human-pace's settings, the
    companions on the Overview and the card on Hermes's Plugins page */
@@ -901,6 +978,51 @@
 .poly-lm-who { overflow-wrap: anywhere; }  /* a long name wraps: cut off, its end could not be read from a keyboard */
 .poly-lm-count { color: var(--poly-muted); font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) { .poly-lm-answered li { grid-template-columns: minmax(0, 1fr) auto; } .poly-lm-answered .poly-bar { display: none; } }
+
+/* --- src/73-slot-onboarding.css */
+/* the welcome dialog (p2-onboarding). In Hermes's Dialog it keeps Hermes's frame, header and footer and only widens a
+   little; without it, a panel in the corner. The fan draws in, the chosen way last; at rest every part is shown. */
+.poly-onb-dialog { max-width: min(34rem, calc(100vw - 32px)); }
+.poly-onb-floating {
+  position: fixed; right: 16px; bottom: 16px; z-index: 60; width: min(28rem, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto;
+  border: 1px solid var(--poly-line); background: var(--component-card-background, var(--poly-card));
+  box-shadow: 0 12px 40px color-mix(in srgb, var(--poly-text) 18%, transparent);
+  animation: poly-rise 0.3s var(--poly-ease) backwards;
+}
+.poly-onb-floating .poly-onb-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 2px 8px; padding: 14px 16px 10px; border-bottom: 1px solid var(--poly-line); }
+.poly-onb-floating .poly-onb-eyebrow { grid-column: 1; }
+.poly-onb-floating .poly-onb-close { grid-column: 2; grid-row: 1; }
+.poly-onb-floating .poly-onb-foot { padding: 4px 16px 14px; }
+.poly-onb-floating .poly-onb-title { font-size: 0.9rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.poly-onb-title { margin: 0; }
+.poly-onb-eyebrow { margin: 2px 0 0; color: var(--poly-muted); font-size: 0.8rem; }
+.poly-onb-welcome-body { padding: 10px 16px 6px; }
+.poly-onb-lines { margin: 10px 0 0; display: flex; flex-direction: column; gap: 6px; font-size: 0.9rem; line-height: 1.45; }
+.poly-onb-line { display: block; animation: poly-rise 0.4s var(--poly-ease) backwards; animation-delay: calc(0.2s + var(--poly-i, 0) * 90ms); }
+.poly-onb-note { margin: 10px 0 0; font-size: 0.8rem; }
+.poly-onb-error { margin: 8px 0 0; color: var(--poly-bad-text); font-size: 0.84rem; }
+.poly-onb-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* the reminder after Later, above Hermes's pages: one quiet line in Hermes's frame, its left edge marking an open task */
+.poly-onb-reminder {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 12px; padding: 8px 12px;
+  border: 1px solid var(--poly-line); border-left: 3px solid var(--poly-strong);
+  background: var(--component-card-background, var(--poly-card)); color: var(--poly-text); font-size: 0.86rem;
+}
+.poly-onb-reminder-text { flex: 1 1 18rem; min-width: 0; }
+.poly-onb-reminder-error { flex-basis: 100%; margin: 0; }
+
+.poly-onb-fan { display: block; width: 100%; max-width: 320px; height: auto; margin: 0 auto; overflow: visible; }
+.poly-onb-path {
+  fill: none; stroke: var(--poly-strong); stroke-width: 1.5; stroke-dasharray: 1; stroke-dashoffset: 0;
+  animation: poly-trace 0.7s var(--poly-ease) backwards; animation-delay: calc(0.15s + var(--poly-i, 0) * 80ms);
+}
+.poly-onb-chosen { fill: none; stroke: var(--poly-local); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 0; animation: poly-trace 0.6s var(--poly-ease) 0.95s backwards; }
+.poly-onb-source { fill: var(--poly-text); }
+.poly-onb-node { transform-box: fill-box; transform-origin: center; animation: poly-pop-in 0.35s var(--poly-ease) backwards; animation-delay: calc(0.6s + var(--poly-i, 0) * 80ms); }
+.poly-onb-node-local { fill: var(--poly-local); }
+.poly-onb-node-cloud { fill: var(--poly-cloud); }
+.poly-onb-fan-label { fill: var(--poly-muted); font-family: var(--poly-mono); font-size: 11px; }
 
 /* --- src/74-freellmapi-ui-banner.css */
 /* the outage banner above Hermes's pages (freellmapi-ui): MemoryPressureBanner's one tinted line with a dismiss X

@@ -996,3 +996,35 @@ The Memory section of the settings adds **Recall along shared names**, Holograph
 
 Hermes Desktop shows the same graph in a **Memory graph** pane, folded at the right edge beside the chat until you open it. While it shows, it asks every 10 seconds, so a fact the agent stores appears within seconds, marked new. Correcting and forgetting stay in the web dashboard.
 <!-- end p2-memory-ui -->
+<!-- p2-onboarding -->
+## Setup and the welcome dialog
+
+The Polytropos tab's **Setup** view is the first-run checklist of the profile the dashboard shows. Each step checks the profile as it is now and offers the one action that completes it. The dashboard runs that action on its own server, as the Overview's fixes run. When the server does not offer the action, or may not run it on this machine, the step shows the command to run in a terminal instead. When an action ends, the checklist checks again.
+
+| Step | Done when | What completes it |
+|---|---|---|
+| FreeLLMAPI runs | FreeLLMAPI answers | Start FreeLLMAPI or install it; by hand `hermes polytropos service start` or `hermes polytropos install --only freellmapi` |
+| Connect FreeLLMAPI | the profile has FreeLLMAPI's key and providers answer | Connect, after signing in to FreeLLMAPI when it asks; by hand `hermes config set FREELLMAPI_API_KEY <key>` with the unified key from FreeLLMAPI's dashboard |
+| The router is the default model | `model.provider` is `polytropos-router` | Make it the default; by hand `hermes polytropos default`. Uninstall puts back the model you had |
+| A local model, optional | a route holds a model of a local upstream | Add Ollama, or use the llama.cpp server Hermes runs; by hand `hermes config edit` |
+| Memory, optional | a memory provider is set | Set up memory; by hand `hermes polytropos install --only memory`, then restart the gateway |
+| Token savers, optional | ponytail, rtk and graphify are in place | Their installs and ponytail's level; a code graph per project in Token savers, or `graphify update` in a project's folder |
+| Which providers may see prompts, optional | Kilo, AI Horde and OVH are off | Turn them off, or choose providers in FreeLLMAPI's dashboard |
+| Hermes Desktop, optional | Polytropos runs in Hermes Desktop, or you mark it done | In Hermes Desktop, Capabilities, Plugins, turn on Polytropos; a new half shows after Rescan, Reload desktop plugins or a restart |
+| FreeLLMAPI starts at login, optional, Windows only | FreeLLMAPI starts when you sign in | Start at login, or the switch in the tray icon's Compact Panel |
+| Done | you press Finish setup | |
+
+A step's state is Done, To do, Waits (an earlier step comes first), Skipped, Not checked (the check itself failed; `hermes polytropos doctor` says why) or Not for this machine. Skip marks an optional step as not wanted, and it counts as handled until you undo it. A skipped step that gets done later counts as done. Hermes Desktop keeps its plugin switches to itself, so its Polytropos half marks that step done while it runs; without it you mark the step yourself. When an action fails, the step shows the command as well, and the Connect step leads to FreeLLMAPI, where you can sign in. The Router step warns when FreeLLMAPI's own Connect Hermes has made one of its models the default model: turns then skip the router, and only the key that Connect Hermes saved helps Polytropos.
+
+Memory, rtk, ponytail and ponytail's level take effect when the gateway starts again. After those actions the step offers **Restart gateway**, which asks first, because running chats stop and connected channels reconnect, and then restarts the gateway the way Hermes's own System page does. On a Hermes without that, the step shows `hermes gateway restart`.
+
+ponytail adds about 700 tokens to each turn at every level but off; the router keeps its rules out of requests to local models unless `ponytail_local` is `keep`. ponytail's own benchmark finds no gain on small local models such as llama3.2. The level shown is the one the profile's gateway reads when it starts: `PONYTAIL_DEFAULT_MODE` in the profile's `.env`, else `defaultMode` in ponytail's `config.json`, else full. `hermes config set PONYTAIL_DEFAULT_MODE <level>` sets it in the profile's `.env`; restart the gateway after it. When ponytail is installed but turned off, the step says so, with `hermes plugins enable ponytail`. With rtk set up, the step shows how many tokens it saved so far, and whether that counts every agent on this machine or only this profile. graphify maps a codebase from its code alone, without a model and for free; the step says how many of the profile's projects have a map, and Token savers builds one per project.
+
+Once you press Finish setup, Setup shows a short summary: each step in a line, the steps that need a look now with their fix, and Show the checklist. The Overview shows a Setup card with the next step until then.
+
+The first time a profile opens Hermes's web dashboard, a welcome dialog opens over whichever page it shows. It says in three lines what Polytropos does and offers **Set up**, which opens the checklist, and **Later**. Escape and its close button count as Later. The answer is saved in the profile's `plugin-data/polytropos/onboarding.json` and never in the browser, so the welcome shows once per profile, in any browser; the Setup summary has Show the welcome again. When that file cannot be read, the welcome stays closed. Its animation, paths fanning out from a turn to the models, is off when the system asks for reduced motion.
+
+After Later, a line above Hermes's other pages says how many steps are done and which is next, with Open Setup, until every step is done. **Don't remind me** turns it off; it saves the same answer as Finish setup.
+
+In Hermes Desktop, the first time Polytropos runs for a profile it opens its Polytropos page once. While setup is not finished and the welcome was not answered or was answered with Later, a line above the chat's input says how many steps are done and which is next, with Open Polytropos and Don't remind me. The checklist itself is in the web dashboard's Setup view.
+<!-- end p2-onboarding -->
