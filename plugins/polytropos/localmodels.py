@@ -336,8 +336,9 @@ def local_board(cfg: Any, *, get: board.Get = board.http_get, post=board.http_po
                          "loaded": [m["id"] for m in (found or {}).get("models", []) if m["state"] in ("loaded", "ready")],
                          "installed": True})
         models += _llamacpp_rows(found, llama, places, tested)
-    return {"router": cfg is not None, "runtimes": runtimes, "models": models, "problems": window_zero(cfg),
-            "ram": facts, "platform": platform, "install": _install_command(platform)}
+    return {"router": cfg is not None, "routes": list(cfg.routes) if cfg else [], "runtimes": runtimes,
+            "models": models, "problems": window_zero(cfg), "ram": facts, "platform": platform,
+            "install": _install_command(platform)}
 
 
 def _install_command(platform: str) -> str:

@@ -109,6 +109,7 @@ def test_local_board_lists_models_with_fit_tools_routes_and_runtime():
     assert rows["nomic-embed-text:latest"]["embedding"] and rows["nomic-embed-text:latest"]["slot"] == "ollama/nomic-embed-text"
     assert rows["gpt-oss:120b-cloud"]["cloud"] and rows["gpt-oss:120b-cloud"]["tools_source"] == "not in matrix"
     assert found["problems"] == [] and found["ram"]["total"] == 16 * GB
+    assert found["routes"] == ["simple", "complex"]  # the routes the Models view can add a model to
     assert lm.best(found["models"])["name"] == "llama3.2:3b"  # tools pass beats a failed larger one
 
 

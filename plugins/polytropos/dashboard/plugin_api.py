@@ -335,6 +335,7 @@ def put_settings(section: str, values: dict = Body(...)):
                 state.record_config_change(saved, str(home), key, old, new)
             state.save_state(saved)
     board.forget(("status", str(home)), ("models", str(home)), ("summary", str(home), 7))  # show the change now
+    localmodels.forget(home)  # p2-local-models: the Models view shows a route or window change at once
     return {"saved": [key for key, _, _ in planned], "view": _settings_view(home)}
 
 

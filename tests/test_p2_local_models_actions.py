@@ -237,3 +237,22 @@ def test_routes_answer_from_the_boards_and_check_the_model_name(api, monkeypatch
     assert api.client.get("/api/ollama/advice?model=qwen3:8b").json() == {"model": "qwen3:8b", "verdict": "fits"}
     bad = api.client.get("/api/ollama/advice?model=--rm")
     assert bad.status_code == 400 and "model" in bad.json()["detail"]
+
+
+def test_a_settings_save_forgets_the_model_boards(api, monkeypatch):
+    """A route or a window changed in Settings, or from the Models view, shows there at once, not after the cache."""
+    import yaml
+    (api.home / "config.yaml").write_text(yaml.safe_dump({"model": {"provider": "custom"}}))
+    hc = type(sys)("hermes_cli.config")  # stand-ins for Hermes's config functions
+    hc.load_config = lambda: yaml.safe_load((api.home / "config.yaml").read_text())
+    hc.save_config = lambda config: None
+    hc.is_managed = lambda: False
+    hc.format_managed_message = lambda action="": action
+    monkeypatch.setitem(sys.modules, "hermes_cli", type(sys)("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", hc)
+    monkeypatch.setattr(api.api.board, "router_config", lambda h: None)
+    monkeypatch.setattr(api.api, "models_view", lambda h: {"local": [], "cloud": {}})
+    board, key = api.api.board, ("lm-local", str(api.home))
+    board.cached(key, lambda: "before", ttl=3600)
+    assert api.client.put("/api/settings/router", json={"show_steps": False}).status_code == 200
+    assert board.cached(key, lambda: "after", ttl=3600) == "after"
