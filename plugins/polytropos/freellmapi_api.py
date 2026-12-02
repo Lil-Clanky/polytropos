@@ -230,9 +230,23 @@ def _sign_in_needed(base: str, call: Call) -> Problem:
                                "manage its keys.", session="sign_in_needed")
 
 
+def _answers(base: str, call: Call) -> bool:
+    """FreeLLMAPI's own /livez answers at base, as health() tells it apart from another program."""
+    # shortcut: a program that copies /livez's JSON still passes; only the managed service holding the port stops it
+    code, live = call("GET", f"{base}/livez", timeout=2.0)
+    return code is not None and isinstance(live, dict) and "status" in live
+
+
+def _not_answering(base: str) -> Problem:
+    return Problem(503, f"FreeLLMAPI does not answer at {shown_url(base)}: it is not running, or another program uses "
+                        "its port.", session="not_running")
+
+
 def api(method: str, base: str, path: str, *, body: Any = None, call: Call = call) -> tuple[int | None, Any]:
     """A dashboard API call with the session. A refused session is replaced once; with none to be had it raises the
-    Problem that says how to get one."""
+    Problem that says how to get one. No session or password goes out before FreeLLMAPI itself answers at base."""
+    if not _answers(base, call):
+        raise _not_answering(base)
     token = _token(base, call)
     if token is None:
         raise _sign_in_needed(base, call)
@@ -248,6 +262,8 @@ def api(method: str, base: str, path: str, *, body: Any = None, call: Call = cal
 
 def sign_in(base: str, email: str, password: str, *, call: Call = call) -> dict:
     """Sign in with the user's dashboard account. The password goes to FreeLLMAPI only; the session stays here."""
+    if not _answers(base, call):
+        raise _not_answering(base)
     status, data = call("POST", f"{base}/api/auth/login", body={"email": email, "password": password})
     if status == 200 and isinstance(data, dict) and isinstance(data.get("token"), str):
         _keep(base, data["token"])

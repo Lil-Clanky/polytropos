@@ -343,12 +343,37 @@ def test_the_install_account_signs_in_on_this_machine_only():
 
     def call(method, url, **kw):
         sent.append((method, url, kw.get("body")))
+        if url.endswith("/livez"):
+            return 200, {"status": "ok"}
         return 403, {"error": {"message": "Desktop sign-in is not available"}}
     with pytest.raises(fl.Problem):
         fl.api("GET", "http://192.0.2.10:3001", "/api/keys", call=call)  # a FreeLLMAPI elsewhere
-    assert [url for _, url, _ in sent] == ["http://192.0.2.10:3001/api/auth/desktop-session",
+    assert [url for _, url, _ in sent] == ["http://192.0.2.10:3001/livez",
+                                           "http://192.0.2.10:3001/api/auth/desktop-session",
                                            "http://192.0.2.10:3001/api/auth/status"]
     assert "pw-of-this-machine" not in repr(sent)
+
+
+def test_no_session_or_password_goes_to_another_program_on_freellmapis_port(tmp_home):
+    from polytropos import freellmapi_ui
+    freellm.write_private(fl._folder() / freellm.ADMIN_FILE, {"email": "a@b.example", "password": "pw-of-this-machine"})
+    fl._keep("http://127.0.0.1:3001", "held-session")
+    fl._sessions.clear()  # held in the file only: a new dashboard process
+    sent = []
+
+    def squatter(method, url, **kw):  # FreeLLMAPI is stopped and another program took its port
+        sent.append((method, url, kw.get("token"), kw.get("body")))
+        return (200, None) if url.endswith("/livez") else (200, {})
+    base = "http://127.0.0.1:3001"
+    listing = fl.provider_list(base, call=squatter)
+    assert listing["available"] is False and listing["session"] == "not_running"
+    assert fl.quota(base, UNIFIED, call=squatter)["more_pools"] == "not_running"
+    assert freellmapi_ui.setup(base, call=squatter)["session"] == "not_running"
+    with pytest.raises(fl.Problem) as down:
+        fl.sign_in(base, "me@example.com", "the user's own password", call=squatter)
+    assert down.value.status == 503
+    assert not [s for s in sent if s[1].endswith(("/api/auth/desktop-session", "/api/auth/login")) or s[2]]
+    assert "pw-of-this-machine" not in repr(sent) and "the user's own password" not in repr(sent)
 
 
 def test_sign_in_keeps_the_session_and_never_the_password(fake):

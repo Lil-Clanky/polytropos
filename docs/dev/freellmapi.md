@@ -277,7 +277,7 @@ Unchanged in shape. Its cloud part now shares one keyed `/v1/models` call per pr
 
 ## The dashboard session
 
-The key helper, Connect, the release and the extra pools need FreeLLMAPI's dashboard API (`/api/*`), which takes a dashboard session as a bearer token. Polytropos gets one in this order and keeps it for FreeLLMAPI's 30 days:
+The key helper, Connect, the release and the extra pools need FreeLLMAPI's dashboard API (`/api/*`), which takes a dashboard session as a bearer token. No session or password goes out before FreeLLMAPI itself answers `/livez` at that address, as health tells it from another program; otherwise the call answers 503 with `session: "not_running"`, sign-in included. Polytropos gets one in this order and keeps it for FreeLLMAPI's 30 days:
 
 1. The session it holds: in this process, else in `dashboard-session.json` in Polytropos's data folder (`~/.local/share/polytropos/freellmapi/` on Linux; mode 0600, `{"base", "token"}`), for the same FreeLLMAPI URL. FreeLLMAPI is one per machine, so its session sits next to the managed install rather than in a profile.
 2. `POST /api/auth/desktop-session`: FreeLLMAPI's desktop app gives a session to a caller on this machine. Each call adds a row to FreeLLMAPI's sessions table, which is why the session is kept.
