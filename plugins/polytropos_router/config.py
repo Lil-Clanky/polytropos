@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ._shared.paths import freellmapi_port
+from .memory import cloud_model
 
 try:
     from hermes_yaml import safe_load
@@ -41,18 +42,22 @@ class RouterConfig:
     cloud_window_default: int = 128_000
     show_steps: bool = True
     memory_to_cloud: str = "strip"  # "strip": stored memories stay out of requests to cloud models; "allow"
+    ponytail_local: str = "strip"  # "strip": ponytail's rules stay out of requests to local models; "keep"
 
 
 MEMORY_MODES = ("strip", "allow")
+PONYTAIL_MODES = ("strip", "keep")
+PINNED = ("local", "cloud")  # models that keep a request on this machine, or off it
 
 
-_AUTO = Slot("freellmapi", "auto")
+# FreeLLMAPI ranks its models per request by these suffixes: speed, and intelligence
+_FAST, _SMART = Slot("freellmapi", "auto:fast"), Slot("freellmapi", "auto:smart")
 # FreeLLMAPI as Polytropos runs it, or on Windows its desktop app at the port it saved
 _FREELLMAPI_URL = f"http://127.0.0.1:{freellmapi_port()}/v1"
 DEFAULT_CONFIG = RouterConfig(
     upstreams={"freellmapi": Upstream("freellmapi", _FREELLMAPI_URL, api_key_env="FREELLMAPI_API_KEY")},
-    routes={"simple": (_AUTO,), "complex": (_AUTO,)},
-    classifier=_AUTO,
+    routes={"simple": (_FAST,), "complex": (_SMART,)},
+    classifier=_FAST,  # 16 tokens within 8 seconds: speed is what counts
 )
 
 
@@ -147,6 +152,9 @@ def parse_config(raw: dict) -> RouterConfig:
     memory_to_cloud = _typed(raw.get("memory_to_cloud", "strip"), str, "memory_to_cloud")
     if memory_to_cloud not in MEMORY_MODES:
         raise ConfigError("memory_to_cloud: expected strip or allow")
+    ponytail_local = _typed(raw.get("ponytail_local", "strip"), str, "ponytail_local")
+    if ponytail_local not in PONYTAIL_MODES:
+        raise ConfigError("ponytail_local: expected strip or keep")
     return RouterConfig(
         upstreams=upstreams,
         routes=routes,
@@ -159,6 +167,7 @@ def parse_config(raw: dict) -> RouterConfig:
         cloud_window_default=_typed(raw.get("cloud_window_default", 128_000), int, "cloud_window_default"),
         show_steps=_typed(raw.get("show_steps", True), bool, "show_steps"),
         memory_to_cloud=memory_to_cloud,
+        ponytail_local=ponytail_local,
     )
 
 
@@ -191,7 +200,40 @@ def _cloud_windows(cfg: RouterConfig) -> list[tuple[Slot, int]]:
             if not cfg.upstreams[s.upstream].local]
 
 
-def reported_context(cfg: RouterConfig) -> int:
+def chain(cfg: RouterConfig, tier: str) -> tuple[Slot, ...]:
+    """A route's models in the order the router tries them: ``simple`` continues with ``complex``."""
+    slots = cfg.routes.get(tier) or cfg.routes[cfg.default_route]
+    if tier == "simple":
+        slots += cfg.routes.get("complex", ())
+    return tuple(dict.fromkeys(slots))
+
+
+def on_machine(cfg: RouterConfig, slot: Slot) -> bool:
+    """The model runs on this machine: a local upstream, and not one of Ollama's cloud models."""
+    return cfg.upstreams[slot.upstream].local and not cloud_model(slot.model)
+
+
+def pinned(cfg: RouterConfig, model: str) -> tuple[Slot, ...]:
+    """The models of ``local`` or ``cloud``: of every route those on this machine, or those elsewhere, the default
+    route's first."""
+    every = dict.fromkeys(chain(cfg, cfg.default_route) + tuple(s for slots in cfg.routes.values() for s in slots))
+    return tuple(s for s in every if on_machine(cfg, s) == (model == "local"))
+
+
+def models(cfg: RouterConfig) -> list[str]:
+    """The models the router offers Hermes: ``auto``, ``local``, ``cloud``, and one per route, such as ``simple``."""
+    return list(dict.fromkeys(("auto", *PINNED, *cfg.routes)))
+
+
+def reported_context(cfg: RouterConfig, model: str = "auto") -> int:
+    """The window Hermes gets for a model, never below FLOOR: for ``auto`` and ``cloud`` the smallest cloud window of
+    every route; for a route the smallest cloud window in its chain, or without one its largest local window; for
+    ``local`` the largest local window."""
+    if model == "local" or (model in cfg.routes and model not in ("auto", "cloud")):
+        slots = pinned(cfg, "local") if model == "local" else chain(cfg, model)
+        cloud = [window(cfg, s) for s in slots if not cfg.upstreams[s.upstream].local]
+        local = [window(cfg, s) for s in slots if cfg.upstreams[s.upstream].local]
+        return max(FLOOR, min(cloud) if cloud else max(local, default=FLOOR))
     return max(FLOOR, min((w for _, w in _cloud_windows(cfg)), default=FLOOR))
 
 

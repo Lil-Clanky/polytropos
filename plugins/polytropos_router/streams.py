@@ -16,20 +16,29 @@ class GuardedStream:
     """Pass text through, hold tool calls until the end, and retry once when they are broken. ``lead`` gets the first
     chunk with text or tool calls, and whether reasoning went out before it, and returns chunks to send before that
     chunk: the router's steps, made once the model is known. A stream of reasoning alone gets none. ``on_usage`` gets
-    the token counts of a chunk that carries them, the last one when the caller asked for ``include_usage``."""
+    the token counts of a chunk that carries them, the last one when the caller asked for ``include_usage``.
+    ``on_phase`` gets "thinking" at the first reasoning chunk and "answering" at the first chunk with text or tool
+    calls. When ``on_close`` runs, ``ended`` says how the stream ended: "done", "cut" (it broke off after something
+    reached the caller, or ended without a finish reason), "failed" (it broke off before), or None when the caller
+    closed it before its end; ``error`` holds what broke it, and ``retry_cause`` what made it retry."""
 
     def __init__(self, upstream: Iterable, *, tools: list[dict] | None,
                  retry: Callable[[], Iterable] | None, on_close: Callable[[], None] | None = None,
-                 lead: Callable[[Any, bool], list] | None = None, on_usage: Callable[[Any], None] | None = None):
+                 lead: Callable[[Any, bool], list] | None = None, on_usage: Callable[[Any], None] | None = None,
+                 on_phase: Callable[[str], None] | None = None):
         self._upstream = upstream
         self._tools = tools
         self._retry = retry
         self._on_close = on_close
         self._lead = lead
         self._on_usage = on_usage
+        self._on_phase = on_phase or (lambda kind: None)
         self._closed = threading.Lock()
         self._done = False
         self.retried = False
+        self.ended: str | None = None
+        self.error: BaseException | None = None
+        self.retry_cause: BaseException | None = None
 
     def close(self) -> None:
         with self._closed:
@@ -50,19 +59,28 @@ class GuardedStream:
         self.close()
 
     def __iter__(self):
-        lead, reasoned = self._lead, False
+        reasoned = answered = finished = False
         try:
             for chunk in self._run():
-                delta = _delta(chunk)
-                if lead is not None and delta is not None:
+                choices = _get(chunk, "choices") or []
+                delta = _get(choices[0], "delta") if choices else None
+                finished = finished or bool(choices and _get(choices[0], "finish_reason"))
+                if delta is not None and not answered:
                     if _get(delta, "content") or _get(delta, "tool_calls"):  # an answer, not reasoning alone
-                        yield from lead(chunk, reasoned)
-                        lead = None
-                    else:
-                        reasoned = reasoned or any(_get(delta, k) for k in _PAYLOAD)
+                        answered = True
+                        self._on_phase("answering")
+                        if self._lead is not None:
+                            yield from self._lead(chunk, reasoned)
+                    elif not reasoned and any(_get(delta, k) for k in _PAYLOAD):
+                        reasoned = True
+                        self._on_phase("thinking")
                 if self._on_usage is not None and (usage := _get(chunk, "usage")):
                     self._on_usage(usage)
                 yield chunk
+            self.ended = "done" if finished else "cut"
+        except Exception as error:
+            self.ended, self.error = ("cut" if reasoned or answered else "failed"), error
+            raise
         finally:
             self.close()
 
@@ -100,9 +118,10 @@ class GuardedStream:
                     yield chunk
                 else:
                     pending.append(chunk)
-        except Exception:
+        except Exception as error:
             if released or self._retry is None or self._done:
                 raise
+            self.retry_cause = error
             yield from self._retry_chunks()
             return
         if (not released and self._retry is not None and calls and not self._done

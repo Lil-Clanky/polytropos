@@ -300,9 +300,9 @@ def test_canary_failing_local_model(ctx, monkeypatch):
 
 def test_canary_local_result_fail_for_a_routed_slot(ctx, monkeypatch):
     fake_matrix(monkeypatch, [])
-    shared_canary.save_local_results({"freellmapi/auto": "fail"})
+    shared_canary.save_local_results({"freellmapi/auto:smart": "fail"})  # the default complex route
     r = only(d.check_canary(ctx))
-    assert r.status == "warn" and "freellmapi/auto" in r.label
+    assert r.status == "warn" and "freellmapi/auto:smart" in r.label
 
 
 @pytest.mark.parametrize("ram, model, window, status", [
