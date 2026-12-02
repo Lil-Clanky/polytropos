@@ -390,6 +390,8 @@ def run_doctor():
         started = actions.start("doctor.run", {}, _home())
     except jobs.Busy:
         raise HTTPException(status_code=409, detail="The doctor is already running for this profile")
+    except actions.Unavailable as error:  # p2-parts: while a part is checked again
+        raise HTTPException(status_code=409, detail=str(error))
     except OSError as error:
         raise HTTPException(status_code=500, detail=f"The doctor could not start: {type(error).__name__}")
     return {"running": True, "job": started["job"]}
@@ -593,3 +595,33 @@ def freellmapi_action(action_id: str, body: dict | None = Body(None)):
     """Run one action of fl.ACTIONS; one with a confirm question needs {"confirm": true}."""
     home = _home()
     return _fl_run(home, lambda: fl.run_action(action_id, home, body or {}))
+
+
+# --- p2-parts: the Parts and Doctor views' data beyond /parts, and whatsapp-human-pace's settings (docs/dev/parts.md)
+parts_details = importlib.import_module(_pkg.__name__ + ".parts_details")
+
+
+@router.get("/parts/details")
+def get_parts_details():
+    return parts_details.view(_home())
+
+
+@router.put("/parts/pace")
+def put_parts_pace(body: Any = Body(default=None)):
+    """whatsapp-human-pace's settings.json: {"pacing", "humanize", "min_seconds", "max_seconds"}, each optional."""
+    try:
+        return parts_details.save_pace(_home(), body)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except OSError as error:
+        raise HTTPException(status_code=500, detail=f"The settings were not saved: {type(error).__name__}")
+
+
+@router.get("/parts/doctor")
+def get_parts_doctor():
+    """GET /doctor with the last run as a report: each fix as an action or a command, per part."""
+    view = doctor()
+    return {**{k: v for k, v in view.items() if k != "last"}, "report": parts_details.doctor_report(_home(), view["last"])}
+# --- end p2-parts

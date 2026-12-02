@@ -530,6 +530,61 @@
 .poly-forget { margin-left: auto; color: var(--poly-bad-text); text-decoration-color: color-mix(in srgb, var(--poly-bad) 50%, transparent); }
 .poly-facts-card .poly-input[type="search"] { width: 14rem; }
 
+/* --- src/58-view-parts.css */
+/* the Parts view: a card per part, the updates, stack-canary's verdicts, whatsapp-human-pace's settings, the
+   companions on the Overview and the card on Hermes's Plugins page */
+.poly-parts-name { display: inline-flex; align-items: center; gap: 8px; }
+.poly-parts-what { margin: 0 0 4px; font-size: 0.9rem; }
+.poly-parts-wide { grid-column: 1 / -1; }
+.poly-parts-path { white-space: normal; overflow-wrap: anywhere; }
+.poly-parts-notes { margin: 10px 0 0; padding-left: 18px; font-size: 0.84rem; color: var(--poly-muted); }
+.poly-parts-notes li + li { margin-top: 4px; }
+.poly-parts-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 12px; }
+.poly-parts-controls > .poly-action { margin-top: 0; }
+.poly-parts-switched { margin: 8px 0 0; }
+.poly-parts-pack p { margin: 10px 0 0; font-size: 0.88rem; }
+.poly-parts-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 0.86rem; }
+.poly-parts-why { display: block; font-size: 0.8rem; margin-top: 2px; }
+.poly-parts-more { margin-top: 12px; font-size: 0.86rem; }
+.poly-parts-more summary { cursor: pointer; color: var(--poly-muted); }
+.poly-parts-more ul { margin-top: 8px; }
+
+/* stack-canary's checks: the word says the status, the colour only repeats it */
+.poly-parts-check { font-size: 0.78rem; white-space: nowrap; }
+.poly-parts-check-pass { color: var(--poly-ok-text); }
+.poly-parts-check-fail { color: var(--poly-bad-text); font-weight: 700; }
+.poly-parts-check-none { color: var(--poly-muted); }
+
+.poly-parts-pace { margin-top: 8px; }
+.poly-parts-program p { margin: 8px 0 0; font-size: 0.86rem; }
+.poly-parts-added { margin: 4px 0 0; padding-left: 18px; }
+.poly-parts-added .poly-mono { white-space: normal; overflow-wrap: anywhere; }
+
+/* the companions on the Overview */
+.poly-parts-mini { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 0.86rem; }
+.poly-parts-mini li { display: grid; grid-template-columns: auto minmax(6rem, 1fr) auto auto; gap: 10px; align-items: center; }
+
+@media (max-width: 560px) {
+  .poly-parts-mini li { grid-template-columns: auto 1fr; }
+}
+
+/* --- src/59-view-parts-doctor.css */
+/* the Doctor view: a card per part, each result with its status in a word and a border that repeats it */
+.poly-parts-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.poly-parts-check-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 4px 12px; align-items: start; padding-left: 10px; border-left: 3px solid var(--poly-line); }
+.poly-parts-status-fail { border-left-color: var(--poly-bad); }
+.poly-parts-status-warn { border-left-color: var(--poly-warn); }
+.poly-parts-status-ok { border-left-color: var(--poly-local); }
+.poly-parts-check-body { min-width: 0; font-size: 0.88rem; }
+.poly-parts-check-body p { margin: 2px 0 0; font-size: 0.84rem; overflow-wrap: anywhere; }
+.poly-parts-again { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 12px; }
+.poly-parts-again > .poly-action { margin-top: 0; }
+.poly-parts-output { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+
+@media (max-width: 560px) {
+  .poly-parts-check-row { grid-template-columns: 1fr; }
+}
+
 /* --- src/70-slots.css */
 /* cards on Hermes's own pages */
 .poly-slot { margin-bottom: 16px; }

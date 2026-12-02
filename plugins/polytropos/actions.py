@@ -274,7 +274,15 @@ action("canary.run", "Test the cloud models", "stack-canary",
        command=("canary", "run"), alone=True)(_cli("canary", "run"))
 
 
-@action("doctor.run", "Run the doctor", "polytropos", command=("doctor",))
+# --- p2-parts: a full run waits while doctor.part merges a part's results into the last run (docs/dev/parts.md)
+def _no_part_check(home: Path) -> str | None:
+    job = jobs.latest(home, "doctor.part")
+    return ("A part is being checked again for this profile. Run the doctor when it ends"
+            if job is not None and job.state == "running" else None)
+# --- end p2-parts
+
+
+@action("doctor.run", "Run the doctor", "polytropos", command=("doctor",), available=_no_part_check)  # p2-parts
 def _doctor(args: dict, job: jobs.Job) -> dict:
     before = time.time()
     code = job.cli(["doctor"])  # with --yes the doctor changes nothing
