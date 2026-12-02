@@ -47,7 +47,9 @@ def mode(name: str) -> None:
 
 def desktop_config(tmp_home, monkeypatch, data: dict) -> Path:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_home / ".config"))
-    config = tmp_home / ".config" / "FreeLLMAPI" / "config.json"
+    # where paths.freellmapi_desktop_configs looks on the platform in force now: set sys.platform before calling this
+    base = tmp_home / "Library" / "Application Support" if sys.platform == "darwin" else tmp_home / ".config"
+    config = base / "FreeLLMAPI" / "config.json"
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(json.dumps(data), encoding="utf-8")
     return config
@@ -385,6 +387,7 @@ def test_install_in_wsl_uses_the_windows_app_that_answers_through_mirrored_netwo
 
 
 def test_install_uses_the_desktop_app_instead_of_a_second_freellmapi(tmp_home, monkeypatch, capsys):
+    monkeypatch.setattr(cli.sys, "platform", "linux")  # as install() below, so the app's config is where Linux looks
     desktop_config(tmp_home, monkeypatch, {"port": 31416})
     fake = FakeFreeLLM(tmp_home)
     assert install(fake, monkeypatch) == 0
