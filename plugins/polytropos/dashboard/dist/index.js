@@ -4845,18 +4845,18 @@ function LiveChatHref(session) {
   return basePath() + "/chat?" + next.toString();
 }
 
-/** A link to a chat in Hermes, named by its title, else its session id. A plain click stays in the app; the click
-    does not reach a row around it. */
+/** A link to a chat in Hermes, named by its title, else "Untitled chat" as Ponytail names it, the id in its tooltip.
+    A plain click stays in the app; the click does not reach a row around it. */
 function LiveChatLink(props) {
   const href = LiveChatHref(props.session), title = props.title;
-  return h("a", { href: href, className: "poly-link poly-live-chat" + (title ? "" : " poly-mono"),
+  return h("a", { href: href, className: "poly-link poly-live-chat" + (title ? "" : " poly-muted"),
     title: title ? title + " (session " + props.session + ")" : "Session " + props.session,
     onClick: function (e) {
       if (e.stopPropagation) e.stopPropagation();
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
       navigate(href);
-    } }, title || props.session);
+    } }, title || "Untitled chat");
 }
 
 /** The chat of a turn: a link to it, and its platform. */
@@ -9955,8 +9955,8 @@ POLY.slots.push({ slot: "env:top", Component: FlEnvCard });
 // --- the strip on Hermes's Chat page (slot chat:top, p2-live-ui): the newest running turn of the chat as a small route
 // map with what it does now; when nothing runs, its last route in one line. Hermes gives a plugin there no props. A
 // resumed chat names itself in the address (?resume=<id>), so the strip follows that chat; a new chat does not, so the
-// strip shows the profile's newest turn of any chat and names it, which with several chats can be another one, as its
-// tooltip and its text for screen readers say.
+// strip shows the profile's newest turn of any chat and names it "newest chat", which with several chats can be another
+// one, as a short note beside it says to everyone and its tooltip says at length.
 
 const LiveStripTip = "Polytropos shows the newest turn of this profile here. Hermes does not tell plugins which chat is on screen, so with several chats this can be another chat than the one you see.";
 const LiveStripTipChat = "Polytropos shows the newest turn of this chat here. When Hermes goes on with the chat under a new session, as after it compressed the conversation, reload the page to follow it.";
@@ -9989,8 +9989,8 @@ function LiveChatStrip() {
     m.running ? h("span", { className: "poly-live-phase" }, words)
       : h("span", { className: "poly-live-strip-line" }, h("span", { className: "poly-muted" }, "Last route: "), LiveRouteLine(m)),
     h("span", { className: "poly-mono poly-muted" }, took != null ? seconds(took) : ago(when)),
-    m.session ? h("span", { className: "poly-live-strip-chat" }, h("span", { className: "poly-muted" }, "chat"), h(LiveChatLink, { session: m.session, title: titleOf(m.session) })) : null,
-    h("span", { className: "poly-sr" }, tip),
+    m.session ? h("span", { className: "poly-live-strip-chat" }, h("span", { className: "poly-muted" }, resume ? "chat" : "newest chat"), h(LiveChatLink, { session: m.session, title: titleOf(m.session) })) : null,
+    h("span", { className: resume ? "poly-sr" : "poly-muted poly-live-strip-note" }, resume ? tip : "With several chats this can be another one."),
     m.running ? h("span", { className: "poly-sr", role: "status" }, words) : null,
     h(ViewLink, { view: "log", className: "poly-link poly-live-strip-link" }, "Routing log"));
 }

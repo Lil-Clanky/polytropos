@@ -1,8 +1,8 @@
 // --- the strip on Hermes's Chat page (slot chat:top, p2-live-ui): the newest running turn of the chat as a small route
 // map with what it does now; when nothing runs, its last route in one line. Hermes gives a plugin there no props. A
 // resumed chat names itself in the address (?resume=<id>), so the strip follows that chat; a new chat does not, so the
-// strip shows the profile's newest turn of any chat and names it, which with several chats can be another one, as its
-// tooltip and its text for screen readers say.
+// strip shows the profile's newest turn of any chat and names it "newest chat", which with several chats can be another
+// one, as a short note beside it says to everyone and its tooltip says at length.
 
 const LiveStripTip = "Polytropos shows the newest turn of this profile here. Hermes does not tell plugins which chat is on screen, so with several chats this can be another chat than the one you see.";
 const LiveStripTipChat = "Polytropos shows the newest turn of this chat here. When Hermes goes on with the chat under a new session, as after it compressed the conversation, reload the page to follow it.";
@@ -35,8 +35,8 @@ function LiveChatStrip() {
     m.running ? h("span", { className: "poly-live-phase" }, words)
       : h("span", { className: "poly-live-strip-line" }, h("span", { className: "poly-muted" }, "Last route: "), LiveRouteLine(m)),
     h("span", { className: "poly-mono poly-muted" }, took != null ? seconds(took) : ago(when)),
-    m.session ? h("span", { className: "poly-live-strip-chat" }, h("span", { className: "poly-muted" }, "chat"), h(LiveChatLink, { session: m.session, title: titleOf(m.session) })) : null,
-    h("span", { className: "poly-sr" }, tip),
+    m.session ? h("span", { className: "poly-live-strip-chat" }, h("span", { className: "poly-muted" }, resume ? "chat" : "newest chat"), h(LiveChatLink, { session: m.session, title: titleOf(m.session) })) : null,
+    h("span", { className: resume ? "poly-sr" : "poly-muted poly-live-strip-note" }, resume ? tip : "With several chats this can be another one."),
     m.running ? h("span", { className: "poly-sr", role: "status" }, words) : null,
     h(ViewLink, { view: "log", className: "poly-link poly-live-strip-link" }, "Routing log"));
 }

@@ -7,6 +7,7 @@
 .poly-live-strip-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .poly-live-strip-line { min-width: 0; overflow-wrap: anywhere; }
 .poly-live-strip-chat { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; }
+.poly-live-strip-note { font-size: 0.75rem; }
 .poly-live-strip-link { margin-left: auto; }
 .poly-live-strip-running { border-color: color-mix(in srgb, var(--poly-local) 45%, var(--poly-line)); }
 .poly-live-strip .poly-live-phase { font-weight: 600; }
