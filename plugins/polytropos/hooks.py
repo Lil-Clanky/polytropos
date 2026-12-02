@@ -9,6 +9,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
 
+from . import board, doctor
 from ._shared import bridge, guard
 from .awake import AwakeHolder
 from .cli import hermes_home
@@ -47,12 +48,23 @@ def _enabled(key: str) -> bool:
     return bool(_get_config(key, True))
 
 
+def _freellmapi_port() -> int | None:
+    """The port of the FreeLLMAPI address that setup wrote [139], read again at most every 30 seconds."""
+    try:
+        home = hermes_home()
+        return urlparse(board.cached(("freellmapi-root", str(home)), lambda: doctor.freellmapi_root(home),
+                                     ttl=30.0)).port
+    except Exception as exc:  # an unreadable config is the doctor's business; the usual port still counts
+        log.debug("FreeLLMAPI's address not readable: %s", type(exc).__name__)
+        return None
+
+
 def _is_local(base_url) -> bool:
     try:
         url = urlparse(str(base_url))
         host = url.hostname
         port = url.port or {"http": 80, "https": 443}.get(url.scheme)
-        if not host or port == ROUTER_PORT:
+        if not host or port in {ROUTER_PORT, _freellmapi_port()} - {None}:
             return False
         return host == "localhost" or ipaddress.ip_address(host).is_loopback
     except ValueError:

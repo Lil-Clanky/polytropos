@@ -15,13 +15,17 @@ hermes config set FREELLMAPI_API_KEY <unified key>
 hermes polytropos setup
 ```
 
-The doctor reports what is still missing. `install` builds FreeLLMAPI at its pinned tag, runs it on `127.0.0.1:3001` and installs the programs. It asks before it installs ponytail and before each optional program. Before `setup`, open FreeLLMAPI's dashboard at http://127.0.0.1:3001, add your provider keys and copy its unified API key. `hermes config set` stores it in the profile's `.env`, and `setup` stops without it. Run the doctor again afterwards. It can ask whether to make the router the default model.
+The doctor reports what is still missing. `install` builds FreeLLMAPI at its pinned tag, runs it on `127.0.0.1:3001` and installs the programs. It asks before it installs ponytail and before each optional program. Before `setup`, open FreeLLMAPI's dashboard at http://127.0.0.1:3001, add your provider keys and copy its unified API key. `hermes config set` stores it in the profile's `.env`, and `setup` stops without it. Setup asks whether to make the router the default model, and `hermes polytropos default` does that later.
+
+## The Polytropos tab
+
+Run `hermes dashboard` and open the Polytropos tab, at http://127.0.0.1:9119/polytropos by default. It shows the health of FreeLLMAPI and Ollama, the doctor with a button that runs it, every routing decision of the profile, the models and what is left of their free quota, and Settings for the router's routes. `install` and `setup` end by pointing there. The [main README](../../README.md#the-dashboard) lists all of it.
 
 On Windows `install` builds no FreeLLMAPI. Install FreeLLMAPI's desktop app from the [Microsoft Store](https://apps.microsoft.com/detail/9PBN6G8K2B7F) or its [releases](https://github.com/tashfeenahmed/freellmapi/releases) and open it. It serves the API on `127.0.0.1:31415`, and a click on its tray icon opens the dashboard, whose Keys page shows the unified API key. A FreeLLMAPI that you run yourself, for example from its source with `npm run dev`, serves it on `127.0.0.1:3001`, where Polytropos looks when the desktop app is not installed.
 
 ## Requirements
 
-- Hermes Agent v0.23.2 or newer.
+- Hermes Agent v0.23.2 or newer. Polytropos is tested on v0.23.2 and v0.23.3.
 - macOS, Linux with systemd, or Windows on x86_64.
 - git, [uv](https://docs.astral.sh/uv/), and Node.js `>=20.18.0 <25.0.0` with npm. On Windows only the optional npm programs need Node.
 - `~/.local/bin` on your `PATH`, `%USERPROFILE%\.local\bin` on Windows.
@@ -38,7 +42,7 @@ The full list is in [What Polytropos runs and changes](../../README.md#what-poly
 
 ## Updates
 
-`hermes plugins update` moves this plugin to the commit the catalog pins. `hermes polytropos update` then brings the programs and FreeLLMAPI to the versions this plugin pins, and says how to move ponytail.
+`hermes plugins update` moves this plugin to the commit the catalog pins. `hermes polytropos update` then brings the programs, FreeLLMAPI and the ponytail that Polytropos cloned to the versions this plugin pins.
 
 ## License
 

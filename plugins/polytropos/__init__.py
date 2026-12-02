@@ -4,7 +4,7 @@ import sys
 import types
 from pathlib import Path
 
-from . import cli, hooks, slash
+from . import cli, hooks, redaction, slash
 
 try:
     from hermes_yaml import safe_load
@@ -42,6 +42,7 @@ def _stub_router() -> None:
 
 def register(ctx) -> None:
     _stub_router()
+    redaction.register(ctx)  # first, so the keys are masked before anything else can log one
     ctx.register_cli_command("polytropos", "Polytropos doctor, installer and FreeLLMAPI manager",
                              cli.setup_parser, cli.handle)
     ctx.register_command("polytropos", slash.handle,

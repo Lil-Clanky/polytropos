@@ -16,6 +16,7 @@ import http.client
 from pathlib import Path
 from typing import Callable
 
+from . import board
 from ._shared import paths
 from .programs import child_env
 from .services import ServiceManager, ServiceSpec
@@ -96,9 +97,12 @@ def api_key() -> str | None:
 
 
 def _default_get(url: str, headers: dict) -> tuple[int, bytes]:
-    """(0, b"") when the connection is refused, (-1, b"") when something listens but does not answer HTTP."""
+    """(0, b"") when the connection is refused, (-1, b"") when something listens but does not answer HTTP. A request
+    with the key goes to the address only, past no proxy, and a redirect ends as its 3xx status."""
+    request = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=3) as resp:
+        with (board._opener().open(request, timeout=3) if "Authorization" in headers
+              else urllib.request.urlopen(request, timeout=3)) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as err:
         try:
@@ -121,12 +125,14 @@ class FreeLLM:
     def __init__(self, *, root: Path | None = None, run=subprocess.run,
                  services: ServiceManager | None = None,
                  http_get: Callable[[str, dict], tuple[int, bytes]] | None = None,
-                 node: str | None = None):
+                 node: str | None = None, url: str | None = None):
         self.root = root or paths.data_dir() / "freellmapi"
         self.run = run
         self.services = services or ServiceManager()
         self.http_get = http_get or _default_get
         self.node = node or shutil.which("node") or "node"
+        # where detect and health look: FreeLLMAPI's root as setup wrote it [139], else this machine's port
+        self.models_url = f"{url.rstrip('/')}/v1/models" if url else _URL
 
     # --- detection ---
 
@@ -134,14 +140,14 @@ class FreeLLM:
         return load_state().shared.get("freellmapi", {}).get("mode") == "managed"
 
     def detect(self) -> Detected:
-        status, body = self.http_get(_URL, {})
+        status, body = self.http_get(self.models_url, {})
         is_api = status in (200, 401) and _is_json(body)
         return Detected(listening=status != 0, is_freellmapi=is_api, healthy=is_api and status == 200,
                         managed=self._is_managed_mode() and self.services.is_running())
 
     def health(self, api_key: str | None = None) -> bool:
         if api_key:
-            status, body = self.http_get(_URL, {"Authorization": f"Bearer {api_key}"})
+            status, body = self.http_get(self.models_url, {"Authorization": f"Bearer {api_key}"})
             return status == 200 and _is_json(body)
         return self.detect().is_freellmapi
 

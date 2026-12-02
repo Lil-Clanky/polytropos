@@ -6,20 +6,23 @@ import os
 from . import doctor
 from ._shared import guard, paths
 from .cli import hermes_home
-from .freellm import PORT, FreeLLM, api_key
+from .freellm import FreeLLM, api_key
+from .settings import shown_url
 
 
 def _freellmapi() -> str:
-    fl = FreeLLM()
+    root = doctor.freellmapi_root(hermes_home())  # [139]: where the router reaches it
+    where = shown_url(root).split("://", 1)[-1]
+    fl = FreeLLM(url=root)
     found = fl.detect()
     if not found.listening:
-        return f"FreeLLMAPI: not running on 127.0.0.1:{PORT}"
+        return f"FreeLLMAPI: not running on {where}"
     if not found.is_freellmapi:
-        return f"FreeLLMAPI: port {PORT} is used by a program that is not FreeLLMAPI"
+        return f"FreeLLMAPI: {where} is used by a program that is not FreeLLMAPI"
     key = api_key()
     if fl.health(key) if key else found.healthy:
-        return f"FreeLLMAPI: healthy on 127.0.0.1:{PORT}"
-    return f"FreeLLMAPI: answers on port {PORT}, but /v1/models is not healthy"
+        return f"FreeLLMAPI: healthy on {where}"
+    return f"FreeLLMAPI: answers on {where}, but /v1/models is not healthy"
 
 
 def _guard() -> str:
