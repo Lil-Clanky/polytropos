@@ -411,11 +411,12 @@ _requests_cache: dict[str, tuple[tuple, dict]] = {}
 
 def requests_by_turn(home: Path) -> dict[str, list[dict]]:
     """[99] The router's trace lines of this profile by the hash Polymetis logs as turn_id, kept until the routing
-    log changes. `on_first_page`: among the newest LOG_PAGE lines, which the routing log opens with, so it can open
+    log or the router's config changes. `on_first_page`: among the newest LOG_PAGE lines, which the routing log opens with, so it can open
     that row."""
     from ._shared import paths
     path = paths.state_dir() / board.TRACES
-    signature = (_stat(path), _stat(path.with_name(path.name + ".1")))
+    # the router's config too: each request's local mark follows its upstreams and models
+    signature = (_stat(path), _stat(path.with_name(path.name + ".1")), _stat(Path(home) / "config.yaml"))
     with _records_lock:
         hit = _requests_cache.get(str(home))
         if hit and hit[0] == signature:
@@ -443,6 +444,14 @@ def _live_routes(home: Path) -> dict[str, dict]:
         return {}
     return {_turn_hash(t["turn"]): {k: t.get(k) for k in ("phase", "running", "tier", "slot", "local", "via", "updated")}
             for t in found if isinstance(t, dict) and _s(t.get("turn"))}
+
+
+def _served(reqs: list[dict]) -> list[str]:
+    """Up to 3 models that answered a turn's requests, in order: FreeLLMAPI's served_by when it names a model (the
+    one behind auto, from X-Routed-Via), else the router's slot; as the tally counts them."""
+    names = [q["served_by"] if isinstance(q.get("served_by"), str) and "/" in q["served_by"] else q.get("slot")
+             for q in reqs]
+    return list(dict.fromkeys(n for n in names if _s(n)))[:3]
 
 
 def _matches(r: dict, f: dict) -> bool:
@@ -484,7 +493,11 @@ def decisions(home: Path, filters: dict | None = None, *, days: int = 7, skip: i
     for r in page:
         row = {k: r.get(k) for k in LOG_FIELDS if k in r}
         row["live"], row["key"] = bool(r.get("live")), _key(r)
-        row["requests"] = joined.get(r.get("turn_id"), [])[:10] if _s(r.get("turn_id")) else None
+        reqs = joined.get(r.get("turn_id"), []) if _s(r.get("turn_id")) else None
+        row["requests"] = reqs[:10] if reqs is not None else None
+        served = _served(reqs or [])
+        if served and not row["live"]:  # Polymetis logs the response's model: `auto` for every router turn
+            row["answered_by"] = served
         if r.get("live"):
             row["route"] = routes.get(r.get("turn_id"))
         out.append(_plain(row))

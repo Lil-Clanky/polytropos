@@ -7779,8 +7779,8 @@ function PmQuery(days, f, skill) {
 function PmNames(v) { return PmList(v).filter(function (n) { return typeof n === "string" && n; }); }
 function PmWord(code) { return String(code || "unknown").replace(/_/g, " "); }
 
-/** The models that answered a turn: Polymetis logs up to 3, the first and those the router fell back to. A running
-    turn has none yet; a finished one without any names the model it asked for. */
+/** The models that answered a turn, up to 3: the router's requests of it where the routing log has them, else
+    Polymetis's log. A running turn has none yet; a finished one without any names the model it asked for. */
 function PmAnswered(r) {
   const names = PmNames(r.answered_by);
   return names.length ? names.join(", ") : r.live ? null : r.model || null;

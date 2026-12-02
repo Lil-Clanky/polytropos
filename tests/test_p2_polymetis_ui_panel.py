@@ -226,6 +226,37 @@ def test_decisions_join_running_turns_and_the_routers_requests(home):
     assert d["facets"]["platforms"] == ["cli", "telegram"] and "failed" in d["facets"]["outcomes"]
 
 
+def test_answered_by_names_the_routed_model_not_auto(home):
+    now = time.time()
+    profile(home, now=now)
+    data = home / "plugin-data" / "agent-plugin-polymetis-1717164d"
+    with open(data / "decisions.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"time": now - 10, "chat": "cx", "turn": 1, "turn_id": turn_id("tx"), "platform": "cli",
+                            "provider": "polytropos-router", "model": "auto", "answered_by": ["auto"],
+                            "outcome": "completed"}) + "\n")
+    line = {"time": now - 9, "turn": "tx", "profile": str(home), "tier": "simple"}
+    with open(paths.state_dir() / board.TRACES, "a", encoding="utf-8") as f:
+        for extra in ({"slot": "freellmapi/auto", "served_by": "google/gemini-2.5-flash"}, {"slot": None},
+                      {"slot": "freellmapi/auto", "served_by": "cache"}):
+            f.write(json.dumps({**line, **extra}) + "\n")
+    d = panel.decisions(home, {}, days=7)
+    rows = {r.get("turn_id"): r for r in d["rows"]}
+    assert rows[turn_id("tx")]["answered_by"] == ["google/gemini-2.5-flash", "freellmapi/auto"]
+    assert rows[turn_id("t0")]["answered_by"] == ["ollama/qwen3:8b"]  # a local request: its slot
+    assert next(r for r in d["rows"] if r["live"]).get("answered_by") in (None, [])  # a running turn has none yet
+
+
+def test_a_requests_local_mark_follows_a_config_change(home):
+    profile(home)
+    assert panel.requests_by_turn(home)[turn_id("t0")][0]["local"] is False  # no ollama upstream yet
+    cfg = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))
+    cfg["plugins"]["entries"]["polytropos-router"] = {
+        "upstreams": {"ollama": {"base_url": "http://127.0.0.1:11434/v1", "local": True}},
+        "routes": {"simple": ["ollama/qwen3:8b"], "complex": ["ollama/qwen3:8b"]}}
+    (home / "config.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    assert panel.requests_by_turn(home)[turn_id("t0")][0]["local"] is True  # the cache filled anew
+
+
 def test_a_request_opens_in_the_routing_log_only_from_its_first_page(home):
     now = time.time()
     profile(home, now=now)
