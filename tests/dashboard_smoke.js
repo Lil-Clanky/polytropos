@@ -851,6 +851,35 @@ async function freellmapiTile() {
   ok("the FreeLLMAPI tile follows the server's health state");
 }
 
+/** A doctor run takes the server's verdict: a failure shows its reason and the run's output, and a run that saved is
+    a success even when the server's clock is behind the browser's. */
+async function doctorRun() {
+  const failed = "The doctor stopped before it saved results (exit code 1)";
+  const cases = [
+    [{ exit_code: 1, error: failed, lines: ["$ hermes polytropos doctor --yes", "Traceback (most recent call last):", failed] }, "The doctor stopped early"],
+    [{ exit_code: 0, error: null, lines: ["$ hermes polytropos doctor --yes"] }, "Doctor finished"],
+  ];
+  for (const c of cases) {
+    const last = fixtures()["GET /status"]().doctor;  // saved an hour ago by the server's clock
+    const env = load({ routes: { "POST /doctor": { running: true, job: "d1" }, "GET /doctor": Object.assign({ running: false, job: "d1", last: last }, c[0]) } });
+    const root = env.root(), roots = [env.h(env.registered.page)];
+    let tree = await root.settle(roots);
+    click(findOne(tree, button("Run doctor"), "Run doctor"));
+    tree = await root.settle(roots);
+    clean(root, tree, c[1]);
+    const text = textOf(tree);
+    assert(text.indexOf(c[1]) >= 0, c[1] + ": the toast says so");
+    const output = findAll(tree, function (n) { return n.tag === "details" && textOf(n).indexOf("Show the output") === 0; });
+    if (c[0].error) {
+      findOne(tree, function (n) { return n.props.role === "alert" && textOf(n) === failed; }, "the server's reason");
+      assert(output.length === 1 && textOf(output[0]).indexOf("Traceback (most recent call last):") >= 0, "the run's output is there to open");
+    } else {
+      assert(findAll(tree, function (n) { return n.props.role === "alert"; }).length === 0 && output.length === 0, "a run that saved shows no problem");
+    }
+  }
+  ok("a doctor run: the server's verdict, and the output of a failed run");
+}
+
 (async function main() {
   await withComponents();
   await withoutComponents();
@@ -862,6 +891,7 @@ async function freellmapiTile() {
   await followsHermesRouter();
   await draftsSurviveAProfileSwitch();
   await freellmapiTile();
+  await doctorRun();
   const H = { assert: assert, load: load, fixtures: fixtures, textOf: textOf, findAll: findAll, findOne: findOne,
     hasClass: hasClass, button: button, click: click, current: current, steps: steps, posts: posts, clean: clean, ok: ok,
     everyView: everyView, NOW: NOW, VERSION: VERSION, API: API };

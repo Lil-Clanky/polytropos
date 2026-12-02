@@ -2301,24 +2301,22 @@ function DoctorFix(props) {
 const DOCTOR_TONE = { fail: "bad", warn: "warn", ok: "ok", info: "plain" };
 
 function DoctorCard(props) {
-  const [state, setState] = useState({ running: false, error: null, open: false, last: null });
+  const [state, setState] = useState({ running: false, error: null, open: false, last: null, lines: [] });
   const last = state.last || (props.status || {}).doctor;  // the status is cached for a few seconds
   const counts = (last && last.counts) || {};
-  const poll = useRef(null), started = useRef(0);
+  const poll = useRef(null);
   useEffect(function () { return function () { clearTimeout(poll.current); }; }, []);
   function watch() {
     api("/doctor").then(function (d) {
       if (d.running) { poll.current = setTimeout(watch, 2000); return; }
-      const same = d.last && d.last.time < started.current;  // no new results: the run did not get far
-      const stopped = same || (!d.last && d.exit_code) ? "The doctor stopped before it saved results (exit code " + d.exit_code + ")" : null;
-      setState(function (s) { return Object.assign({}, s, { running: false, last: d.last, open: true, error: stopped }); });
+      const stopped = d.error || null;  // the server's verdict, by its own clock, with the run's output
+      setState(function (s) { return Object.assign({}, s, { running: false, last: d.last, open: true, error: stopped, lines: stopped ? d.lines || [] : [] }); });
       notify(stopped ? "The doctor stopped early" : "Doctor finished", stopped ? "error" : "success");
       props.reload();
     }, function (e) { setState(function (s) { return Object.assign({}, s, { running: false, error: problem(e) }); }); });
   }
   function run() {
-    started.current = Date.now() / 1000;
-    setState(function (s) { return Object.assign({}, s, { running: true, error: null }); });
+    setState(function (s) { return Object.assign({}, s, { running: true, error: null, lines: [] }); });
     post("/doctor").then(watch, function (e) { setState(function (s) { return Object.assign({}, s, { running: false, error: problem(e) }); }); });
   }
   const results = (last && last.results) || [];
@@ -2326,11 +2324,12 @@ function DoctorCard(props) {
   const sorted = results.slice().sort(function (a, b) { return order[a.status] - order[b.status]; });
   return h(Card, { title: "Doctor", className: state.running ? "poly-running" : "",
     extra: h(Button, { onClick: run, disabled: state.running, "aria-busy": state.running }, h(Icon, { name: "stethoscope" }), state.running ? " Running…" : " Run doctor") },
-    h("div", { className: "poly-doctor-line", "aria-live": "polite" },
+    h("div", { className: "poly-doctor-line" },
       last ? [h("span", { key: "t" }, "Last run " + ago(last.time)),
         ["fail", "warn", "ok", "info"].filter(function (k) { return counts[k]; }).map(function (k) { return h(Badge, { key: k, tone: DOCTOR_TONE[k] }, counts[k] + " " + k); })]
         : h("span", { className: "poly-muted" }, "Not run from here yet. It checks FreeLLMAPI, the programs, the router settings and this machine; it starts no services.")),
     h(Problem, { text: state.error }),
+    state.lines.length ? h("details", { className: "poly-job-log" }, h("summary", null, "Show the output"), h("pre", null, state.lines.join("\n"))) : null,
     sorted.length ? h("details", { className: "poly-doctor", open: state.open },
       h("summary", null, "Show the results"),
       h("ul", null, sorted.map(function (r, i) {
