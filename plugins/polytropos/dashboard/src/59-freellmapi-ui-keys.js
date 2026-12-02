@@ -42,16 +42,34 @@ function FlToggle(props) {
       confirmLabel: "Turn on", cancelLabel: "Cancel", onConfirm: function () { run(true); }, onCancel: function () { setAsking(false); } }));
 }
 
+const FlFocusable = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+/** The panel's keys: Escape closes it, unless it comes from a question inside it (its Cancel answers that), and Tab
+    stays inside it. */
+function FlPanelKey(e, box, onClose) {
+  const asked = e.target && e.target.closest && e.target.closest(".poly-ask, [role='alertdialog']");
+  if (e.key === "Escape" && !asked) { e.stopPropagation(); onClose(); return; }
+  if (e.key !== "Tab" || !box || !box.querySelectorAll) return;
+  const items = Array.prototype.slice.call(box.querySelectorAll(FlFocusable));
+  const first = items[0], last = items[items.length - 1], at = document.activeElement;
+  if (!items.length) e.preventDefault();
+  else if (e.shiftKey && (at === first || at === box)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+}
+
 /** Hermes's dialog when this Hermes hands it to plugins (read at render time), else a panel in the page with the same
-    props: open, title, description, footer, onClose. Both close on Escape; the panel takes the focus and gives it
-    back. */
+    props: open, title, description, footer, onClose. Both close on Escape; the panel keeps Tab inside, takes the
+    focus and gives it back, to the providers when its opener is gone. */
 function FlDialog(props) {
   const panel = useRef(null);
   useEffect(function () {
     if (!props.open || C.Dialog || !panel.current) return undefined;
     const before = document.activeElement;
     if (panel.current.focus) panel.current.focus();
-    return function () { if (before && before.focus) before.focus(); };
+    return function () {
+      const back = before && before.isConnected ? before : document.getElementById && document.getElementById("poly-fl-providers");
+      if (back && back.focus) back.focus();
+    };
   }, [props.open]);
   if (!props.open) return null;
   const body = h("div", { className: "poly-fl-dialog-body" }, props.children);
@@ -65,8 +83,7 @@ function FlDialog(props) {
           h(Footer, { className: "poly-fl-dialog-foot" }, props.footer))));
   }
   return h("div", { ref: panel, className: "poly-fl-panel", role: "dialog", "aria-labelledby": "poly-fl-dialog-title",
-    "aria-describedby": "poly-fl-dialog-desc", tabIndex: -1,
-    onKeyDown: function (e) { if (e.key === "Escape") { e.stopPropagation(); props.onClose(); } } },
+    "aria-describedby": "poly-fl-dialog-desc", tabIndex: -1, onKeyDown: function (e) { FlPanelKey(e, panel.current, props.onClose); } },
     h("div", { className: "poly-fl-dialog-head" },
       h("h3", { id: "poly-fl-dialog-title", className: "poly-fl-dialog-title" }, props.title),
       h("p", { id: "poly-fl-dialog-desc", className: "poly-muted" }, props.description)),
@@ -126,10 +143,18 @@ function FlKeyDialog(props) {
   const [busy, setBusy] = useState(null);  // "add", "added" (testing the new key) or "test:<id>"
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [asking, setAsking] = useState(false);  // the privacy question before a no-key use
+  const pr = x.privacy, risky = !!(pr && (pr.logs || pr.trains || pr.human_review));
   function add(e) {
     if (e && e.preventDefault) e.preventDefault();
-    const typed = key.trim(), name = label.trim();
+    const typed = key.trim();
     if (busy || (!typed && !x.keyless)) return;
+    if (!typed && risky) setAsking(true);  // as the switch: turning on a provider that logs prompts asks first
+    else send(typed);
+  }
+  function send(typed) {
+    const name = label.trim();
+    setAsking(false);
     setKey("");  // the key leaves the field as it is sent
     setBusy("add");
     setError(null);
@@ -198,6 +223,8 @@ function FlKeyDialog(props) {
       h("div", { className: "poly-fl-form-row" },
         h(Button, { type: "submit", variant: "primary", disabled: !!busy || (!key.trim() && !x.keyless), "aria-busy": busy === "add" || busy === "added" },
           busy === "add" ? "Adding…" : busy === "added" ? "Testing…" : !key.trim() && x.keyless ? "Use without a key" : "Add key"))) : null,
+    h(ConfirmDialog, { open: asking, title: "Use " + x.name + " without a key?", description: pr ? pr.note : "",
+      confirmLabel: "Use without a key", cancelLabel: "Cancel", onConfirm: function () { send(""); }, onCancel: function () { setAsking(false); } }),
     notice ? h("p", { className: "poly-notes poly-notes-calm poly-fl-notice", role: "status" }, notice) : null,
     error ? h("p", { className: "poly-action-error", role: "alert" }, error) : null);
 }

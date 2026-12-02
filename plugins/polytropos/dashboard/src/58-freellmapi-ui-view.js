@@ -2,9 +2,10 @@
 // getting-started steps and the service are here; the providers and the key helper are in 59, quota and usage in 60.
 // Everything goes through plugin_api.py: the browser never talks to FreeLLMAPI and never holds a key.
 // docs/dev/freellmapi-ui.md is the contract.
-/* The getting-started steps (here), the provider checklist (59) and the quota outlook (60) reuse the wording and the
-   logic of FreeLLMAPI's own dashboard (client/src/components/getting-started.tsx, keys/provider-checklist-section.tsx,
-   keys/quota-outlook-section.tsx and keys/quota-balance.ts), not its markup. FreeLLMAPI's license:
+/* The getting-started steps (here), the provider checklist (59), the quota outlook (60) and the quota notice (74)
+   reuse the wording and the logic of FreeLLMAPI (client/src/components/getting-started.tsx,
+   keys/provider-checklist-section.tsx, keys/quota-outlook-section.tsx, keys/quota-balance.ts and
+   server/src/services/quota-forecast.ts), not its markup. FreeLLMAPI's license:
 
    MIT License
 
@@ -102,12 +103,27 @@ function FlAction(props) {
     onDone: FlReload });
 }
 
-/** A change in FreeLLMAPI shows at once: every FreeLLMAPI poll on the page asks again (the server forgot its cache). */
+/** A change in FreeLLMAPI shows at once: every FreeLLMAPI poll on the page asks again (the server forgot its cache).
+    The promise settles when all have answered. */
 function FlReload() {
-  ["/status", "/attention", "/actions", "/freellmapi/providers", "/freellmapi/quota", "/freellmapi/usage",
-    "/freellmapi/service", "/freellmapi/logs"].forEach(function (path) {
-    if (polls[path] && !polls[path].state.missing) refresh(path, true);
-  });
+  return Promise.all(["/status", "/attention", "/actions", "/freellmapi/providers", "/freellmapi/quota",
+    "/freellmapi/usage", "/freellmapi/service", "/freellmapi/logs"].map(function (path) {
+    return polls[path] && !polls[path].state.missing ? refresh(path, true) : null;
+  }));
+}
+
+/** A value this browser keeps per profile (Hermes keeps ?profile= in every address), in localStorage or
+    sessionStorage: read it with no value, write a value, clear it with null. Without that storage (a locked-down
+    browser) nothing is kept, and a dismissal lasts until the page reloads. */
+function FlKept(store, name, value) {
+  const key = name + ":" + (new URLSearchParams(location.search).get("profile") || "");
+  try {
+    const s = window[store];
+    if (!s) return null;
+    if (value === undefined) return s.getItem(key);
+    if (value === null) s.removeItem(key); else s.setItem(key, value);
+  } catch (e) { /* storage refused */ }
+  return null;
 }
 
 /** The health state, or what /status still says when the check failed (health: null) or the server is older. */
@@ -180,9 +196,45 @@ function FlHealthItems(props) {
   }));
 }
 
+/** The keys that fail now: enabled, and invalid, in error or never checked. */
+function FlFailing(providers) {
+  const out = [];
+  ((providers && providers.available && providers.providers) || []).forEach(function (x) {
+    (x.keys || []).forEach(function (k) {
+      if (k.enabled !== false && x.enabled !== false && ["healthy", "rate_limited"].indexOf(k.status) < 0) out.push(k);
+    });
+  });
+  return out;
+}
+
+/** Tests the failing keys, as each key's Test button does, then says the verdicts in one toast. */
+function FlTestKeys(props) {
+  const [busy, setBusy] = useState(false);
+  function run() {
+    setBusy(true);
+    Promise.all(props.keys.map(function (k) {
+      return FlSend("POST", "/freellmapi/keys/" + encodeURIComponent(k.id) + "/test")
+        .then(function (res) { return (res && res.status) || "error"; }, function () { return null; });
+    })).then(function (verdicts) {
+      const counts = {}, words = [];
+      verdicts.forEach(function (v) { counts[v] = (counts[v] || 0) + 1; });
+      Object.keys(counts).forEach(function (v) {
+        words.push(FlNum(counts[v]) + " " + (v === "null" ? "could not be tested" : FlKeyWord[v] || v));
+      });
+      setBusy(false);
+      notify("Tested " + plural(verdicts.length, "key") + ": " + words.join(", "), counts.healthy ? "success" : "error");
+      FlReload();
+    });
+  }
+  return h("div", { className: "poly-action" }, h(Button, { variant: "primary", onClick: run, disabled: busy, "aria-busy": busy },
+    busy ? "Testing…" : "Test the keys"));
+}
+
 function FlHealth(props) {
   const hl = props.health, fix = hl.fix, links = FlLinks(hl);
-  const keys = hl.state === "no_providers" || hl.state === "providers_failing";
+  const failing = hl.state === "providers_failing" ? FlFailing(props.providers) : [];
+  // without the key list (no dashboard session) the button opens the providers, where the sign-in is
+  const keys = hl.state === "no_providers" ? "Add a provider key" : hl.state === "providers_failing" && !failing.length ? "Show the providers" : null;
   return h(Card, { title: "Health", className: "poly-fl-health poly-fl-level-" + hl.level, label: "FreeLLMAPI health",
     extra: h("span", { className: "poly-inline" },
       props.version ? h(Badge, { tone: "plain" }, "FreeLLMAPI " + props.version) : null,
@@ -194,8 +246,8 @@ function FlHealth(props) {
         hl.detail ? h("p", { className: "poly-muted poly-fl-state-detail" }, hl.detail) : null)),
     fix && fix.action ? h(FlAction, { id: fix.action, label: fix.label, actions: props.actions }) : null,
     fix && fix.command ? h(CopyCommand, { command: fix.command }) : null,
-    keys ? h("div", { className: "poly-action" }, h(Button, { variant: "primary", onClick: props.onKeys },
-      hl.state === "no_providers" ? "Add a provider key" : "Test the keys")) : null,
+    failing.length ? h(FlTestKeys, { keys: failing }) : null,
+    keys ? h("div", { className: "poly-action" }, h(Button, { variant: "primary", onClick: props.onKeys }, keys)) : null,
     h(FlHealthItems, { health: hl, actions: props.actions, providers: props.providers }),
     links ? (links.away ? h(FlAway) : h("p", { className: "poly-fl-links" },
       h(FlOut, { href: links.dashboard, label: "Open FreeLLMAPI's dashboard (opens in a new tab)" }, "Open FreeLLMAPI's dashboard"))) : null);
@@ -213,24 +265,36 @@ function FlStep(props) {
     folded || !props.action ? null : h("div", { className: "poly-fl-step-action" }, props.action));
 }
 
-/** FreeLLMAPI's three steps to a first request (key, test, connect), with Polytropos's own Connect. It waits for real
-    answers, so a set-up install never flashes it, and it goes away once all three are done. */
+const FlStepsKey = "polytropos.fl-steps";  // "done" once set up or dismissed, per profile, as FreeLLMAPI's own flag
+
+/** FreeLLMAPI's three steps to a first request (key, test, connect), with Polytropos's own Connect. As FreeLLMAPI's
+    own checklist: it waits for real answers, so a set-up install never flashes it, and it is gone for good once
+    there are keys and FreeLLMAPI has served a request (in 30 days, by its own count, else this month's), or once
+    dismissed. While the request count is unknown it shows nothing. */
 function FlSteps(props) {
+  const [hidden, setHidden] = useState(function () { return FlKept("localStorage", FlStepsKey) === "done"; });
+  const s = usePoll(hidden ? null : "/freellmapi/setup", 60000);
   const p = props.providers.data, u = props.usage.data, hl = props.health;
-  if (!(p || props.providers.error) || !(u || props.usage.error)) return null;
+  const answered = !!(p || props.providers.error) && !!(u || props.usage.error) && !!(s.data || s.error);
+  const requests = s.data && s.data.available ? s.data.requests : u && u.available ? u.requests : null;
   const keys = [];
   ((p && p.available && p.providers) || []).forEach(function (x) { (x.keys || []).forEach(function (k) { keys.push(k); }); });
   const hasKeys = p && p.available ? p.providers.some(function (x) { return x.configured; })
     : hl.ready_upstreams > 0 || hl.ready_reason === "all_upstreams_rate_limited" || hl.ready_reason === "all_upstreams_unhealthy";
+  const complete = answered && hasKeys && requests > 0;
+  useEffect(function () { if (complete) { FlKept("localStorage", FlStepsKey, "done"); setHidden(true); } }, [complete]);
+  if (hidden || complete || !answered || typeof requests !== "number") return null;
   const onlyNoKey = keys.length > 0 && keys.every(function (k) { return k.keyless === true; });
-  const hasRequest = !!(u && u.available && u.requests > 0);
-  const connected = hl.unified_key === true;
-  if (hasKeys && hasRequest && connected) return null;
+  const hasRequest = requests > 0, connected = hl.unified_key === true;
   const done = [hasKeys, hasRequest, connected].filter(Boolean).length;
   const links = FlLinks(hl), playground = links && !links.away ? links.dashboard + "/playground" : null;
   const connectAbove = hl.fix && hl.fix.action === "freellmapi.connect";
+  function dismiss() { FlKept("localStorage", FlStepsKey, "done"); setHidden(true); }
   return h(Card, { title: "Getting started", className: "poly-fl-steps", label: "Getting started",
-    extra: h("span", { className: "poly-muted poly-fl-progress" }, FlNum(done) + " of " + FlNum(3)) },
+    extra: h("span", { className: "poly-inline" },
+      h("span", { className: "poly-muted poly-fl-progress" }, FlNum(done) + " of " + FlNum(3)),
+      h("button", { type: "button", className: "poly-fl-close", "aria-label": "Dismiss", title: "Dismiss", onClick: dismiss },
+        h("span", { "aria-hidden": "true" }, "×"))) },
     h("p", { className: "poly-muted poly-fl-sub" }, "Three steps to route your first request."),
     h("ol", { className: "poly-fl-step-list" },
       h(FlStep, { index: 1, done: hasKeys, keepOpen: onlyNoKey,
@@ -258,18 +322,21 @@ function FlLog(props) {
   return h("pre", { ref: pre, className: "poly-fl-log", tabIndex: 0, "aria-label": "FreeLLMAPI's last " + plural(lines.length, "log line") }, lines.join("\n"));
 }
 
+/** How FreeLLMAPI runs, its last log lines, and Start or Restart. `standalone` (outside the view: the Overview and
+    Hermes's Logs page) adds the state and a link to the view; `fixShown: false` says that no Health card or attention
+    list on the page offers the state's fix, so this card does. */
 function FlService(props) {
   const s = usePoll("/freellmapi/service", 30000), logs = usePoll("/freellmapi/logs", 30000);
-  const hl = props.health, d = s.data;
+  const hl = props.health, d = s.data, title = props.standalone ? "FreeLLMAPI service" : "Service";
   if (!d) {
-    return h(Card, { title: "Service" }, s.error ? h(ErrorState, { error: s.error, title: "Could not read the service", onRetry: s.reload })
+    return h(Card, { title: title }, s.error ? h(ErrorState, { error: s.error, title: "Could not read the service", onRetry: s.reload })
       : h(Skeleton, { lines: 3, label: "Reading the service" }));
   }
   const m = d.managed, w = d.windows, down = ["not_running", "not_installed", "port_moved"].indexOf(hl.state) >= 0;
   // Polytropos starts the service it runs and the desktop app; one it only found runs the way it was installed
   const want = hl.state === "not_running" && (d.kind === "managed" || d.kind === "desktop") ? "freellmapi.start"
     : !down && d.kind === "managed" ? "freellmapi.restart" : null;
-  const shown = hl.fix && hl.fix.action;  // the Health card already offers it: one button per action on the page
+  const shown = props.fixShown === false ? null : hl.fix && hl.fix.action;  // one button per action on the page
   const login = w && w.login_start;
   const release = m ? (m.tag || "unknown") + (m.pinned ? ", pinned " + m.pinned : "") + (m.update ? ". Update it under Health." : "")
     : props.version || "unknown";
@@ -283,7 +350,10 @@ function FlService(props) {
     m && m.account ? ["Dashboard account", m.account.email + ", password in " + m.account.password_file] : null,
   ].filter(Boolean);
   const l = logs.data;
-  return h(Card, { title: "Service", className: "poly-fl-service", label: "FreeLLMAPI service" },
+  return h(Card, { title: title, className: "poly-fl-service", label: "FreeLLMAPI service",
+    extra: props.standalone ? h(ViewLink, { view: "freellmapi" }, "Open FreeLLMAPI in Polytropos ", h(Icon, { name: "arrow" })) : null },
+    props.standalone ? h("div", { className: "poly-fl-state", role: "status" }, h(StatusDot, { state: FlDot[hl.level] }),
+      h("div", { className: "poly-fl-state-text" }, h("p", { className: "poly-fl-state-title" }, hl.title))) : null,
     h(KeyValue, { items: rows }),
     want && want !== shown ? h(FlAction, { id: want, label: want === "freellmapi.start" ? "Start FreeLLMAPI" : "Restart FreeLLMAPI",
       variant: "outline", actions: props.actions }) : null,

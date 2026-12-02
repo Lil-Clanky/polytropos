@@ -1,7 +1,7 @@
 "use strict";
-/* Smoke checks of the FreeLLMAPI view, the env:top key card and the header-banner outage banner (freellmapi-ui).
-   The fixtures have the shapes of plugins/polytropos/freellmapi_api.py's answers (docs/dev/freellmapi.md); the
-   checks follow docs/dev/freellmapi-ui.md. */
+/* Smoke checks of the FreeLLMAPI view, the env:top key card, the header-banner outage banner and quota notice, the
+   logs:top service card and the Overview's service card (freellmapi-ui). The fixtures have the shapes of
+   plugins/polytropos/freellmapi_api.py's answers (docs/dev/freellmapi.md); the checks follow docs/dev/freellmapi-ui.md. */
 
 const T = Date.now(), MIN = 60e3, HOUR = 3600e3;
 function at(ms) { return new Date(T + ms).toISOString(); }
@@ -142,18 +142,22 @@ function storage() {
     removeItem: function (k) { delete items[k]; } };
 }
 
+const SETUP = { available: true, requests: 120, session: "ok", reason: null };  // FreeLLMAPI's 30-day count
+
 module.exports = {
   views: ["freellmapi"],
   drop: ["quota"],
-  slots: ["env:top", "header-banner"],
+  slots: ["env:top", "header-banner", "logs:top"],
   marks: { freellmapi: "Quota outlook" },
   fixtures: function () {
     return {
       "GET /freellmapi/providers": function () { return providers(); },
       "GET /freellmapi/quota": function () { return quota(); },
       "GET /freellmapi/usage": function () { return usage(); },
+      "GET /freellmapi/setup": SETUP,
       "GET /freellmapi/service": SERVICE.managed,
       "GET /freellmapi/logs": LOGS,
+      "POST /freellmapi/check": { ok: true },
     };
   },
   checks: async function (H) {
@@ -165,15 +169,18 @@ module.exports = {
     function status(change) {
       return function () { const s = H.fixtures()["GET /status"](); change(s); return s; };
     }
+    // options of H.load, and before(env): what to set up before the first render (storage)
     async function page(routes, options) {
-      const env = H.load(Object.assign({ url: "/polytropos?view=freellmapi", routes: routes || {} }, options || {}));
+      const o = Object.assign({ url: "/polytropos?view=freellmapi", routes: routes || {} }, options || {});
+      const env = H.load(o);
+      if (o.before) o.before(env);
       const root = env.root(), roots = [env.h(env.registered.page)];
       const v = { env: env, root: root, roots: roots, tree: await root.settle(roots) };
       v.again = async function () { v.tree = await root.settle(roots); return v.tree; };
       return v;
     }
-    async function slot(name, routes, before) {
-      const env = H.load({ url: "/sessions", routes: routes || {} });
+    async function slot(name, routes, before, url) {
+      const env = H.load({ url: url || "/sessions", routes: routes || {} });
       if (before) before(env);
       const root = env.root(), roots = [env.h(env.registered.slots[name])];
       const v = { env: env, root: root, roots: roots, tree: await root.settle(roots) };
@@ -214,15 +221,60 @@ module.exports = {
       const fix = STATES[state][3];
       if (fix) assert.strictEqual(findAll(v.tree, button(fix.label)).length, 1, state + ": one " + fix.label + " button");
       if (state === "no_providers") findOne(v.tree, button("Add a provider key"), state + ": Add a provider key");
-      if (state === "providers_failing") findOne(v.tree, button("Test the keys"), state + ": Test the keys");
+      if (state === "providers_failing") findOne(v.tree, button("Show the providers"), state + ": no failing key listed, so the providers");
       if (state === "healthy") findOne(v.tree, button("Restart FreeLLMAPI"), "healthy: Restart under Service");
     }
+    // Test the keys tests every failing key, then says the verdicts in one toast
+    v = await page({ "GET /status": status(function (s) { s.freellmapi.health = health("providers_failing"); }),
+      "GET /freellmapi/providers": providers(function (p) {
+        p.providers[0].keys[0].status = "invalid";
+        p.providers[0].keys.push({ id: 5, label: "spare", status: "error", enabled: true, keyless: false, last_checked_at: null, last_error: "timeout" });
+      }),
+      "POST /freellmapi/keys/1/test": { ok: true, id: 1, status: "healthy" }, "POST /freellmapi/keys/5/test": 500 });
+    click(findOne(v.tree, button("Test the keys"), "Test the keys"));
+    await v.again();
+    H.clean(v.root, v.tree, "freellmapi: Test the keys");
+    assert.deepStrictEqual(posted(v.env).map(function (p) { return p[0]; }), ["/freellmapi/keys/1/test", "/freellmapi/keys/5/test"], "each failing key is tested");
+    assert(has(v.tree, "Tested 2 keys: 1 healthy, 1 could not be tested"), "one toast with the verdicts");
+    assert(v.env.asked("/freellmapi/providers") >= 2, "and the providers are read again");
     v = await page({ "GET /status": status(function (s) { s.freellmapi.health = health("not_installed", { fix: { command: "hermes polytropos install --only freellmapi" } }); }) });
     findOne(v.tree, named("Copy the command hermes polytropos install --only freellmapi"), "a command fix");
     v = await page({ "GET /actions": 404, "GET /status": status(function (s) { s.freellmapi.health = health("no_key"); }) });
     H.clean(v.root, v.tree, "freellmapi: no actions");
     findOne(v.tree, named("Copy the command hermes config set FREELLMAPI_API_KEY <key>"), "Connect by hand without actions");
-    H.ok("freellmapi: every health state with its one fix, a command fix, the manual way without actions");
+    H.ok("freellmapi: every health state with its one fix, Test the keys, a command fix, the manual way without actions");
+
+    // the Overview's FreeLLMAPI tile follows the server's verdict: a profile without a key is not healthy
+    v = await page({ "GET /status": status(function (s) { s.freellmapi.key = false; s.freellmapi.health = health("no_key"); }) }, { url: "/polytropos" });
+    H.clean(v.root, v.tree, "overview, no key");
+    let tile = findAll(v.tree, function (n) { return H.hasClass("poly-tile")(n) && textOf(n).indexOf("FreeLLMAPI") >= 0; })[0];
+    assert(tile && !H.hasClass("poly-tile-ok")(tile) && textOf(tile).indexOf("Healthy") < 0, "no key: neither Healthy nor green");
+    assert(H.hasClass("poly-tile-bad")(tile) && has(tile, "Connect FreeLLMAPI to this profile"), "but red, with the state's title");
+    assert(!has(v.tree, "FreeLLMAPI service"), "no service card while FreeLLMAPI runs");
+    v = await page({ "GET /status": status(function (s) { s.freellmapi.health = health("healthy"); }) }, { url: "/polytropos" });
+    tile = findAll(v.tree, function (n) { return H.hasClass("poly-tile")(n) && textOf(n).indexOf("FreeLLMAPI") >= 0; })[0];
+    assert(H.hasClass("poly-tile-ok")(tile) && has(tile, "Healthy"), "healthy: green");
+    // FreeLLMAPI down: the service card under the tiles, with its log; Start stays the attention list's one button
+    v = await page({ "GET /actions": actions(), "GET /status": status(function (s) { s.freellmapi.running = false; s.freellmapi.health = health("not_running"); }),
+      "GET /attention": { checked_at: H.NOW, items: [{ id: "freellmapi.not_running", part: "freellmapi", level: "fail", title: STATES.not_running[1],
+        detail: STATES.not_running[2], fix: STATES.not_running[3] }] } }, { url: "/polytropos" });
+    H.clean(v.root, v.tree, "overview, FreeLLMAPI down");
+    assert(has(v.tree, "FreeLLMAPI service"), "the service card");
+    findOne(v.tree, named("FreeLLMAPI's last 3 log lines"), "its log lines");
+    assert.strictEqual(findAll(v.tree, button("Start FreeLLMAPI")).length, 1, "one Start button on the page");
+    H.ok("overview: the FreeLLMAPI tile follows the health, the service card while it is down");
+
+    // Hermes's Logs page: the service card, nothing until /status answers
+    v = await slot("logs:top", { "GET /status": "pending" });
+    assert.deepStrictEqual(v.tree, [], "nothing while /status is on its way");
+    assert.strictEqual(v.env.asked("/freellmapi/service") + v.env.asked("/actions"), 0, "and nothing asked for it");
+    v = await slot("logs:top", { "GET /actions": actions(), "GET /status": status(function (s) { s.freellmapi.running = false; s.freellmapi.health = health("not_running"); }) });
+    H.clean(v.root, v.tree, "logs:top, not running");
+    assert(has(v.tree, "FreeLLMAPI service") && has(v.tree, "FreeLLMAPI is not running"), "the card and the state");
+    assert.strictEqual(findAll(v.tree, button("Start FreeLLMAPI")).length, 1, "Start, here the only place on the page");
+    findOne(v.tree, named("FreeLLMAPI's last 3 log lines"), "the log lines");
+    assert.strictEqual(findOne(v.tree, (n) => n.tag === "a" && textOf(n).indexOf("Open FreeLLMAPI in Polytropos") === 0, "the view link").props.href, "/polytropos?view=freellmapi");
+    H.ok("logs:top: the service card with its log and Start");
 
     // the facts beside the state, each with its own fix
     v = await page({ "GET /actions": actions(), "GET /status": status(function (s) {
@@ -262,7 +314,25 @@ module.exports = {
     let text = textOf(v.tree);
     ["Quota pools needing attention: 1", "Low balance", "Within quota", "800 of 14,400 requests left", "Forecasts available for 1 of 3 pools.",
       "Unavailable quota pools (1)", "requests: remaining unknown, 42 used", "neurons", "Rate-limited now", "Not enough data", "2.5 req/min",
+      "Refills within the hour", "Providers: 1 healthy, 1 rate-limited.", "Requests left per provider: Groq 6%.",
+      "A balance that refills within the hour is not rated.",
       "December 2026", "Removed keys", "8,000 of 100,000 tokens"].forEach(function (s) { assert(text.indexOf(s) >= 0, "quota and usage say " + s); });
+    // quota-balance.ts's rule: a balance that refills within the hour is not rated, and an empty one without a reset
+    // time (the server drops one that passed) needs fresh data: it is not exhausted
+    v = await page({ "GET /freellmapi/quota": quota(function (q) {
+      q.pools = [q.pools[0],
+        pool("groq", "Groq", { pool: "groq::tokens", metric: "tokens", source: "health", window: "rolling_window", remaining: 0, limit: 6000,
+          balance: "known", low_balance: null }),
+        pool("cerebras", "Cerebras", { pool: "cerebras::tokens", metric: "tokens", source: "health", window: "token_bucket", remaining: 4000,
+          limit: 60000, balance: "known", reset_at: at(40e3), seconds_until_reset: 40, low_balance: null })];
+    }) });
+    H.clean(v.root, v.tree, "freellmapi: short windows");
+    text = textOf(v.tree);
+    assert(text.indexOf("Needs fresh data") >= 0 && text.indexOf("0 of 6,000 tokens last reported") >= 0, "an empty pool without a reset needs fresh data");
+    assert(text.indexOf("This balance is old or its window has expired.") >= 0, "and says why");
+    assert(text.indexOf("Already exhausted") < 0, "it is not called exhausted");
+    assert(text.indexOf("Refills within the hour") >= 0 && text.indexOf("4,000 of 60,000 tokens left") >= 0, "a token bucket refills within the hour");
+    assert(text.indexOf("Quota pools needing attention: 1") >= 0, "neither needs attention, only the low Groq requests pool");
     v = await page({ "GET /freellmapi/quota": quota(function (q) { q.pools = []; q.more_pools = "sign_in_needed"; }),
       "GET /freellmapi/usage": usage(function (u) { u.requests = 0; u.tokens = 0; u.by_provider = []; u.by_key = []; }) });
     H.clean(v.root, v.tree, "freellmapi: empty quota and usage");
@@ -344,6 +414,14 @@ module.exports = {
     const keyless = findOne(v.tree, function (n) { return n.tag === "form" && n.props["aria-label"] === "Add a key for Kilo Gateway"; }, "the Kilo form");
     assert.strictEqual(findOne(keyless, button("Use without a key"), "Use without a key").props.type, "submit", "an empty key submits as no key");
     keyless.props.onSubmit({ preventDefault: function () {} });
+    await v.again();
+    assert(has(findOne(v.tree, role("alertdialog"), "the privacy question"), "Kilo logs prompts and outputs and uses them for training."),
+      "a provider that logs prompts asks first, in its own words");
+    assert.strictEqual(posted(v.env).filter(function (p) { return p[0] === "/freellmapi/keys"; }).length, 0, "nothing posted before the answer");
+    // Escape inside that question is the question's: the key helper around it stays open
+    findOne(v.tree, role("dialog"), "the key helper").props.onKeyDown({ key: "Escape", target: { closest: function () { return {}; } }, stopPropagation: function () {} });
+    await v.again();
+    click(findOne(findOne(v.tree, role("alertdialog"), "the question, still there"), button("Use without a key"), "the answer"));
     await v.again();
     assert(has(v.tree, "Kilo answers slowly at night."), "FreeLLMAPI's notice");
     click(findOne(v.tree, button("Close"), "Close"));
@@ -432,19 +510,43 @@ module.exports = {
     assert.strictEqual(findAll(v.tree, function (n) { return n.tag === "a" && /^http:\/\/127\.0\.0\.1/.test(n.props.href || ""); }).length, 0, "no dead loopback links");
     H.ok("freellmapi: dashboard links only where they open");
 
-    // getting started: gone once all three steps are done; its first step opens the providers
-    v = await page({ "GET /status": status(function (s) { s.freellmapi.health = health("healthy"); }) });
+    // getting started: gone for good once there are keys and FreeLLMAPI served a request (its own 30-day count), or
+    // once dismissed, per profile; nothing while the count is unknown; its first step opens the providers
+    const NO_REQUESTS = { available: true, requests: 0, session: "ok", reason: null };
+    const none = usage(function (u) { u.requests = 0; u.by_provider = []; });
+    const fresh = { "GET /freellmapi/providers": providers(function (p) { p.providers.forEach(function (x) { Object.assign(x, NONE); }); p.summary.configured = 0; }),
+      "GET /freellmapi/usage": none, "GET /freellmapi/setup": NO_REQUESTS, "GET /status": status(function (s) { s.freellmapi.health = health("no_providers"); }) };
+    const kept = storage(), keepSteps = function (env) { env.window.localStorage = kept; };
+    v = await page({ "GET /status": status(function (s) { s.freellmapi.health = health("healthy"); }) }, { before: keepSteps });
     assert(!has(v.tree, "Getting started"), "a set-up FreeLLMAPI shows no steps");
-    v = await page({ "GET /freellmapi/providers": providers(function (p) { p.providers.forEach(function (x) { Object.assign(x, NONE); }); p.summary.configured = 0; }),
-      "GET /freellmapi/usage": usage(function (u) { u.requests = 0; u.by_provider = []; }),
-      "GET /status": status(function (s) { s.freellmapi.health = health("no_providers"); }) });
+    assert.deepStrictEqual(kept.items, { "polytropos.fl-steps:": "done" }, "and remembers that, for this profile");
+    v = await page({ "GET /freellmapi/setup": NO_REQUESTS, "GET /freellmapi/usage": none }, { before: keepSteps });
+    assert(!has(v.tree, "Getting started"), "a count of 0 later (a quiet month) does not bring them back");
+    assert.strictEqual(v.env.asked("/freellmapi/setup"), 0, "nor asks for the count");
+    v = await page({ "GET /freellmapi/usage": refused, "GET /freellmapi/setup": { available: true, requests: 5, session: "ok", reason: null },
+      "GET /status": status(function (s) { s.freellmapi.health = health("client_profile_key"); }) });
+    assert(!has(v.tree, "Getting started"), "a client key: no usage, but FreeLLMAPI's own count, so set up");
+    v = await page(Object.assign({}, fresh, { "GET /freellmapi/setup": 500, "GET /freellmapi/usage": refused }));
+    H.clean(v.root, v.tree, "freellmapi: count unknown");
+    assert(!has(v.tree, "Getting started"), "an unknown count shows no steps");
+    v = await page(fresh);
     H.clean(v.root, v.tree, "freellmapi: getting started");
     assert(has(v.tree, "Three steps to route your first request.") && has(v.tree, "1 of 3"), "the steps and the progress");
     assert(has(v.tree, "To do: Add a provider key") && has(v.tree, "Done: Connect your app"), "each step says done or to do");
     click(findOne(v.tree, button("Add keys"), "Add keys"));
     await v.again();
     assert.strictEqual(findOne(v.tree, function (n) { return n.props["aria-controls"] === "poly-fl-chips"; }, "the checklist").props["aria-expanded"], true, "Add keys opens the checklist");
-    H.ok("freellmapi: getting started, its progress, its first step");
+    const dismissed = storage(), keepDismissed = function (env) { env.window.localStorage = dismissed; };
+    v = await page(fresh, { before: keepDismissed });
+    click(findOne(findOne(v.tree, H.hasClass("poly-fl-steps"), "the steps"), named("Dismiss"), "Dismiss"));
+    await v.again();
+    assert(!has(v.tree, "Getting started"), "Dismiss hides the steps");
+    assert.deepStrictEqual(dismissed.items, { "polytropos.fl-steps:": "done" }, "for this profile");
+    v = await page(fresh, { before: keepDismissed });
+    assert(!has(v.tree, "Getting started"), "also after a reload");
+    v = await page(fresh, { before: keepDismissed, url: "/polytropos?view=freellmapi&profile=beta" });
+    assert(has(v.tree, "Getting started"), "another profile keeps its own steps");
+    H.ok("freellmapi: getting started, its progress, its first step, gone for good once set up or dismissed, per profile");
 
     // the service: the desktop app on Windows, the log of a service on macOS
     v = await page({ "GET /freellmapi/service": SERVICE.desktop, "GET /freellmapi/logs": { available: false, reason: "Only a FreeLLMAPI that Polytropos runs as a service has a log here.", lines: [] } });
@@ -472,7 +574,9 @@ module.exports = {
     assert.strictEqual(v.env.asked("/actions"), 0, "and the card asks for no actions");
     click(findOne(v.tree, button("Check again"), "Check again"));
     await v.again();
-    assert.strictEqual(v.env.asked("/status"), 2, "Check again checks the key again");
+    assert.deepStrictEqual(posted(v.env), [["/freellmapi/check", {}]], "Check again has the server forget its cached check");
+    assert.strictEqual(v.env.asked("/status"), 2, "then checks the key again");
+    assert.strictEqual(findOne(v.tree, button("Check again"), "Check again, back").props.disabled, false, "and is ready again");
     v = await slot("env:top", { "GET /status": 500 });
     H.clean(v.root, v.tree, "env:top, failing");
     assert(has(v.tree, "Could not read the key's state: The server failed (500)"));
@@ -502,6 +606,9 @@ module.exports = {
     assert.deepStrictEqual(v.tree, [], "Dismiss hides it");
     v = await slot("header-banner", routes, keep);
     assert.deepStrictEqual(v.tree, [], "and it stays hidden after a reload, for this outage");
+    assert.deepStrictEqual(store.items, { "polytropos.fl-banner:": "freellmapi.not_running" }, "kept for this profile");
+    v = await slot("header-banner", routes, keep, "/sessions?profile=beta");
+    findOne(v.tree, role("alert"), "another profile's banner");
     answer = { checked_at: H.NOW, items: [] };
     v = await slot("header-banner", routes, keep);
     assert.deepStrictEqual(store.items, {}, "the outage is over: the dismissal goes");
@@ -510,6 +617,29 @@ module.exports = {
     findOne(v.tree, role("alert"), "the next outage's banner");
     v = await slot("header-banner", { "GET /attention": 404, "GET /status": status(function (s) { s.freellmapi.health = health("no_key"); }) });
     assert(has(findOne(v.tree, role("alert"), "the banner"), "Connect FreeLLMAPI to this profile."), "without /attention it follows /status");
-    H.ok("header-banner: only during an outage, red with paused local turns, dismissed per outage");
+    H.ok("header-banner: only during an outage, red with paused local turns, dismissed per outage and profile");
+
+    // the quota notice: one toast per low pool, never for one that refills within the hour, again on another profile
+    const lowAtt = { checked_at: H.NOW, items: [{ id: "freellmapi.quota.groq::default", part: "freellmapi", level: "warn", title: "Groq runs low on free quota", detail: null, fix: null }] };
+    const lowStatus = status(function (s) {
+      s.freellmapi.health = health("healthy", { low_pools: [
+        pool("groq", "Groq", { remaining: 800, limit: 14400, balance: "known", reset_at: at(5 * HOUR), low_balance: true, minutes_left: 20, runs_out_soon: true }),
+        pool("cerebras", "Cerebras", { window: null, remaining: 2, limit: 30, balance: "known", reset_at: at(40e3), low_balance: true })] });  // per minute
+    });
+    const told = storage(), keepTold = function (env) { env.window.localStorage = told; };
+    const low = { "GET /attention": lowAtt, "GET /status": lowStatus };
+    const toasts = function (tree) { return findAll(tree, function (n) { return n.props["data-sdk"] === "Toast"; }).map(textOf); };
+    v = await slot("header-banner", low, keepTold);
+    H.clean(v.root, v.tree, "header-banner, low quota");
+    assert.deepStrictEqual(toasts(v.tree), ["Groq runs low on free quota: 800 requests left, runs out in about 20 minutes."], "one toast, the pool that refills within the minute left out");
+    assert.strictEqual(findAll(v.tree, role("alert")).length, 0, "and no outage banner");
+    assert.deepStrictEqual(Object.keys(JSON.parse(told.items["polytropos.fl-quota-notice:"])), ["groq::default"], "the pool told about is kept, per profile");
+    v = await slot("header-banner", low, keepTold);
+    assert.deepStrictEqual(toasts(v.tree), [], "once: not again after a reload");
+    v = await slot("header-banner", low, keepTold, "/sessions?profile=beta");
+    assert.strictEqual(toasts(v.tree).length, 1, "another profile is told too");
+    v = await slot("header-banner", { "GET /attention": { checked_at: H.NOW, items: [] } }, keepTold);
+    assert.strictEqual(v.env.asked("/status"), 0, "no quota item: no /status for the notice");
+    H.ok("header-banner: the quota notice, once per pool and profile");
   },
 };

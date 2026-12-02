@@ -3,6 +3,9 @@
 
 .poly-fl-note { margin: 8px 0 0; font-size: 0.8rem; }
 .poly-fl-links { margin: 12px 0 0; }
+/* the dismiss X of the getting-started card and of the outage banner */
+.poly-fl-close { flex: none; width: 26px; height: 26px; padding: 0; font: inherit; font-size: 1.1rem; line-height: 1; color: var(--poly-muted); background: none; border: 1px solid transparent; cursor: pointer; }
+.poly-fl-close:hover { color: var(--poly-text); border-color: var(--poly-line); }
 
 /* health: the state, its one fix, and the facts beside it */
 .poly-fl-state { display: flex; align-items: flex-start; gap: 10px; }
@@ -94,5 +97,6 @@
 .poly-fl-share .poly-bar { flex: 1; }
 .poly-fl-usage-body .poly-table-wrap { margin-top: 12px; }
 
-/* the service */
+/* the service; outside the view (the Overview, Hermes's Logs page) with its state on top */
+.poly-fl-service .poly-fl-state { margin-bottom: 10px; }
 .poly-fl-log { margin: 0; max-height: 240px; overflow: auto; padding: 8px 10px; font-family: var(--poly-mono); font-size: 0.74rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--poly-sunk); border: 1px solid var(--poly-line); }

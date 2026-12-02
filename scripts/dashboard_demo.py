@@ -259,9 +259,10 @@ def _vector(text: str) -> list[float]:
 
 
 # --- p2-freellmapi-ui
-# FreeLLMAPI's dashboard API (server/src/routes/auth.ts, settings.ts, keys.ts and health.ts), /v1/usage and its root
-# page, as far as the FreeLLMAPI view asks them, shaped like tests/fake_freellmapi.py. Sessions come the way the desktop
-# app hands them to a loopback caller. A key pasted into the key helper is never kept, logged or sent back.
+# FreeLLMAPI's dashboard API (server/src/routes/auth.ts, settings.ts, keys.ts, health.ts and analytics.ts's summary),
+# /v1/usage and its root page, as far as the FreeLLMAPI view asks them, shaped like tests/fake_freellmapi.py. Sessions
+# come the way the desktop app hands them to a loopback caller. A key pasted into the key helper is never kept, logged
+# or sent back.
 FL_UNIFIED = "freellmapi-" + "5eed" * 12  # db/index.ts's shape; Connect saves it in the sandbox's .env
 FL_PLATFORMS = {  # platform: (FreeLLMAPI's label, needs no key, kind); a part of FreeLLMAPI's list
     "groq": ("Groq", False, "chat"), "cerebras": ("Cerebras", False, "chat"),
@@ -381,6 +382,8 @@ class FlDashboard:
         if path == "/api/health" and method == "GET":
             return 200, {"platforms": [], "keys": [], "quotaStates": self.quota_states(), "degradation": None,
                          "keyStore": {"decryptable": True}}
+        if path == "/api/analytics/summary" and method == "GET":  # routes/analytics.ts; here every range is this month
+            return 200, {"totalRequests": sum(self.month.values()) + sum(self.si.used.values())}
         return None
 
     def _row(self, platform: str, label: str, *, keyless: bool) -> dict:

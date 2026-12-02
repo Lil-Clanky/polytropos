@@ -2171,7 +2171,8 @@ function Health(props) {
   const s = props.status;
   if (!s) return null;
   const fl = s.freellmapi || {}, g = s.guard || {}, ol = s.ollama || [];
-  const flState = !fl.running ? "bad" : !fl.healthy ? "warn" : "ok";
+  const hl = fl.health;  // the server's verdict, as in the attention list; null when its check failed
+  const flState = hl ? { fail: "bad", warn: "warn" }[hl.level] || "ok" : !fl.running ? "bad" : !fl.healthy ? "warn" : "ok";
   const olState = !ol.length ? "off" : ol.every(function (o) { return o.running; }) ? "ok" : "bad";
   const gState = g.allowed === true ? "ok" : g.allowed === false ? "warn" : "off";
   const mem = (s.memory || {}).provider, facts = (s.memory || {}).facts, mode = (s.router || {}).memory_mode;
@@ -2183,8 +2184,8 @@ function Health(props) {
     : { state: "off", line: "Router not found", detail: store || "built-in memory only" };
   return h("div", { className: "poly-health" },
     h(HealthTile, { icon: "cloud", state: flState, title: "FreeLLMAPI",
-      line: !fl.running ? "Not running" : fl.healthy ? "Healthy" + (fl.ready != null ? " · " + fl.ready + " providers ready" : "") : "Answers, but " + (fl.reason || "is not ready"),
-      detail: (fl.url || "") + (fl.version ? " · v" + fl.version : "") + (fl.key ? "" : " · no key in this profile") }),
+      line: hl && hl.state !== "healthy" ? hl.title : !fl.running ? "Not running" : fl.healthy ? "Healthy" + (fl.ready != null ? " · " + fl.ready + " providers ready" : "") : "Answers, but " + (fl.reason || "is not ready"),
+      detail: (fl.url || "") + (fl.version ? " · v" + fl.version : "") + (hl || fl.key ? "" : " · no key in this profile") }),
     h(HealthTile, { icon: "cpu", state: olState, title: "Ollama",
       line: !ol.length ? "No local upstream in the routes" : ol.map(function (o) { return o.running ? (o.loaded.length ? o.loaded.join(", ") + " loaded" : "Running, nothing loaded") : "Not running"; }).join("; "),
       detail: ol.map(function (o) { return o.url + (o.version ? " · v" + o.version : ""); }).join(" · ") }),
@@ -2818,9 +2819,10 @@ POLY.settingsSections.push({ id: "routes", label: "Routes", order: 10, Component
 // getting-started steps and the service are here; the providers and the key helper are in 59, quota and usage in 60.
 // Everything goes through plugin_api.py: the browser never talks to FreeLLMAPI and never holds a key.
 // docs/dev/freellmapi-ui.md is the contract.
-/* The getting-started steps (here), the provider checklist (59) and the quota outlook (60) reuse the wording and the
-   logic of FreeLLMAPI's own dashboard (client/src/components/getting-started.tsx, keys/provider-checklist-section.tsx,
-   keys/quota-outlook-section.tsx and keys/quota-balance.ts), not its markup. FreeLLMAPI's license:
+/* The getting-started steps (here), the provider checklist (59), the quota outlook (60) and the quota notice (74)
+   reuse the wording and the logic of FreeLLMAPI (client/src/components/getting-started.tsx,
+   keys/provider-checklist-section.tsx, keys/quota-outlook-section.tsx, keys/quota-balance.ts and
+   server/src/services/quota-forecast.ts), not its markup. FreeLLMAPI's license:
 
    MIT License
 
@@ -2918,12 +2920,27 @@ function FlAction(props) {
     onDone: FlReload });
 }
 
-/** A change in FreeLLMAPI shows at once: every FreeLLMAPI poll on the page asks again (the server forgot its cache). */
+/** A change in FreeLLMAPI shows at once: every FreeLLMAPI poll on the page asks again (the server forgot its cache).
+    The promise settles when all have answered. */
 function FlReload() {
-  ["/status", "/attention", "/actions", "/freellmapi/providers", "/freellmapi/quota", "/freellmapi/usage",
-    "/freellmapi/service", "/freellmapi/logs"].forEach(function (path) {
-    if (polls[path] && !polls[path].state.missing) refresh(path, true);
-  });
+  return Promise.all(["/status", "/attention", "/actions", "/freellmapi/providers", "/freellmapi/quota",
+    "/freellmapi/usage", "/freellmapi/service", "/freellmapi/logs"].map(function (path) {
+    return polls[path] && !polls[path].state.missing ? refresh(path, true) : null;
+  }));
+}
+
+/** A value this browser keeps per profile (Hermes keeps ?profile= in every address), in localStorage or
+    sessionStorage: read it with no value, write a value, clear it with null. Without that storage (a locked-down
+    browser) nothing is kept, and a dismissal lasts until the page reloads. */
+function FlKept(store, name, value) {
+  const key = name + ":" + (new URLSearchParams(location.search).get("profile") || "");
+  try {
+    const s = window[store];
+    if (!s) return null;
+    if (value === undefined) return s.getItem(key);
+    if (value === null) s.removeItem(key); else s.setItem(key, value);
+  } catch (e) { /* storage refused */ }
+  return null;
 }
 
 /** The health state, or what /status still says when the check failed (health: null) or the server is older. */
@@ -2996,9 +3013,45 @@ function FlHealthItems(props) {
   }));
 }
 
+/** The keys that fail now: enabled, and invalid, in error or never checked. */
+function FlFailing(providers) {
+  const out = [];
+  ((providers && providers.available && providers.providers) || []).forEach(function (x) {
+    (x.keys || []).forEach(function (k) {
+      if (k.enabled !== false && x.enabled !== false && ["healthy", "rate_limited"].indexOf(k.status) < 0) out.push(k);
+    });
+  });
+  return out;
+}
+
+/** Tests the failing keys, as each key's Test button does, then says the verdicts in one toast. */
+function FlTestKeys(props) {
+  const [busy, setBusy] = useState(false);
+  function run() {
+    setBusy(true);
+    Promise.all(props.keys.map(function (k) {
+      return FlSend("POST", "/freellmapi/keys/" + encodeURIComponent(k.id) + "/test")
+        .then(function (res) { return (res && res.status) || "error"; }, function () { return null; });
+    })).then(function (verdicts) {
+      const counts = {}, words = [];
+      verdicts.forEach(function (v) { counts[v] = (counts[v] || 0) + 1; });
+      Object.keys(counts).forEach(function (v) {
+        words.push(FlNum(counts[v]) + " " + (v === "null" ? "could not be tested" : FlKeyWord[v] || v));
+      });
+      setBusy(false);
+      notify("Tested " + plural(verdicts.length, "key") + ": " + words.join(", "), counts.healthy ? "success" : "error");
+      FlReload();
+    });
+  }
+  return h("div", { className: "poly-action" }, h(Button, { variant: "primary", onClick: run, disabled: busy, "aria-busy": busy },
+    busy ? "Testing…" : "Test the keys"));
+}
+
 function FlHealth(props) {
   const hl = props.health, fix = hl.fix, links = FlLinks(hl);
-  const keys = hl.state === "no_providers" || hl.state === "providers_failing";
+  const failing = hl.state === "providers_failing" ? FlFailing(props.providers) : [];
+  // without the key list (no dashboard session) the button opens the providers, where the sign-in is
+  const keys = hl.state === "no_providers" ? "Add a provider key" : hl.state === "providers_failing" && !failing.length ? "Show the providers" : null;
   return h(Card, { title: "Health", className: "poly-fl-health poly-fl-level-" + hl.level, label: "FreeLLMAPI health",
     extra: h("span", { className: "poly-inline" },
       props.version ? h(Badge, { tone: "plain" }, "FreeLLMAPI " + props.version) : null,
@@ -3010,8 +3063,8 @@ function FlHealth(props) {
         hl.detail ? h("p", { className: "poly-muted poly-fl-state-detail" }, hl.detail) : null)),
     fix && fix.action ? h(FlAction, { id: fix.action, label: fix.label, actions: props.actions }) : null,
     fix && fix.command ? h(CopyCommand, { command: fix.command }) : null,
-    keys ? h("div", { className: "poly-action" }, h(Button, { variant: "primary", onClick: props.onKeys },
-      hl.state === "no_providers" ? "Add a provider key" : "Test the keys")) : null,
+    failing.length ? h(FlTestKeys, { keys: failing }) : null,
+    keys ? h("div", { className: "poly-action" }, h(Button, { variant: "primary", onClick: props.onKeys }, keys)) : null,
     h(FlHealthItems, { health: hl, actions: props.actions, providers: props.providers }),
     links ? (links.away ? h(FlAway) : h("p", { className: "poly-fl-links" },
       h(FlOut, { href: links.dashboard, label: "Open FreeLLMAPI's dashboard (opens in a new tab)" }, "Open FreeLLMAPI's dashboard"))) : null);
@@ -3029,24 +3082,36 @@ function FlStep(props) {
     folded || !props.action ? null : h("div", { className: "poly-fl-step-action" }, props.action));
 }
 
-/** FreeLLMAPI's three steps to a first request (key, test, connect), with Polytropos's own Connect. It waits for real
-    answers, so a set-up install never flashes it, and it goes away once all three are done. */
+const FlStepsKey = "polytropos.fl-steps";  // "done" once set up or dismissed, per profile, as FreeLLMAPI's own flag
+
+/** FreeLLMAPI's three steps to a first request (key, test, connect), with Polytropos's own Connect. As FreeLLMAPI's
+    own checklist: it waits for real answers, so a set-up install never flashes it, and it is gone for good once
+    there are keys and FreeLLMAPI has served a request (in 30 days, by its own count, else this month's), or once
+    dismissed. While the request count is unknown it shows nothing. */
 function FlSteps(props) {
+  const [hidden, setHidden] = useState(function () { return FlKept("localStorage", FlStepsKey) === "done"; });
+  const s = usePoll(hidden ? null : "/freellmapi/setup", 60000);
   const p = props.providers.data, u = props.usage.data, hl = props.health;
-  if (!(p || props.providers.error) || !(u || props.usage.error)) return null;
+  const answered = !!(p || props.providers.error) && !!(u || props.usage.error) && !!(s.data || s.error);
+  const requests = s.data && s.data.available ? s.data.requests : u && u.available ? u.requests : null;
   const keys = [];
   ((p && p.available && p.providers) || []).forEach(function (x) { (x.keys || []).forEach(function (k) { keys.push(k); }); });
   const hasKeys = p && p.available ? p.providers.some(function (x) { return x.configured; })
     : hl.ready_upstreams > 0 || hl.ready_reason === "all_upstreams_rate_limited" || hl.ready_reason === "all_upstreams_unhealthy";
+  const complete = answered && hasKeys && requests > 0;
+  useEffect(function () { if (complete) { FlKept("localStorage", FlStepsKey, "done"); setHidden(true); } }, [complete]);
+  if (hidden || complete || !answered || typeof requests !== "number") return null;
   const onlyNoKey = keys.length > 0 && keys.every(function (k) { return k.keyless === true; });
-  const hasRequest = !!(u && u.available && u.requests > 0);
-  const connected = hl.unified_key === true;
-  if (hasKeys && hasRequest && connected) return null;
+  const hasRequest = requests > 0, connected = hl.unified_key === true;
   const done = [hasKeys, hasRequest, connected].filter(Boolean).length;
   const links = FlLinks(hl), playground = links && !links.away ? links.dashboard + "/playground" : null;
   const connectAbove = hl.fix && hl.fix.action === "freellmapi.connect";
+  function dismiss() { FlKept("localStorage", FlStepsKey, "done"); setHidden(true); }
   return h(Card, { title: "Getting started", className: "poly-fl-steps", label: "Getting started",
-    extra: h("span", { className: "poly-muted poly-fl-progress" }, FlNum(done) + " of " + FlNum(3)) },
+    extra: h("span", { className: "poly-inline" },
+      h("span", { className: "poly-muted poly-fl-progress" }, FlNum(done) + " of " + FlNum(3)),
+      h("button", { type: "button", className: "poly-fl-close", "aria-label": "Dismiss", title: "Dismiss", onClick: dismiss },
+        h("span", { "aria-hidden": "true" }, "×"))) },
     h("p", { className: "poly-muted poly-fl-sub" }, "Three steps to route your first request."),
     h("ol", { className: "poly-fl-step-list" },
       h(FlStep, { index: 1, done: hasKeys, keepOpen: onlyNoKey,
@@ -3074,18 +3139,21 @@ function FlLog(props) {
   return h("pre", { ref: pre, className: "poly-fl-log", tabIndex: 0, "aria-label": "FreeLLMAPI's last " + plural(lines.length, "log line") }, lines.join("\n"));
 }
 
+/** How FreeLLMAPI runs, its last log lines, and Start or Restart. `standalone` (outside the view: the Overview and
+    Hermes's Logs page) adds the state and a link to the view; `fixShown: false` says that no Health card or attention
+    list on the page offers the state's fix, so this card does. */
 function FlService(props) {
   const s = usePoll("/freellmapi/service", 30000), logs = usePoll("/freellmapi/logs", 30000);
-  const hl = props.health, d = s.data;
+  const hl = props.health, d = s.data, title = props.standalone ? "FreeLLMAPI service" : "Service";
   if (!d) {
-    return h(Card, { title: "Service" }, s.error ? h(ErrorState, { error: s.error, title: "Could not read the service", onRetry: s.reload })
+    return h(Card, { title: title }, s.error ? h(ErrorState, { error: s.error, title: "Could not read the service", onRetry: s.reload })
       : h(Skeleton, { lines: 3, label: "Reading the service" }));
   }
   const m = d.managed, w = d.windows, down = ["not_running", "not_installed", "port_moved"].indexOf(hl.state) >= 0;
   // Polytropos starts the service it runs and the desktop app; one it only found runs the way it was installed
   const want = hl.state === "not_running" && (d.kind === "managed" || d.kind === "desktop") ? "freellmapi.start"
     : !down && d.kind === "managed" ? "freellmapi.restart" : null;
-  const shown = hl.fix && hl.fix.action;  // the Health card already offers it: one button per action on the page
+  const shown = props.fixShown === false ? null : hl.fix && hl.fix.action;  // one button per action on the page
   const login = w && w.login_start;
   const release = m ? (m.tag || "unknown") + (m.pinned ? ", pinned " + m.pinned : "") + (m.update ? ". Update it under Health." : "")
     : props.version || "unknown";
@@ -3099,7 +3167,10 @@ function FlService(props) {
     m && m.account ? ["Dashboard account", m.account.email + ", password in " + m.account.password_file] : null,
   ].filter(Boolean);
   const l = logs.data;
-  return h(Card, { title: "Service", className: "poly-fl-service", label: "FreeLLMAPI service" },
+  return h(Card, { title: title, className: "poly-fl-service", label: "FreeLLMAPI service",
+    extra: props.standalone ? h(ViewLink, { view: "freellmapi" }, "Open FreeLLMAPI in Polytropos ", h(Icon, { name: "arrow" })) : null },
+    props.standalone ? h("div", { className: "poly-fl-state", role: "status" }, h(StatusDot, { state: FlDot[hl.level] }),
+      h("div", { className: "poly-fl-state-text" }, h("p", { className: "poly-fl-state-title" }, hl.title))) : null,
     h(KeyValue, { items: rows }),
     want && want !== shown ? h(FlAction, { id: want, label: want === "freellmapi.start" ? "Start FreeLLMAPI" : "Restart FreeLLMAPI",
       variant: "outline", actions: props.actions }) : null,
@@ -3199,16 +3270,34 @@ function FlToggle(props) {
       confirmLabel: "Turn on", cancelLabel: "Cancel", onConfirm: function () { run(true); }, onCancel: function () { setAsking(false); } }));
 }
 
+const FlFocusable = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+/** The panel's keys: Escape closes it, unless it comes from a question inside it (its Cancel answers that), and Tab
+    stays inside it. */
+function FlPanelKey(e, box, onClose) {
+  const asked = e.target && e.target.closest && e.target.closest(".poly-ask, [role='alertdialog']");
+  if (e.key === "Escape" && !asked) { e.stopPropagation(); onClose(); return; }
+  if (e.key !== "Tab" || !box || !box.querySelectorAll) return;
+  const items = Array.prototype.slice.call(box.querySelectorAll(FlFocusable));
+  const first = items[0], last = items[items.length - 1], at = document.activeElement;
+  if (!items.length) e.preventDefault();
+  else if (e.shiftKey && (at === first || at === box)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+}
+
 /** Hermes's dialog when this Hermes hands it to plugins (read at render time), else a panel in the page with the same
-    props: open, title, description, footer, onClose. Both close on Escape; the panel takes the focus and gives it
-    back. */
+    props: open, title, description, footer, onClose. Both close on Escape; the panel keeps Tab inside, takes the
+    focus and gives it back, to the providers when its opener is gone. */
 function FlDialog(props) {
   const panel = useRef(null);
   useEffect(function () {
     if (!props.open || C.Dialog || !panel.current) return undefined;
     const before = document.activeElement;
     if (panel.current.focus) panel.current.focus();
-    return function () { if (before && before.focus) before.focus(); };
+    return function () {
+      const back = before && before.isConnected ? before : document.getElementById && document.getElementById("poly-fl-providers");
+      if (back && back.focus) back.focus();
+    };
   }, [props.open]);
   if (!props.open) return null;
   const body = h("div", { className: "poly-fl-dialog-body" }, props.children);
@@ -3222,8 +3311,7 @@ function FlDialog(props) {
           h(Footer, { className: "poly-fl-dialog-foot" }, props.footer))));
   }
   return h("div", { ref: panel, className: "poly-fl-panel", role: "dialog", "aria-labelledby": "poly-fl-dialog-title",
-    "aria-describedby": "poly-fl-dialog-desc", tabIndex: -1,
-    onKeyDown: function (e) { if (e.key === "Escape") { e.stopPropagation(); props.onClose(); } } },
+    "aria-describedby": "poly-fl-dialog-desc", tabIndex: -1, onKeyDown: function (e) { FlPanelKey(e, panel.current, props.onClose); } },
     h("div", { className: "poly-fl-dialog-head" },
       h("h3", { id: "poly-fl-dialog-title", className: "poly-fl-dialog-title" }, props.title),
       h("p", { id: "poly-fl-dialog-desc", className: "poly-muted" }, props.description)),
@@ -3283,10 +3371,18 @@ function FlKeyDialog(props) {
   const [busy, setBusy] = useState(null);  // "add", "added" (testing the new key) or "test:<id>"
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [asking, setAsking] = useState(false);  // the privacy question before a no-key use
+  const pr = x.privacy, risky = !!(pr && (pr.logs || pr.trains || pr.human_review));
   function add(e) {
     if (e && e.preventDefault) e.preventDefault();
-    const typed = key.trim(), name = label.trim();
+    const typed = key.trim();
     if (busy || (!typed && !x.keyless)) return;
+    if (!typed && risky) setAsking(true);  // as the switch: turning on a provider that logs prompts asks first
+    else send(typed);
+  }
+  function send(typed) {
+    const name = label.trim();
+    setAsking(false);
     setKey("");  // the key leaves the field as it is sent
     setBusy("add");
     setError(null);
@@ -3355,6 +3451,8 @@ function FlKeyDialog(props) {
       h("div", { className: "poly-fl-form-row" },
         h(Button, { type: "submit", variant: "primary", disabled: !!busy || (!key.trim() && !x.keyless), "aria-busy": busy === "add" || busy === "added" },
           busy === "add" ? "Adding…" : busy === "added" ? "Testing…" : !key.trim() && x.keyless ? "Use without a key" : "Add key"))) : null,
+    h(ConfirmDialog, { open: asking, title: "Use " + x.name + " without a key?", description: pr ? pr.note : "",
+      confirmLabel: "Use without a key", cancelLabel: "Cancel", onConfirm: function () { send(""); }, onCancel: function () { setAsking(false); } }),
     notice ? h("p", { className: "poly-notes poly-notes-calm poly-fl-notice", role: "status" }, notice) : null,
     error ? h("p", { className: "poly-action-error", role: "alert" }, error) : null);
 }
@@ -3447,16 +3545,18 @@ function FlProviders(props) {
 }
 
 // --- src/60-freellmapi-ui-quota.js
-// --- FreeLLMAPI's quota outlook and this month's usage (freellmapi-ui). The outlook reuses FreeLLMAPI's wording and
-// its low-balance rule (MIT, notice in 58-freellmapi-ui-view.js). A balance FreeLLMAPI did not report stays
-// "unknown", never 0.
+// --- FreeLLMAPI's quota outlook and this month's usage (freellmapi-ui). The outlook reuses FreeLLMAPI's wording, its
+// low-balance threshold (server/src/services/quota-forecast.ts) and its rule for which balances to rate
+// (client/src/components/keys/quota-balance.ts); MIT, notice in 58-freellmapi-ui-view.js. A balance FreeLLMAPI did
+// not report stays "unknown", never 0.
 
 const FlUnits = { requests: "requests", tokens: "tokens", credits: "credits", neurons: "neurons" };
 const FlWindows = { fixed_calendar: "resets on a fixed schedule", rolling_window: "rolling window",
   token_bucket: "refills steadily", provider_reported: "reset time from the provider" };
+const FlHour = 3600e3;  // quota-balance.ts's BALANCE_MIN_WINDOW_MS: a balance that refills sooner is not rated
 
-/** FreeLLMAPI's low-balance rule (quota-balance.ts): under 10 % left, or 20 or fewer left of a limit of 200 or more.
-    A pool of the forecast brings FreeLLMAPI's own verdict; token, credit and Neuron pools get the rule here. */
+/** FreeLLMAPI's low-balance threshold (quota-forecast.ts): under 10 % left, or 20 or fewer left of a limit of 200 or
+    more. A pool of the forecast brings FreeLLMAPI's own verdict; token, credit and Neuron pools get the rule here. */
 function FlLow(p, threshold) {
   if (typeof p.low_balance === "boolean") return p.low_balance;
   if (typeof p.remaining !== "number" || typeof p.limit !== "number" || p.limit <= 0) return false;
@@ -3465,9 +3565,17 @@ function FlLow(p, threshold) {
   return p.remaining / p.limit < share || (p.limit >= big && p.remaining <= few);
 }
 
-/** A pool's state, worst first, in FreeLLMAPI's words. */
+/** Whether a pool refills within the hour: a token bucket, or a window whose reset is that close (quota-balance.ts).
+    A per-minute window would otherwise flash low on every burst. */
+function FlRefillsSoon(p) {
+  return p.window === "token_bucket" || (!!p.reset_at && Date.parse(p.reset_at) - Date.now() < FlHour);
+}
+
+/** A pool's state, worst first, in FreeLLMAPI's words. Only rank 0 to 2 needs attention. An empty pool without a
+    reset time may have reset already (the server drops a reset that passed): its balance is old, not exhausted. */
 function FlPoolState(p, threshold) {
-  if (p.remaining <= 0) return { rank: 0, tone: "bad", word: "Already exhausted" };
+  if (FlRefillsSoon(p)) return { rank: 3, tone: "plain", word: "Refills within the hour" };
+  if (p.remaining <= 0) return p.reset_at ? { rank: 0, tone: "bad", word: "Already exhausted" } : { rank: 3, tone: "plain", word: "Needs fresh data", stale: true };
   if (FlLow(p, threshold)) return { rank: 1, tone: "warn", word: "Low balance" };
   if (p.runs_out_soon) return { rank: 2, tone: "warn", word: "Running low soon" };
   return { rank: 3, tone: "ok", word: "Within quota" };
@@ -3489,17 +3597,17 @@ function FlPoolName(p) {
 }
 
 /** When the pool may run dry, in FreeLLMAPI's words. Only pools of the forecast have a rate. */
-function FlRunsOut(p) {
-  if (p.remaining <= 0) return "Already exhausted";
+function FlRunsOut(p, st) {
+  if (st.rank === 0) return "Already exhausted";
   if (p.estimated_exhaustion_at) return FlIn(p.estimated_exhaustion_at) + " (" + FlWhen(p.estimated_exhaustion_at) + ")";
   if (p.rate_per_min > 0 && p.reset_at) return "Not before reset";
   return "Not enough data";
 }
 
 function FlPool(props) {
-  const p = props.pool, st = props.state, unit = FlUnits[p.metric] || "units";
-  const left = typeof p.limit === "number" ? FlNum(p.remaining) + " of " + FlNum(p.limit) + " " + unit + " left"
-    : FlNum(p.remaining) + " " + unit + " left, limit unknown";
+  const p = props.pool, st = props.state, unit = FlUnits[p.metric] || "units", said = st.stale ? " last reported" : " left";
+  const left = typeof p.limit === "number" ? FlNum(p.remaining) + " of " + FlNum(p.limit) + " " + unit + said
+    : FlNum(p.remaining) + " " + unit + said + ", limit unknown";
   const share = typeof p.limit === "number" && p.limit > 0 ? Math.max(0, Math.min(100, (100 * p.remaining) / p.limit)) : null;
   return h("li", { className: "poly-fl-pool poly-fl-pool-" + st.tone },
     h("div", { className: "poly-fl-pool-head" },
@@ -3510,9 +3618,10 @@ function FlPool(props) {
     h(KeyValue, { items: [
       ["Remaining", left],
       p.source === "forecast" ? ["Recent rate", typeof p.rate_per_min === "number" ? FlNum(Math.round(p.rate_per_min * 10) / 10) + " req/min" : "Not enough data"] : ["", null],
-      p.source === "forecast" ? ["May run out", FlRunsOut(p)] : ["", null],
+      p.source === "forecast" ? ["May run out", FlRunsOut(p, st)] : ["", null],
       ["Reset", p.reset_at ? FlIn(p.reset_at) + " (" + FlWhen(p.reset_at) + ")" : "Not reported"],
-    ] }));
+    ] }),
+    st.stale ? h("p", { className: "poly-muted poly-fl-note" }, "This balance is old or its window has expired. A fresh provider reading is needed.") : null);
 }
 
 /** Why the token, credit and Neuron pools are missing, when they are. */
@@ -3538,6 +3647,10 @@ function FlQuota() {
   const requestPools = pools.filter(function (p) { return p.source === "forecast"; });
   const forecasts = requestPools.filter(function (p) { return typeof p.rate_per_min === "number"; }).length;
   const limited = (d.providers || []).filter(function (p) { return p.status === "rate_limited"; });
+  const counts = d.counts || {}, states = ["healthy", "rate_limited", "invalid", "unknown"].filter(function (k) { return counts[k] > 0; });
+  // the tightest request pool of each provider, as FreeLLMAPI's /v1/providers reports it
+  const shares = (d.providers || []).filter(function (p) { return typeof p.requests_remaining_pct === "number"; })
+    .sort(function (a, b) { return a.requests_remaining_pct - b.requests_remaining_pct; });
   const t = d.threshold || {};
   return card(h("div", { className: "poly-fl-quota-body" },
     pools.length ? h("p", { className: "poly-fl-outlook" + (needy ? " poly-fl-outlook-warn" : ""), role: "status" },
@@ -3545,6 +3658,10 @@ function FlQuota() {
         : forecasts ? "No forecast warnings. Pools with insufficient data may still be limited."
           : "Forecast unavailable. More recent traffic or reliable quota readings are needed.") : null,
     requestPools.length ? h("p", { className: "poly-muted poly-fl-note" }, "Forecasts available for " + FlNum(forecasts) + " of " + FlNum(requestPools.length) + " pools.") : null,
+    states.length ? h("p", { className: "poly-muted poly-fl-note" }, "Providers: " + states.map(function (k) { return FlNum(counts[k]) + " " + FlKeyWord[k]; }).join(", ") + ".") : null,
+    shares.length ? h("p", { className: "poly-muted poly-fl-note" }, "Requests left per provider: " + shares.map(function (p) {
+      return p.name + " " + FlNum(Math.round(p.requests_remaining_pct)) + "%";
+    }).join(", ") + ".") : null,
     rated.length ? h("ul", { className: "poly-fl-pools" }, rated.map(function (r) {
       return h(FlPool, { key: r.pool.source + ":" + r.pool.pool + ":" + r.pool.metric, pool: r.pool, state: r.state });
     })) : null,
@@ -3566,7 +3683,8 @@ function FlQuota() {
       FlMorePools[d.more_pools] || "Token, credit and Neuron pools are not shown: FreeLLMAPI's dashboard did not answer.") : null,
     known.length ? h("p", { className: "poly-muted poly-fl-note" }, "Low balance: under " +
       FlNum(Math.round((typeof t.pct === "number" ? t.pct : 0.1) * 100)) + "% left, or " + FlNum(typeof t.absolute === "number" ? t.absolute : 20) +
-      " or fewer left of a limit of " + FlNum(typeof t.absolute_min_limit === "number" ? t.absolute_min_limit : 200) + " or more.") : null),
+      " or fewer left of a limit of " + FlNum(typeof t.absolute_min_limit === "number" ? t.absolute_min_limit : 200) + " or more." +
+      " A balance that refills within the hour is not rated.") : null),
     d.generated_at ? h("span", { className: "poly-muted" }, "As of " + FlWhen(d.generated_at)) : null);
 }
 
@@ -3731,8 +3849,14 @@ function FlEnvCard() {
   const st = usePoll("/status", 30000), fl = st.data && st.data.freellmapi;
   const shown = fl ? FlKeyState(fl) : null;
   const actions = FlUseActions(!(shown && shown.connect));
+  const [checking, setChecking] = useState(false);
   if (!st.data && !st.error) return null;  // as Hermes's own cards: nothing until there is something to say
   const fix = fl && fl.health && fl.health.fix;
+  function again() {  // a fresh check: the server forgets its cached one first (an older server has no such route)
+    setChecking(true);
+    FlSend("POST", "/freellmapi/check").catch(function () { return null; })
+      .then(function () { return st.reload(); }).then(function () { setChecking(false); });
+  }
   return h("div", { className: "poly poly-slot" }, h(Card, { title: "FreeLLMAPI key", className: "poly-fl-env", label: "FreeLLMAPI key",
     extra: shown ? h(Badge, { tone: shown.dot === "off" ? "plain" : shown.dot }, shown.word) : null },
     h("p", { className: "poly-muted" }, "FREELLMAPI_API_KEY is FreeLLMAPI's unified key. The Polytropos router uses it for the free cloud models, the classifier, quota and usage. Connect fetches it from FreeLLMAPI and saves it in this profile, so there is nothing to copy. Provider keys, such as Groq's or Google's, go into FreeLLMAPI on Polytropos's FreeLLMAPI page, not here."),
@@ -3740,33 +3864,23 @@ function FlEnvCard() {
     shown ? h("div", { className: "poly-fl-env-state", role: "status" }, h(StatusDot, { state: shown.dot }), h("span", null, shown.text)) : null,
     shown ? h("div", { className: "poly-fl-env-actions" },
       shown.connect ? h(FlAction, { id: "freellmapi.connect", label: fix && fix.action === "freellmapi.connect" ? fix.label : "Connect", actions: actions }) : null,
-      h(Button, { variant: shown.connect ? "ghost" : "outline", onClick: st.reload }, "Check again"),
+      h(Button, { variant: shown.connect ? "ghost" : "outline", onClick: again, disabled: checking, "aria-busy": checking },
+        checking ? "Checking…" : "Check again"),
       h(ViewLink, { view: "freellmapi" }, "Open FreeLLMAPI in Polytropos ", h(Icon, { name: "arrow" }))) : null));
 }
 
 POLY.slots.push({ slot: "env:top", Component: FlEnvCard });
 
 // --- src/74-freellmapi-ui-banner.js
-// --- the banner above Hermes's pages (slot header-banner) while cloud turns cannot run through FreeLLMAPI, red when
-// the memory guard has paused local turns as well (freellmapi-ui) [112]. MemoryPressureBanner's look and rule: one
-// line, dismissed for this outage only, and never there when all is well. It reads the attention list the sidebar dot
-// already polls, and /status (for the guard) only during an outage.
+// --- the header-banner slot above Hermes's pages (freellmapi-ui). The banner [112]: one line while cloud turns
+// cannot run through FreeLLMAPI, red when the memory guard has paused local turns as well; MemoryPressureBanner's
+// look and rule: dismissed for this outage only, and never there when all is well. The quota notice [178]: one toast
+// when a pool runs low or may run out within the hour. Both read the attention list the sidebar dot already polls,
+// and /status only while there is something to say.
 
 const FlOutages = ["not_installed", "not_running", "port_moved", "unhealthy", "no_key", "key_refused", "no_providers",
   "providers_failing", "providers_limited"];  // the health states in which cloud turns fail
-const FlBannerKey = "polytropos.fl-banner";
-
-/** The dismissed outage in sessionStorage: read with no value, write a value, clear with null. Without storage (a
-    locked-down browser) a dismissal lasts until the page reloads. */
-function FlDismissed(value) {
-  try {
-    const store = window.sessionStorage;
-    if (!store) return null;
-    if (value === undefined) return store.getItem(FlBannerKey);
-    if (value === null) store.removeItem(FlBannerKey); else store.setItem(FlBannerKey, value);
-  } catch (e) { /* storage refused */ }
-  return null;
-}
+const FlBannerKey = "polytropos.fl-banner";  // the dismissed outage, in sessionStorage, per profile
 
 /** The outage: { id, level, title }, from the attention list, else from /status on a server without that list. */
 function FlOutageOf(att, status) {
@@ -3787,9 +3901,9 @@ function FlBanner() {
   const known = att.supported ? att.loaded : !!st.data;
   const g = st.data && st.data.guard, paused = !!outage && !!g && g.allowed === false;
   const episode = outage ? outage.id + (paused ? ":paused" : "") : null;
-  const [hidden, setHidden] = useState(function () { return FlDismissed(); });
+  const [hidden, setHidden] = useState(function () { return FlKept("sessionStorage", FlBannerKey); });
   useEffect(function () {
-    if (known && !outage && hidden) { FlDismissed(null); setHidden(null); }  // over: the next outage shows again
+    if (known && !outage && hidden) { FlKept("sessionStorage", FlBannerKey, null); setHidden(null); }  // over: the next outage shows again
   }, [known, episode, hidden]);
   if (!outage || hidden === episode) return null;
   const red = paused || outage.level === "fail";
@@ -3799,11 +3913,94 @@ function FlBanner() {
       h("strong", null, outage.title + ". "),
       paused ? "Local turns are paused too" + (g.reason ? " (" + g.reason + ")" : "") + ", so nothing can answer now. " : "Cloud turns fail for now. ",
       h(ViewLink, { view: "freellmapi" }, "Open FreeLLMAPI")),
-    h("button", { type: "button", className: "poly-fl-banner-close", "aria-label": "Dismiss for this session", title: "Dismiss for this session",
-      onClick: function () { FlDismissed(episode); setHidden(episode); } }, h("span", { "aria-hidden": "true" }, "×")));
+    h("button", { type: "button", className: "poly-fl-close", "aria-label": "Dismiss for this session", title: "Dismiss for this session",
+      onClick: function () { FlKept("sessionStorage", FlBannerKey, episode); setHidden(episode); } }, h("span", { "aria-hidden": "true" }, "×")));
 }
 
-POLY.slots.push({ slot: "header-banner", Component: FlBanner });
+const FlNoticeKey = "polytropos.fl-quota-notice";  // { pool: when it was told }, in localStorage, per profile
+const FlNoticeGap = 6 * FlHour;  // a pool told about stays quiet this long, also when it recovers in between
+const FlNoticed = {};  // this page's copy, which also holds when the browser keeps no storage
+
+/** The pools to tell about, from /status: the server's low pools (low, or running out within the hour), except one
+    that refills within the hour and an empty one whose reset may have passed, as the outlook rates them. */
+function FlNoticePools(status) {
+  const hl = status && status.freellmapi && status.freellmapi.health;
+  return ((hl && hl.low_pools) || []).filter(function (p) {
+    return p && typeof p.pool === "string" && !FlRefillsSoon(p) && !(typeof p.remaining === "number" && p.remaining <= 0 && !p.reset_at);
+  });
+}
+
+/** One sentence for one or more pools: "Groq runs low on free quota: 800 requests left, runs out in about 20 minutes." */
+function FlNoticeText(pools) {
+  const parts = pools.map(function (p) {
+    const left = typeof p.remaining === "number" ? FlNum(p.remaining) + " " + (FlUnits[p.metric] || "units") + " left" : null;
+    const soon = typeof p.minutes_left === "number" ? "runs out in about " + plural(p.minutes_left, "minute") : null;
+    return { name: p.name || p.platform, what: [left, soon].filter(Boolean).join(", ") };
+  });
+  if (parts.length === 1) return parts[0].name + " runs low on free quota" + (parts[0].what ? ": " + parts[0].what : "") + ".";
+  return "Free quota runs low: " + parts.map(function (x) { return x.name + (x.what ? " (" + x.what + ")" : ""); }).join(", ") + ".";
+}
+
+/** A toast once per pool and episode, on whatever page is open. It has its own toast, so it shows outside the tab. */
+function FlQuotaNotice() {
+  const t = useToast();
+  const att = useAttention();
+  const flagged = att.items.some(function (i) { return /^freellmapi\.quota\./.test(String(i.id)); });
+  const st = usePoll(flagged || !att.supported ? "/status" : null, 60000);
+  const known = att.supported ? att.loaded && (!flagged || !!st.data) : !!st.data;
+  const pools = known && (flagged || !att.supported) ? FlNoticePools(st.data) : [];
+  const ids = pools.map(function (p) { return p.pool; }).join("\n");
+  useEffect(function () {
+    if (!known) return;
+    try { Object.assign(FlNoticed, JSON.parse(FlKept("localStorage", FlNoticeKey) || "{}")); } catch (e) { /* not ours */ }
+    const now = Date.now(), fresh = pools.filter(function (p) { return !FlNoticed[p.pool]; });
+    fresh.forEach(function (p) { FlNoticed[p.pool] = now; });
+    Object.keys(FlNoticed).forEach(function (id) {  // recovered and quiet long enough: its next episode is told again
+      if (!pools.some(function (p) { return p.pool === id; }) && !(now - FlNoticed[id] < FlNoticeGap)) delete FlNoticed[id];
+    });
+    FlKept("localStorage", FlNoticeKey, JSON.stringify(FlNoticed));
+    if (fresh.length) t.showToast(FlNoticeText(fresh), "error");
+  }, [known, ids]);
+  if (C.Toast) return h(C.Toast, { toast: t.toast });
+  return t.toast ? h("div", { className: "poly" }, h("div", { className: "poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message)) : null;
+}
+
+/** The slot: the outage line, and the quota notice's toast. */
+function FlHeaderBanner() {
+  return [h(FlBanner, { key: "outage" }), h(FlQuotaNotice, { key: "quota" })];
+}
+
+POLY.slots.push({ slot: "header-banner", Component: FlHeaderBanner });
+
+// --- src/75-freellmapi-ui-logs.js
+// --- FreeLLMAPI's service card where people look when something broke (freellmapi-ui) [119]: on Hermes's Logs page
+// (slot logs:top), and on the Overview while FreeLLMAPI is down or unhealthy. How it runs, its last log lines, and
+// Start or Restart; on Windows, the desktop app instead of a log. The card itself is FlService (58).
+
+const FlBroken = ["not_running", "unhealthy"];  // the states its log explains
+
+/** The card on Hermes's Logs page. Nothing until /status answers, as Hermes's own cards. */
+function FlLogsCard() {
+  const st = usePoll("/status", 30000), fl = st.data && st.data.freellmapi;
+  const actions = FlUseActions(!fl);
+  if (!fl) return null;
+  return h("div", { className: "poly poly-slot" },
+    h(FlService, { health: FlHealthOf(fl), version: fl.version, actions: actions, standalone: true, fixShown: false }));
+}
+
+/** The same card on the Overview, under the tiles, while FreeLLMAPI is down or unhealthy, so its log says why. */
+function FlOverviewService(props) {
+  const att = useAttention();
+  const fl = props.status && props.status.freellmapi, health = fl ? FlHealthOf(fl) : null;
+  const broken = !!health && FlBroken.indexOf(health.state) >= 0;
+  const actions = FlUseActions(!broken);
+  if (!broken) return null;
+  // the attention list above offers the state's fix; on a server without that list this card does
+  return h(FlService, { health: health, version: fl.version, actions: actions, standalone: true, fixShown: att.supported });
+}
+
+POLY.slots.push({ slot: "logs:top", Component: FlLogsCard });
+POLY.overviewCards.push({ id: "freellmapi-service", order: 25, Component: FlOverviewService });
 
 // --- src/99-main.js
 // --- registration: the page and every registered slot, each inside an error boundary

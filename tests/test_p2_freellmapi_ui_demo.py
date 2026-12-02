@@ -8,6 +8,7 @@ import pytest
 import dashboard_demo as demo
 from polytropos import board
 from polytropos import freellmapi_api as fl
+from polytropos import freellmapi_ui as fl_ui
 
 PASTED = "sk-" + "pasted" * 6  # what someone types into the key helper
 KEY = "sandbox-fake-key"  # the demo profile's FREELLMAPI_API_KEY
@@ -62,6 +63,13 @@ def test_the_view_reads_providers_quota_usage_and_the_key_from_the_stand_in(stan
     assert fl.api("GET", base, "/api/settings/version") == (200, {"version": "0.16.36"})
     with board._opener().open(f"{base}/", timeout=5) as page:  # the view links to FreeLLMAPI's own dashboard
         assert page.status == 200 and page.headers["Content-Type"] == "text/html"
+
+
+def test_the_checklist_reads_the_request_count_through_the_session(stand_in):
+    stand_ins, base = stand_in
+    counted = fl_ui.setup(base)
+    assert counted["available"] and counted["session"] == "ok"
+    assert counted["requests"] == sum(stand_ins.fl.month.values()) + sum(stand_ins.used.values()) > 0
 
 
 def test_a_pasted_key_is_used_once_and_never_kept_or_sent_back(stand_in):

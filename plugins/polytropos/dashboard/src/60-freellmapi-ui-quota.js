@@ -1,13 +1,15 @@
-// --- FreeLLMAPI's quota outlook and this month's usage (freellmapi-ui). The outlook reuses FreeLLMAPI's wording and
-// its low-balance rule (MIT, notice in 58-freellmapi-ui-view.js). A balance FreeLLMAPI did not report stays
-// "unknown", never 0.
+// --- FreeLLMAPI's quota outlook and this month's usage (freellmapi-ui). The outlook reuses FreeLLMAPI's wording, its
+// low-balance threshold (server/src/services/quota-forecast.ts) and its rule for which balances to rate
+// (client/src/components/keys/quota-balance.ts); MIT, notice in 58-freellmapi-ui-view.js. A balance FreeLLMAPI did
+// not report stays "unknown", never 0.
 
 const FlUnits = { requests: "requests", tokens: "tokens", credits: "credits", neurons: "neurons" };
 const FlWindows = { fixed_calendar: "resets on a fixed schedule", rolling_window: "rolling window",
   token_bucket: "refills steadily", provider_reported: "reset time from the provider" };
+const FlHour = 3600e3;  // quota-balance.ts's BALANCE_MIN_WINDOW_MS: a balance that refills sooner is not rated
 
-/** FreeLLMAPI's low-balance rule (quota-balance.ts): under 10 % left, or 20 or fewer left of a limit of 200 or more.
-    A pool of the forecast brings FreeLLMAPI's own verdict; token, credit and Neuron pools get the rule here. */
+/** FreeLLMAPI's low-balance threshold (quota-forecast.ts): under 10 % left, or 20 or fewer left of a limit of 200 or
+    more. A pool of the forecast brings FreeLLMAPI's own verdict; token, credit and Neuron pools get the rule here. */
 function FlLow(p, threshold) {
   if (typeof p.low_balance === "boolean") return p.low_balance;
   if (typeof p.remaining !== "number" || typeof p.limit !== "number" || p.limit <= 0) return false;
@@ -16,9 +18,17 @@ function FlLow(p, threshold) {
   return p.remaining / p.limit < share || (p.limit >= big && p.remaining <= few);
 }
 
-/** A pool's state, worst first, in FreeLLMAPI's words. */
+/** Whether a pool refills within the hour: a token bucket, or a window whose reset is that close (quota-balance.ts).
+    A per-minute window would otherwise flash low on every burst. */
+function FlRefillsSoon(p) {
+  return p.window === "token_bucket" || (!!p.reset_at && Date.parse(p.reset_at) - Date.now() < FlHour);
+}
+
+/** A pool's state, worst first, in FreeLLMAPI's words. Only rank 0 to 2 needs attention. An empty pool without a
+    reset time may have reset already (the server drops a reset that passed): its balance is old, not exhausted. */
 function FlPoolState(p, threshold) {
-  if (p.remaining <= 0) return { rank: 0, tone: "bad", word: "Already exhausted" };
+  if (FlRefillsSoon(p)) return { rank: 3, tone: "plain", word: "Refills within the hour" };
+  if (p.remaining <= 0) return p.reset_at ? { rank: 0, tone: "bad", word: "Already exhausted" } : { rank: 3, tone: "plain", word: "Needs fresh data", stale: true };
   if (FlLow(p, threshold)) return { rank: 1, tone: "warn", word: "Low balance" };
   if (p.runs_out_soon) return { rank: 2, tone: "warn", word: "Running low soon" };
   return { rank: 3, tone: "ok", word: "Within quota" };
@@ -40,17 +50,17 @@ function FlPoolName(p) {
 }
 
 /** When the pool may run dry, in FreeLLMAPI's words. Only pools of the forecast have a rate. */
-function FlRunsOut(p) {
-  if (p.remaining <= 0) return "Already exhausted";
+function FlRunsOut(p, st) {
+  if (st.rank === 0) return "Already exhausted";
   if (p.estimated_exhaustion_at) return FlIn(p.estimated_exhaustion_at) + " (" + FlWhen(p.estimated_exhaustion_at) + ")";
   if (p.rate_per_min > 0 && p.reset_at) return "Not before reset";
   return "Not enough data";
 }
 
 function FlPool(props) {
-  const p = props.pool, st = props.state, unit = FlUnits[p.metric] || "units";
-  const left = typeof p.limit === "number" ? FlNum(p.remaining) + " of " + FlNum(p.limit) + " " + unit + " left"
-    : FlNum(p.remaining) + " " + unit + " left, limit unknown";
+  const p = props.pool, st = props.state, unit = FlUnits[p.metric] || "units", said = st.stale ? " last reported" : " left";
+  const left = typeof p.limit === "number" ? FlNum(p.remaining) + " of " + FlNum(p.limit) + " " + unit + said
+    : FlNum(p.remaining) + " " + unit + said + ", limit unknown";
   const share = typeof p.limit === "number" && p.limit > 0 ? Math.max(0, Math.min(100, (100 * p.remaining) / p.limit)) : null;
   return h("li", { className: "poly-fl-pool poly-fl-pool-" + st.tone },
     h("div", { className: "poly-fl-pool-head" },
@@ -61,9 +71,10 @@ function FlPool(props) {
     h(KeyValue, { items: [
       ["Remaining", left],
       p.source === "forecast" ? ["Recent rate", typeof p.rate_per_min === "number" ? FlNum(Math.round(p.rate_per_min * 10) / 10) + " req/min" : "Not enough data"] : ["", null],
-      p.source === "forecast" ? ["May run out", FlRunsOut(p)] : ["", null],
+      p.source === "forecast" ? ["May run out", FlRunsOut(p, st)] : ["", null],
       ["Reset", p.reset_at ? FlIn(p.reset_at) + " (" + FlWhen(p.reset_at) + ")" : "Not reported"],
-    ] }));
+    ] }),
+    st.stale ? h("p", { className: "poly-muted poly-fl-note" }, "This balance is old or its window has expired. A fresh provider reading is needed.") : null);
 }
 
 /** Why the token, credit and Neuron pools are missing, when they are. */
@@ -89,6 +100,10 @@ function FlQuota() {
   const requestPools = pools.filter(function (p) { return p.source === "forecast"; });
   const forecasts = requestPools.filter(function (p) { return typeof p.rate_per_min === "number"; }).length;
   const limited = (d.providers || []).filter(function (p) { return p.status === "rate_limited"; });
+  const counts = d.counts || {}, states = ["healthy", "rate_limited", "invalid", "unknown"].filter(function (k) { return counts[k] > 0; });
+  // the tightest request pool of each provider, as FreeLLMAPI's /v1/providers reports it
+  const shares = (d.providers || []).filter(function (p) { return typeof p.requests_remaining_pct === "number"; })
+    .sort(function (a, b) { return a.requests_remaining_pct - b.requests_remaining_pct; });
   const t = d.threshold || {};
   return card(h("div", { className: "poly-fl-quota-body" },
     pools.length ? h("p", { className: "poly-fl-outlook" + (needy ? " poly-fl-outlook-warn" : ""), role: "status" },
@@ -96,6 +111,10 @@ function FlQuota() {
         : forecasts ? "No forecast warnings. Pools with insufficient data may still be limited."
           : "Forecast unavailable. More recent traffic or reliable quota readings are needed.") : null,
     requestPools.length ? h("p", { className: "poly-muted poly-fl-note" }, "Forecasts available for " + FlNum(forecasts) + " of " + FlNum(requestPools.length) + " pools.") : null,
+    states.length ? h("p", { className: "poly-muted poly-fl-note" }, "Providers: " + states.map(function (k) { return FlNum(counts[k]) + " " + FlKeyWord[k]; }).join(", ") + ".") : null,
+    shares.length ? h("p", { className: "poly-muted poly-fl-note" }, "Requests left per provider: " + shares.map(function (p) {
+      return p.name + " " + FlNum(Math.round(p.requests_remaining_pct)) + "%";
+    }).join(", ") + ".") : null,
     rated.length ? h("ul", { className: "poly-fl-pools" }, rated.map(function (r) {
       return h(FlPool, { key: r.pool.source + ":" + r.pool.pool + ":" + r.pool.metric, pool: r.pool, state: r.state });
     })) : null,
@@ -117,7 +136,8 @@ function FlQuota() {
       FlMorePools[d.more_pools] || "Token, credit and Neuron pools are not shown: FreeLLMAPI's dashboard did not answer.") : null,
     known.length ? h("p", { className: "poly-muted poly-fl-note" }, "Low balance: under " +
       FlNum(Math.round((typeof t.pct === "number" ? t.pct : 0.1) * 100)) + "% left, or " + FlNum(typeof t.absolute === "number" ? t.absolute : 20) +
-      " or fewer left of a limit of " + FlNum(typeof t.absolute_min_limit === "number" ? t.absolute_min_limit : 200) + " or more.") : null),
+      " or fewer left of a limit of " + FlNum(typeof t.absolute_min_limit === "number" ? t.absolute_min_limit : 200) + " or more." +
+      " A balance that refills within the hour is not rated.") : null),
     d.generated_at ? h("span", { className: "poly-muted" }, "As of " + FlWhen(d.generated_at)) : null);
 }
 

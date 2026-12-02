@@ -592,3 +592,24 @@ def freellmapi_action(action_id: str, body: dict | None = Body(None)):
     """Run one action of fl.ACTIONS; one with a confirm question needs {"confirm": true}."""
     home = _home()
     return _fl_run(home, lambda: fl.run_action(action_id, home, body or {}))
+
+
+# --- p2-freellmapi-ui: the FreeLLMAPI view's own routes (docs/dev/freellmapi-ui.md)
+fl_ui = importlib.import_module(_pkg.__name__ + ".freellmapi_ui")
+
+
+@router.get("/freellmapi/setup")
+def freellmapi_setup():
+    """FreeLLMAPI's 30-day request count, for the getting-started checklist."""
+    home = _home()
+    return board.cached(("freellmapi-setup", str(home)), lambda: fl_ui.setup(_fl_base(home)), ttl=60.0)
+
+
+@router.post("/freellmapi/check")
+def freellmapi_check():
+    """Check again: the next /status and FreeLLMAPI answers are made anew, not taken from the cache."""
+    home = _home()
+    fl.forget(home)
+    board.forget(("freellmapi-setup", str(home)))
+    return {"ok": True}
+# --- end p2-freellmapi-ui

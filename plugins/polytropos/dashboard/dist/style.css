@@ -522,6 +522,9 @@
 
 .poly-fl-note { margin: 8px 0 0; font-size: 0.8rem; }
 .poly-fl-links { margin: 12px 0 0; }
+/* the dismiss X of the getting-started card and of the outage banner */
+.poly-fl-close { flex: none; width: 26px; height: 26px; padding: 0; font: inherit; font-size: 1.1rem; line-height: 1; color: var(--poly-muted); background: none; border: 1px solid transparent; cursor: pointer; }
+.poly-fl-close:hover { color: var(--poly-text); border-color: var(--poly-line); }
 
 /* health: the state, its one fix, and the facts beside it */
 .poly-fl-state { display: flex; align-items: flex-start; gap: 10px; }
@@ -613,7 +616,8 @@
 .poly-fl-share .poly-bar { flex: 1; }
 .poly-fl-usage-body .poly-table-wrap { margin-top: 12px; }
 
-/* the service */
+/* the service; outside the view (the Overview, Hermes's Logs page) with its state on top */
+.poly-fl-service .poly-fl-state { margin-bottom: 10px; }
 .poly-fl-log { margin: 0; max-height: 240px; overflow: auto; padding: 8px 10px; font-family: var(--poly-mono); font-size: 0.74rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--poly-sunk); border: 1px solid var(--poly-line); }
 
 /* --- src/70-slots.css */
@@ -639,7 +643,8 @@
 .poly-fl-env-actions > .poly-action { margin-top: 0; }
 
 /* --- src/74-freellmapi-ui-banner.css */
-/* the outage banner above Hermes's pages (freellmapi-ui): MemoryPressureBanner's one tinted line with a dismiss X */
+/* the outage banner above Hermes's pages (freellmapi-ui): MemoryPressureBanner's one tinted line with a dismiss X
+   (.poly-fl-close, in 58-freellmapi-ui.css) */
 .poly-fl-banner { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid; font-size: 0.82rem; animation: poly-fade 0.2s var(--poly-ease); }
 .poly-fl-banner-bad { border-color: color-mix(in srgb, var(--poly-bad) 40%, transparent); background: color-mix(in srgb, var(--poly-bad) 10%, transparent); }
 .poly-fl-banner-warn { border-color: color-mix(in srgb, var(--poly-warn) 40%, transparent); background: color-mix(in srgb, var(--poly-warn) 10%, transparent); }
@@ -647,8 +652,6 @@
 .poly-fl-banner-bad strong { color: var(--poly-bad-text); }
 .poly-fl-banner-warn strong { color: var(--poly-warn-text); }
 .poly-fl-banner-text .poly-link { font-size: inherit; }
-.poly-fl-banner-close { flex: none; width: 26px; height: 26px; padding: 0; font: inherit; font-size: 1.1rem; line-height: 1; color: var(--poly-muted); background: none; border: 1px solid transparent; cursor: pointer; }
-.poly-fl-banner-close:hover { color: var(--poly-text); border-color: var(--poly-line); }
 
 /* --- src/99-motion.css */
 /* All of the tab's motion, and the one place that turns it off. A new animation adds its keyframes here; the

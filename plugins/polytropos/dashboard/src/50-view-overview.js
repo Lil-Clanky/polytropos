@@ -12,7 +12,8 @@ function Health(props) {
   const s = props.status;
   if (!s) return null;
   const fl = s.freellmapi || {}, g = s.guard || {}, ol = s.ollama || [];
-  const flState = !fl.running ? "bad" : !fl.healthy ? "warn" : "ok";
+  const hl = fl.health;  // the server's verdict, as in the attention list; null when its check failed
+  const flState = hl ? { fail: "bad", warn: "warn" }[hl.level] || "ok" : !fl.running ? "bad" : !fl.healthy ? "warn" : "ok";
   const olState = !ol.length ? "off" : ol.every(function (o) { return o.running; }) ? "ok" : "bad";
   const gState = g.allowed === true ? "ok" : g.allowed === false ? "warn" : "off";
   const mem = (s.memory || {}).provider, facts = (s.memory || {}).facts, mode = (s.router || {}).memory_mode;
@@ -24,8 +25,8 @@ function Health(props) {
     : { state: "off", line: "Router not found", detail: store || "built-in memory only" };
   return h("div", { className: "poly-health" },
     h(HealthTile, { icon: "cloud", state: flState, title: "FreeLLMAPI",
-      line: !fl.running ? "Not running" : fl.healthy ? "Healthy" + (fl.ready != null ? " · " + fl.ready + " providers ready" : "") : "Answers, but " + (fl.reason || "is not ready"),
-      detail: (fl.url || "") + (fl.version ? " · v" + fl.version : "") + (fl.key ? "" : " · no key in this profile") }),
+      line: hl && hl.state !== "healthy" ? hl.title : !fl.running ? "Not running" : fl.healthy ? "Healthy" + (fl.ready != null ? " · " + fl.ready + " providers ready" : "") : "Answers, but " + (fl.reason || "is not ready"),
+      detail: (fl.url || "") + (fl.version ? " · v" + fl.version : "") + (hl || fl.key ? "" : " · no key in this profile") }),
     h(HealthTile, { icon: "cpu", state: olState, title: "Ollama",
       line: !ol.length ? "No local upstream in the routes" : ol.map(function (o) { return o.running ? (o.loaded.length ? o.loaded.join(", ") + " loaded" : "Running, nothing loaded") : "Not running"; }).join("; "),
       detail: ol.map(function (o) { return o.url + (o.version ? " · v" + o.version : ""); }).join(" · ") }),

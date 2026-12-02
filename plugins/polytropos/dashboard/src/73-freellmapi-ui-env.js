@@ -21,8 +21,14 @@ function FlEnvCard() {
   const st = usePoll("/status", 30000), fl = st.data && st.data.freellmapi;
   const shown = fl ? FlKeyState(fl) : null;
   const actions = FlUseActions(!(shown && shown.connect));
+  const [checking, setChecking] = useState(false);
   if (!st.data && !st.error) return null;  // as Hermes's own cards: nothing until there is something to say
   const fix = fl && fl.health && fl.health.fix;
+  function again() {  // a fresh check: the server forgets its cached one first (an older server has no such route)
+    setChecking(true);
+    FlSend("POST", "/freellmapi/check").catch(function () { return null; })
+      .then(function () { return st.reload(); }).then(function () { setChecking(false); });
+  }
   return h("div", { className: "poly poly-slot" }, h(Card, { title: "FreeLLMAPI key", className: "poly-fl-env", label: "FreeLLMAPI key",
     extra: shown ? h(Badge, { tone: shown.dot === "off" ? "plain" : shown.dot }, shown.word) : null },
     h("p", { className: "poly-muted" }, "FREELLMAPI_API_KEY is FreeLLMAPI's unified key. The Polytropos router uses it for the free cloud models, the classifier, quota and usage. Connect fetches it from FreeLLMAPI and saves it in this profile, so there is nothing to copy. Provider keys, such as Groq's or Google's, go into FreeLLMAPI on Polytropos's FreeLLMAPI page, not here."),
@@ -30,7 +36,8 @@ function FlEnvCard() {
     shown ? h("div", { className: "poly-fl-env-state", role: "status" }, h(StatusDot, { state: shown.dot }), h("span", null, shown.text)) : null,
     shown ? h("div", { className: "poly-fl-env-actions" },
       shown.connect ? h(FlAction, { id: "freellmapi.connect", label: fix && fix.action === "freellmapi.connect" ? fix.label : "Connect", actions: actions }) : null,
-      h(Button, { variant: shown.connect ? "ghost" : "outline", onClick: st.reload }, "Check again"),
+      h(Button, { variant: shown.connect ? "ghost" : "outline", onClick: again, disabled: checking, "aria-busy": checking },
+        checking ? "Checking…" : "Check again"),
       h(ViewLink, { view: "freellmapi" }, "Open FreeLLMAPI in Polytropos ", h(Icon, { name: "arrow" }))) : null));
 }
 
