@@ -335,7 +335,7 @@ function OnbSetupCard() {
     h(ViewLink, { view: "setup" }, "Open Setup ", h(Icon, { name: "arrow" })));
 }
 
-POLY.views.push({ id: "setup", label: "Setup", order: 85, Component: OnbSetup });
+POLY.views.push({ id: "setup", label: "Setup", order: 92, Component: OnbSetup });
 POLY.overviewCards.push({ id: "setup", order: 5, Component: OnbSetupCard });
 POLY.help.push(
   { view: "setup", term: "Local model", text: "A model that runs on this machine, through Ollama or the llama.cpp server Hermes runs. The turns it takes never leave the machine." },

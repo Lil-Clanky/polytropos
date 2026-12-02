@@ -499,6 +499,12 @@ async function everyView(env, root, roots, label) {
   let tree = await root.settle(roots);
   const tabs = findAll(tree, function (n) { return n.props["data-view"]; }).map(function (n) { return n.props["data-view"]; });
   assert.deepStrictEqual(tabs.slice().sort(), VIEWS.slice().sort(), label + ": the nav lists every view");
+  const pick = function (t) { return findOne(t, function (n) { return n.props.id === "poly-nav-pick"; }, "the phone's view list"); };
+  assert.deepStrictEqual(findAll(pick(tree), function (n) { return n.tag === "option"; }).map(function (n) { return n.props.value; }), tabs,
+    label + ": the phone's view list has the nav's views in its order");
+  pick(tree).props.onChange({ target: { value: "settings" } });
+  tree = await root.settle(roots);
+  assert.strictEqual(current(tree), "settings", label + ": the phone's view list opens a view");
   for (const view of VIEWS) {
     env.go(env.href(view));
     tree = await root.settle(roots);
@@ -607,6 +613,7 @@ async function withComponents() {
   clean(root, tree, label + " draft on the Overview");
   assert(textOf(tree).indexOf("Unsaved changes in Router stay as a draft") >= 0, "other views remind of the draft");
   assert(textOf(findOne(tree, function (n) { return n.props["data-view"] === "settings"; }, "the settings tab")).indexOf("(unsaved changes)") >= 0, "the tab is marked");
+  assert(textOf(tree).indexOf("Settings, unsaved changes") >= 0, "and so is the phone's view list");
   const leave = { preventDefault: function () { leave.stopped = true; } };
   env.listeners.beforeunload.forEach(function (f) { f(leave); });
   assert(leave.stopped, "leaving the page with a draft asks first");

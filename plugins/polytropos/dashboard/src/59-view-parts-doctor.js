@@ -108,7 +108,7 @@ function PartsDoctorView() {
       }));
 }
 
-POLY.views.push({ id: "doctor", label: "Doctor", order: 80, Component: PartsDoctorView });
+POLY.views.push({ id: "doctor", label: "Doctor", order: 87, Component: PartsDoctorView });
 POLY.help.push(
   { view: "doctor", term: "Check again", text: "Runs the checks that report on that part, and puts their results in place of the old ones. The time of the whole run stays." },
   { view: "doctor", term: "Fix", text: "A button runs an action Polytropos can take here, after its question when it changes something. A command is one to copy into a terminal." },

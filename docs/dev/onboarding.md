@@ -118,7 +118,7 @@ not list, or a server without `/actions`, shows the command. After an action's j
 
 ## Dashboard
 
-- View `setup`, label Setup, order 85, in the nav. With `state` `done` it shows the All set summary: each step in a line,
+- View `setup`, label Setup, order 92, in the nav. With `state` `done` it shows the All set summary: each step in a line,
   the steps that need a look now with their fix, Open the routing log, Show the checklist and Show the welcome again.
 - Overview card `setup`, order 5: how many steps are ready, the next one, and Open Setup. It is left out while the
   checklist does not answer, once `state` is `done`, and when every step is ready.

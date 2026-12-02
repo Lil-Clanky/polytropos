@@ -19,10 +19,16 @@ function Page() {
   const asked = viewOf(location.search);  // read on every render: the address decides, whatever renders the page
   const current = views.filter(function (v) { return v.id === asked; })[0] || views.filter(function (v) { return v.id === "overview"; })[0] || views[0];
   useEffect(function () { if (current.id !== "log") setFocus(null); }, [current.id]);  // it opens in the log once, not on every visit
+  useEffect(function () {  // the nav scrolls sideways on a narrow window: keep the open view's tab in sight
+    const el = document.querySelector && document.querySelector('.poly-nav [data-view="' + current.id + '"]');
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [current.id]);
   const status = usePoll("/status", 15000);
   const drafts = useDrafts();
   const s = status.data, router = (s && s.router) || {};
   function openRow(row) { setFocus(row); navigate(viewHref("log")); }
+  const shown = views.filter(function (v) { return !v.hidden; });
+  function unsaved(v) { return v.id === "settings" && drafts.length > 0; }
   const props = { status: s, reload: status.reload, openRow: openRow, focus: focus };
   return h("div", { className: "poly poly-page" },
     h("div", { className: "poly-head" },
@@ -30,14 +36,18 @@ function Page() {
         s ? [router.version ? "router " + router.version : "no router", s.versions && s.versions.polytropos ? "pack " + s.versions.polytropos : null,
           router.memory_mode ? "memory: " + router.memory_mode : null, "updated " + ago(s.time)].filter(Boolean).join(" · ") : "Loading…"),
       h("nav", { className: "poly-nav-wrap", "aria-label": "Polytropos views" },
-        h(TabsList, { className: "poly-nav" }, views.filter(function (v) { return !v.hidden; }).map(function (v) {
-          const on = v.id === current.id, unsaved = v.id === "settings" && drafts.length > 0;
+        h(TabsList, { className: "poly-nav" }, shown.map(function (v) {
+          const on = v.id === current.id;
           return h(TabsTrigger, { key: v.id, value: v.id, active: on, className: "poly-nav-item", "data-view": v.id,
             "aria-current": on ? "page" : undefined, onClick: function () { navigate(viewHref(v.id)); } },
             v.label,
-            unsaved ? h("span", { className: "poly-nav-mark", "aria-hidden": "true" }, "•") : null,
-            unsaved ? h("span", { className: "poly-sr" }, " (unsaved changes)") : null);
-        })))),
+            unsaved(v) ? h("span", { className: "poly-nav-mark", "aria-hidden": "true" }, "•") : null,
+            unsaved(v) ? h("span", { className: "poly-sr" }, " (unsaved changes)") : null);
+        }))),
+      h("div", { className: "poly-nav-pick" },  // a phone: every view in one list, where the strip would hide most
+        h(Select, { id: "poly-nav-pick", label: "View", value: current.id,
+          options: shown.map(function (v) { return [v.id, v.label + (unsaved(v) ? ", unsaved changes" : "")]; }),
+          onChange: function (id) { navigate(viewHref(id)); } }))),
     h(RestartBanner, { status: s }),
     h(ErrorState, { error: status.error, title: "Could not read the status", onRetry: status.reload }),
     current.id !== "settings" && drafts.length ? h(DraftNote, { drafts: drafts }) : null,

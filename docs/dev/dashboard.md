@@ -45,7 +45,7 @@ Rules for every file:
 
 ### `POLY.views`: a view of the tab
 
-`{ id, label, order, Component, hidden }`. The nav shows `label`, the URL names `?view=<id>`, and `Component` gets `{ status, reload, openRow, focus }`: the last `/status`, a function that asks for it again, a function that opens a log row, and the row to open. `hidden: true` keeps it out of the nav but reachable by URL. A view of a route `/budget` (an example; there is none):
+`{ id, label, order, Component, hidden }`. The nav shows `label`, the URL names `?view=<id>`, and `Component` gets `{ status, reload, openRow, focus }`: the last `/status`, a function that asks for it again, a function that opens a log row, and the row to open. `hidden: true` keeps it out of the nav but reachable by URL. The nav scrolls sideways with the open view's tab kept in sight; below 560 px a named list of the views (`View`) takes its place. Today's order: Overview 10, Routing log 20, Models 30, FreeLLMAPI 40, Memory 50, Polymetis 60, Token savers 70, Ponytail 75, Achievements 80, Parts 85, Doctor 87, Setup 92, Settings 95. A view of a route `/budget` (an example; there is none):
 
 ```js
 function Budget(props) {

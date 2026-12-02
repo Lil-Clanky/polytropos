@@ -86,7 +86,7 @@ def test_the_manifest_offers_the_pre_main_and_overlay_slots():
     bundle = (DASHBOARD / "dist" / "index.js").read_text(encoding="utf-8")
     assert ('POLY.slots.push({ slot: "pre-main", Component: AchPageSection }, '
             '{ slot: "overlay", Component: AchMoment });') in bundle
-    assert 'POLY.views.push({ id: "achievements", label: "Achievements", order: 85, Component: AchView });' in bundle
+    assert 'POLY.views.push({ id: "achievements", label: "Achievements", order: 80, Component: AchView });' in bundle
 
 
 @needs_node

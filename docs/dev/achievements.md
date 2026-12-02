@@ -210,7 +210,7 @@ that cannot be written a 500. Without a file it answers `{"seen": 0}` and writes
 
 ### The view
 
-`66-view-achievements.js` registers the view `achievements` (label Achievements, order 85) and its help terms. It reads
+`66-view-achievements.js` registers the view `achievements` (label Achievements, order 80) and its help terms. It reads
 `GET /achievements` through `usePoll` every 60 seconds (`AchPollMs`), the same poll as the slots, so the dashboard asks
 once a minute for all of them, and never while its browser tab is hidden. It never posts. It shows the level with its
 XP bar and rank, the tiers unlocked, the streak and the active days, the recent unlocks, and every badge by category

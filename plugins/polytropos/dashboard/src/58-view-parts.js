@@ -389,7 +389,7 @@ function PartsOverviewCard() {
     absent.length ? h("p", { className: "poly-muted poly-small" }, "Not installed: " + absent.map(function (p) { return p.name; }).join(", ") + ".") : null);
 }
 
-POLY.views.push({ id: "parts", label: "Parts", order: 70, Component: PartsView });
+POLY.views.push({ id: "parts", label: "Parts", order: 85, Component: PartsView });
 POLY.overviewCards.push({ id: "parts", order: 45, Component: PartsOverviewCard });
 POLY.help.push(
   { view: "parts", term: "Pin", text: "The version of a part that this Polytropos release was tested with. versions.lock holds the pins, and a Polytropos release moves them." },

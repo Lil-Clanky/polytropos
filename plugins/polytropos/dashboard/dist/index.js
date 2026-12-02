@@ -688,10 +688,16 @@ function Page() {
   const asked = viewOf(location.search);  // read on every render: the address decides, whatever renders the page
   const current = views.filter(function (v) { return v.id === asked; })[0] || views.filter(function (v) { return v.id === "overview"; })[0] || views[0];
   useEffect(function () { if (current.id !== "log") setFocus(null); }, [current.id]);  // it opens in the log once, not on every visit
+  useEffect(function () {  // the nav scrolls sideways on a narrow window: keep the open view's tab in sight
+    const el = document.querySelector && document.querySelector('.poly-nav [data-view="' + current.id + '"]');
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [current.id]);
   const status = usePoll("/status", 15000);
   const drafts = useDrafts();
   const s = status.data, router = (s && s.router) || {};
   function openRow(row) { setFocus(row); navigate(viewHref("log")); }
+  const shown = views.filter(function (v) { return !v.hidden; });
+  function unsaved(v) { return v.id === "settings" && drafts.length > 0; }
   const props = { status: s, reload: status.reload, openRow: openRow, focus: focus };
   return h("div", { className: "poly poly-page" },
     h("div", { className: "poly-head" },
@@ -699,14 +705,18 @@ function Page() {
         s ? [router.version ? "router " + router.version : "no router", s.versions && s.versions.polytropos ? "pack " + s.versions.polytropos : null,
           router.memory_mode ? "memory: " + router.memory_mode : null, "updated " + ago(s.time)].filter(Boolean).join(" · ") : "Loading…"),
       h("nav", { className: "poly-nav-wrap", "aria-label": "Polytropos views" },
-        h(TabsList, { className: "poly-nav" }, views.filter(function (v) { return !v.hidden; }).map(function (v) {
-          const on = v.id === current.id, unsaved = v.id === "settings" && drafts.length > 0;
+        h(TabsList, { className: "poly-nav" }, shown.map(function (v) {
+          const on = v.id === current.id;
           return h(TabsTrigger, { key: v.id, value: v.id, active: on, className: "poly-nav-item", "data-view": v.id,
             "aria-current": on ? "page" : undefined, onClick: function () { navigate(viewHref(v.id)); } },
             v.label,
-            unsaved ? h("span", { className: "poly-nav-mark", "aria-hidden": "true" }, "•") : null,
-            unsaved ? h("span", { className: "poly-sr" }, " (unsaved changes)") : null);
-        })))),
+            unsaved(v) ? h("span", { className: "poly-nav-mark", "aria-hidden": "true" }, "•") : null,
+            unsaved(v) ? h("span", { className: "poly-sr" }, " (unsaved changes)") : null);
+        }))),
+      h("div", { className: "poly-nav-pick" },  // a phone: every view in one list, where the strip would hide most
+        h(Select, { id: "poly-nav-pick", label: "View", value: current.id,
+          options: shown.map(function (v) { return [v.id, v.label + (unsaved(v) ? ", unsaved changes" : "")]; }),
+          onChange: function (id) { navigate(viewHref(id)); } }))),
     h(RestartBanner, { status: s }),
     h(ErrorState, { error: status.error, title: "Could not read the status", onRetry: status.reload }),
     current.id !== "settings" && drafts.length ? h(DraftNote, { drafts: drafts }) : null,
@@ -3640,7 +3650,7 @@ function PmFix(props) {
   return null;
 }
 
-POLY.views.push({ id: "skills", label: "Polymetis", order: 50, Component: PmView });
+POLY.views.push({ id: "skills", label: "Polymetis", order: 60, Component: PmView });
 POLY.help.push(
   { view: "skills", term: "Watch", text: "Polymetis ranks the skills for each turn, gives each session a level and logs it, and changes nothing a model gets." },
   { view: "skills", term: "Tip", text: "A hint in a turn's message that names one or two skills that fit it. The model decides whether to load one." },
@@ -3848,7 +3858,7 @@ function MemNotesCard(props) {
     h(CopyCommand, { command: "hermes polytropos install --only memory --vault <folder>" }));
 }
 
-POLY.views.push({ id: "memory", label: "Memory", order: 60, Component: MemView });
+POLY.views.push({ id: "memory", label: "Memory", order: 50, Component: MemView });
 POLY.help.push(
   { view: "memory", term: "Trust", text: "How much Holographic trusts a fact, from 0 to 1: weak below 0.45, strong from 0.65. Your own words start higher than what the model inferred, and each confirmation raises it a little." },
   { view: "memory", term: "Weak trust", text: "A fact Holographic doubts: its trust is low, recall never brought it, the model inferred it and nobody confirmed it, it nearly repeats another fact, or its source is unknown. The fact's details say which." },
@@ -3889,7 +3899,7 @@ function Settings() {
     }));
 }
 
-POLY.views.push({ id: "settings", label: "Settings", order: 90, Component: Settings });
+POLY.views.push({ id: "settings", label: "Settings", order: 95, Component: Settings });
 POLY.help.push({ view: "settings", term: "Draft", text: "Changes you have not saved yet. They stay while you look at other views, until you save or revert them; a reload drops them, so the browser asks first." });
 
 // --- src/57-settings-machine.js
@@ -5487,7 +5497,7 @@ function OnbSetupCard() {
     h(ViewLink, { view: "setup" }, "Open Setup ", h(Icon, { name: "arrow" })));
 }
 
-POLY.views.push({ id: "setup", label: "Setup", order: 85, Component: OnbSetup });
+POLY.views.push({ id: "setup", label: "Setup", order: 92, Component: OnbSetup });
 POLY.overviewCards.push({ id: "setup", order: 5, Component: OnbSetupCard });
 POLY.help.push(
   { view: "setup", term: "Local model", text: "A model that runs on this machine, through Ollama or the llama.cpp server Hermes runs. The turns it takes never leave the machine." },
@@ -5887,7 +5897,7 @@ function PartsOverviewCard() {
     absent.length ? h("p", { className: "poly-muted poly-small" }, "Not installed: " + absent.map(function (p) { return p.name; }).join(", ") + ".") : null);
 }
 
-POLY.views.push({ id: "parts", label: "Parts", order: 70, Component: PartsView });
+POLY.views.push({ id: "parts", label: "Parts", order: 85, Component: PartsView });
 POLY.overviewCards.push({ id: "parts", order: 45, Component: PartsOverviewCard });
 POLY.help.push(
   { view: "parts", term: "Pin", text: "The version of a part that this Polytropos release was tested with. versions.lock holds the pins, and a Polytropos release moves them." },
@@ -6781,7 +6791,7 @@ function PtView() {
       h(ErrorBoundary, { inline: true }, h(PtProjects))));
 }
 
-POLY.views.push({ id: "ponytail", label: "Ponytail", order: 58, Component: PtView });
+POLY.views.push({ id: "ponytail", label: "Ponytail", order: 75, Component: PtView });
 POLY.help.push(
   { view: "ponytail", term: "Busy time", text: "The agent's time on a turn: from your message to its last reply before your next one, at most two hours a turn. It counts on the day of the message. ponytail's board calls it agent time." },
   { view: "ponytail", term: "Chat", text: "A Hermes session with the sessions that carry it on: a continuation after compression, and the sessions of its subagents and tools. It counts on the day it started." },
@@ -7202,7 +7212,7 @@ function RgSavers() {
   return h("div", { className: "poly-stack" }, h(RgRtk, { acts: acts, byId: byId }), h(RgGraphify, { acts: acts, byId: byId }));
 }
 
-POLY.views.push({ id: "savers", label: "Token savers", order: 45, Component: RgSavers });
+POLY.views.push({ id: "savers", label: "Token savers", order: 70, Component: RgSavers });
 POLY.help.push(
   { view: "savers", term: "rtk", text: "Rewrites the agent's terminal commands into shorter ones, such as git status into rtk git status, that print only what the model needs. It counts the tokens it saved." },
   { view: "savers", term: "Estimated tokens", text: "rtk counts a token for about every four characters of output it cut. A model's own tokenizer counts differently, so these are estimates, not the tokens a provider bills." },
@@ -8111,7 +8121,7 @@ function PartsDoctorView() {
       }));
 }
 
-POLY.views.push({ id: "doctor", label: "Doctor", order: 80, Component: PartsDoctorView });
+POLY.views.push({ id: "doctor", label: "Doctor", order: 87, Component: PartsDoctorView });
 POLY.help.push(
   { view: "doctor", term: "Check again", text: "Runs the checks that report on that part, and puts their results in place of the old ones. The time of the whole run stays." },
   { view: "doctor", term: "Fix", text: "A button runs an action Polytropos can take here, after its question when it changes something. A command is one to copy into a terminal." },
@@ -9576,7 +9586,7 @@ function AchView() {
     }));
 }
 
-POLY.views.push({ id: "achievements", label: "Achievements", order: 85, Component: AchView });
+POLY.views.push({ id: "achievements", label: "Achievements", order: 80, Component: AchView });
 POLY.help.push(
   { view: "achievements", term: "Badge", text: "A goal counted from what was recorded for this profile: the router's daily counts and routing log, rtk's ledger and the graphify graphs of its projects. What the records cannot show is not counted." },
   { view: "achievements", term: "Tier", text: "A badge's five steps, as on Hermes's own Achievements page: Copper, Silver, Gold, Diamond and Olympian. Each needs a larger count than the one before." },
