@@ -101,10 +101,14 @@ function ConfirmDialog(props) {
       h(Button, { variant: "ghost", onClick: props.onCancel }, props.cancelLabel || "Cancel")));
 }
 
-// Toasts: the page mounts one ToastHost; anything on the page calls notify(text, "success" | "error").
-const toaster = { show: null };
+// Toasts: a ToastHost in the overlay slot on every Hermes page (Page keeps its own, for a page rendered alone);
+// notify(text, "success" | "error") shows in the newest one mounted.
+const toaster = { hosts: [], pending: null };
 
-function notify(text, type) { if (toaster.show) toaster.show(text, type || "success"); }
+function notify(text, type) {
+  const show = toaster.hosts[toaster.hosts.length - 1];
+  if (show) show(text, type || "success"); else toaster.pending = [text, type || "success"];  // a slot that mounts before the host
+}
 
 /** Hermes's useToast, else the same thing here: { toast, showToast(message, type) }, gone after 3 s. */
 function useFallbackToast() {
@@ -123,9 +127,11 @@ const useToast = (SDK.hooks && SDK.hooks.useToast) || useFallbackToast;
 function ToastHost() {
   const t = useToast();
   useEffect(function () {
-    toaster.show = t.showToast;
-    return function () { if (toaster.show === t.showToast) toaster.show = null; };
+    toaster.hosts.push(t.showToast);
+    if (toaster.pending) { t.showToast(toaster.pending[0], toaster.pending[1]); toaster.pending = null; }
+    return function () { const i = toaster.hosts.indexOf(t.showToast); if (i >= 0) toaster.hosts.splice(i, 1); };
   }, [t.showToast]);
   if (C.Toast) return h(C.Toast, { toast: t.toast });
-  return t.toast ? h("div", { className: "poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message) : null;
+  return t.toast ? h("div", { className: "poly poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message) : null;
 }
+POLY.slots.push({ slot: "overlay", Component: ToastHost });  // every Hermes page, the tab included

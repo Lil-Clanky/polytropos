@@ -1,5 +1,5 @@
 // --- p2-achievements on Hermes's own pages: a Polytropos section on Hermes's Achievements page, in the pre-main slot,
-// and on every page the moment of an unlock, in the overlay slot: a toast through Hermes's Toast and a short badge
+// and on every page the moment of an unlock, in the overlay slot: a toast through notify() and a short badge
 // animation. Hermes keeps one component per plugin and slot, so when another package takes pre-main or overlay too,
 // 99-main.js must put every entry of a slot in one component (docs/dev/achievements.md, On Hermes's pages).
 
@@ -18,13 +18,12 @@ function AchNewsText(news) {
   return news.length > 1 ? first + ", and " + AchHow(news.length - 1, "more unlock", "more unlocks") : first;
 }
 
-/** The overlay slot: the moment of an unlock, on every page. A toast through Hermes's Toast (the page's own toast
-    without it), and the badge rising beside it for 2.4 s, which reduced motion leaves out. Then the page tells the
+/** The overlay slot: the moment of an unlock, on every page. A toast through notify(),
+    and the badge rising beside it for 2.4 s, which reduced motion leaves out. Then the page tells the
     server, so that neither this page nor the Desktop shows these unlocks again; while the server still lists them,
     each new answer tells it again. It asks for /achievements at the view's pace, sharing the request with the view. */
 function AchMoment() {
   const d = usePoll("/achievements", AchPollMs).data;
-  const t = useToast();
   const [moment, setMoment] = useState(null);  // the unlock the badge animation shows
   useEffect(function () {
     const news = (d && d.news) || [];
@@ -32,7 +31,7 @@ function AchMoment() {
     const fresh = news.filter(function (u) { return u.n > AchShown.n; });
     if (fresh.length) {
       AchShown.n = fresh[fresh.length - 1].n;
-      t.showToast(AchNewsText(fresh), "success");
+      notify(AchNewsText(fresh), "success");
       if (!AchStill()) setMoment(fresh[fresh.length - 1]);
     }
     post("/achievements/seen", { n: news[news.length - 1].n }).catch(function () {});  // a failure: the next answer tries again
@@ -42,10 +41,8 @@ function AchMoment() {
     const timer = setTimeout(function () { setMoment(null); }, 2600);
     return function () { clearTimeout(timer); };
   }, [moment]);
-  const toast = C.Toast ? h(C.Toast, { toast: t.toast }) : t.toast
-    ? h("div", { className: "poly poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message) : null;
   const badge = moment && moment.kind === "badge";
-  return h(React.Fragment, null, toast, moment
+  return h(React.Fragment, null, moment
     ? h("div", { key: moment.n, className: "poly poly-ach-moment " + AchTierClass(badge ? moment.tier : "level"), "aria-hidden": "true" },
       h("span", { className: "poly-ach-moment-medal" }, h(AchGlyph, { name: badge ? moment.icon : "trophy" })),
       h("span", { className: "poly-ach-moment-words" },

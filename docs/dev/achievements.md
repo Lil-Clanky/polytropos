@@ -241,7 +241,7 @@ nothing is uploaded and there is no share link. A browser that cannot draw or ex
   extended, so poly draws its own. It renders nothing in a profile without the router and without unlocks, and on other
   pages it renders and asks nothing.
 - **The unlock moment, in `overlay`** (a layer over every page). When an answer has `news` the page has not announced:
-  a toast through the SDK's `useToast` and `Toast` (the tab's own `poly-toast` without them) with the newest unlock and
+  a toast through `notify()` (the overlay slot's `ToastHost`: the SDK's `Toast`, the tab's own `poly-toast` without it) with the newest unlock and
   how many more came with it, and that badge rising at the top right for 2.4 seconds. Under reduced motion there is no
   badge, only the toast: the JS leaves it out, and the CSS keeps it invisible without its animation. Then it posts
   `POST /achievements/seen` with the newest `n` of `news`, again for every answer that still lists them, without a

@@ -128,7 +128,7 @@ Use these instead of plain elements, so the tab looks like the pages around it. 
 | `Checkbox` | `id`, `checked`, `onChange(boolean)`, `label`, `disabled` |
 | `ConfirmDialog` | `open`, `title`, `description`, `confirmLabel`, `cancelLabel`, `destructive`, `onConfirm`, `onCancel` |
 | `Input`, `Label`, `Separator` | as Hermes's |
-| `notify(text, type)` | a toast, `type` `success` (default) or `error`; the page mounts the one `ToastHost` |
+| `notify(text, type)` | a toast, `type` `success` (default) or `error`; the `ToastHost` in the overlay slot shows it on every Hermes page (the tab's page has its own; the newest mounted one shows it) |
 
 Polytropos's own pieces are in `16-ui-poly.js`:
 

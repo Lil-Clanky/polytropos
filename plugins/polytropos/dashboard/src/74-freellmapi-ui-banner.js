@@ -67,9 +67,8 @@ function FlNoticeText(pools) {
   return "Free quota runs low: " + parts.map(function (x) { return x.name + (x.what ? " (" + x.what + ")" : ""); }).join(", ") + ".";
 }
 
-/** A toast once per pool and episode, on whatever page is open. It has its own toast, so it shows outside the tab. */
+/** A toast once per pool and episode, on whatever page is open, through notify() (the overlay slot's ToastHost). */
 function FlQuotaNotice() {
-  const t = useToast();
   const att = useAttention();
   const flagged = att.items.some(function (i) { return /^freellmapi\.quota\./.test(String(i.id)); });
   const st = usePoll(flagged || !att.supported ? "/status" : null, 60000);
@@ -85,10 +84,9 @@ function FlQuotaNotice() {
       if (!pools.some(function (p) { return p.pool === id; }) && !(now - FlNoticed[id] < FlNoticeGap)) delete FlNoticed[id];
     });
     FlKept("localStorage", FlNoticeKey, JSON.stringify(FlNoticed));
-    if (fresh.length) t.showToast(FlNoticeText(fresh), "error");
+    if (fresh.length) notify(FlNoticeText(fresh), "error");
   }, [known, ids]);
-  if (C.Toast) return h(C.Toast, { toast: t.toast });
-  return t.toast ? h("div", { className: "poly" }, h("div", { className: "poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message)) : null;
+  return null;
 }
 
 /** The slot: the outage line, and the quota notice's toast. */

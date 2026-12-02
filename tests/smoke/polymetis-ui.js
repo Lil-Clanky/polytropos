@@ -338,6 +338,12 @@ module.exports = {
     H.click(byId(H, tree, "poly-pm-slot-local"));
     await root.settle(roots);
     H.assert.deepStrictEqual(puts(env), [{ block: ["old-skill"] }, { apply: ["tips", "local_tools"] }], "the cards save at once");
+    const failing = H.load({ routes: { "PUT /settings/polymetis": 500 } });
+    const froot = failing.root(), froots = [failing.h(failing.registered.slots["skills:top"]), failing.h(failing.registered.slots.overlay)];
+    tree = await froot.settle(froots);
+    H.click(byId(H, tree, "poly-pm-slot-local"));
+    tree = await froot.settle(froots);
+    has(H, tree, "Polymetis could not save this: The server failed (500)", "a refused save on Hermes's Skills page says so");
     H.ok("polymetis: the Overview card, and the cards on Hermes's Skills page");
   },
 };

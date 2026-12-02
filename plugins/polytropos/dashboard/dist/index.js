@@ -350,10 +350,14 @@ function ConfirmDialog(props) {
       h(Button, { variant: "ghost", onClick: props.onCancel }, props.cancelLabel || "Cancel")));
 }
 
-// Toasts: the page mounts one ToastHost; anything on the page calls notify(text, "success" | "error").
-const toaster = { show: null };
+// Toasts: a ToastHost in the overlay slot on every Hermes page (Page keeps its own, for a page rendered alone);
+// notify(text, "success" | "error") shows in the newest one mounted.
+const toaster = { hosts: [], pending: null };
 
-function notify(text, type) { if (toaster.show) toaster.show(text, type || "success"); }
+function notify(text, type) {
+  const show = toaster.hosts[toaster.hosts.length - 1];
+  if (show) show(text, type || "success"); else toaster.pending = [text, type || "success"];  // a slot that mounts before the host
+}
 
 /** Hermes's useToast, else the same thing here: { toast, showToast(message, type) }, gone after 3 s. */
 function useFallbackToast() {
@@ -372,12 +376,14 @@ const useToast = (SDK.hooks && SDK.hooks.useToast) || useFallbackToast;
 function ToastHost() {
   const t = useToast();
   useEffect(function () {
-    toaster.show = t.showToast;
-    return function () { if (toaster.show === t.showToast) toaster.show = null; };
+    toaster.hosts.push(t.showToast);
+    if (toaster.pending) { t.showToast(toaster.pending[0], toaster.pending[1]); toaster.pending = null; }
+    return function () { const i = toaster.hosts.indexOf(t.showToast); if (i >= 0) toaster.hosts.splice(i, 1); };
   }, [t.showToast]);
   if (C.Toast) return h(C.Toast, { toast: t.toast });
-  return t.toast ? h("div", { className: "poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message) : null;
+  return t.toast ? h("div", { className: "poly poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message) : null;
 }
+POLY.slots.push({ slot: "overlay", Component: ToastHost });  // every Hermes page, the tab included
 
 // --- src/16-ui-poly.js
 // --- the UI kit, part 2: Polytropos's own pieces. Their motion is all CSS (99-motion.css turns it off for reduced
@@ -10280,9 +10286,8 @@ function FlNoticeText(pools) {
   return "Free quota runs low: " + parts.map(function (x) { return x.name + (x.what ? " (" + x.what + ")" : ""); }).join(", ") + ".";
 }
 
-/** A toast once per pool and episode, on whatever page is open. It has its own toast, so it shows outside the tab. */
+/** A toast once per pool and episode, on whatever page is open, through notify() (the overlay slot's ToastHost). */
 function FlQuotaNotice() {
-  const t = useToast();
   const att = useAttention();
   const flagged = att.items.some(function (i) { return /^freellmapi\.quota\./.test(String(i.id)); });
   const st = usePoll(flagged || !att.supported ? "/status" : null, 60000);
@@ -10298,10 +10303,9 @@ function FlQuotaNotice() {
       if (!pools.some(function (p) { return p.pool === id; }) && !(now - FlNoticed[id] < FlNoticeGap)) delete FlNoticed[id];
     });
     FlKept("localStorage", FlNoticeKey, JSON.stringify(FlNoticed));
-    if (fresh.length) t.showToast(FlNoticeText(fresh), "error");
+    if (fresh.length) notify(FlNoticeText(fresh), "error");
   }, [known, ids]);
-  if (C.Toast) return h(C.Toast, { toast: t.toast });
-  return t.toast ? h("div", { className: "poly" }, h("div", { className: "poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message)) : null;
+  return null;
 }
 
 /** The slot: the outage line, and the quota notice's toast. */
@@ -10371,7 +10375,7 @@ POLY.overviewCards.push({ id: "freellmapi-service", order: 25, Component: FlOver
 
 // --- src/76-slot-achievements.js
 // --- p2-achievements on Hermes's own pages: a Polytropos section on Hermes's Achievements page, in the pre-main slot,
-// and on every page the moment of an unlock, in the overlay slot: a toast through Hermes's Toast and a short badge
+// and on every page the moment of an unlock, in the overlay slot: a toast through notify() and a short badge
 // animation. Hermes keeps one component per plugin and slot, so when another package takes pre-main or overlay too,
 // 99-main.js must put every entry of a slot in one component (docs/dev/achievements.md, On Hermes's pages).
 
@@ -10390,13 +10394,12 @@ function AchNewsText(news) {
   return news.length > 1 ? first + ", and " + AchHow(news.length - 1, "more unlock", "more unlocks") : first;
 }
 
-/** The overlay slot: the moment of an unlock, on every page. A toast through Hermes's Toast (the page's own toast
-    without it), and the badge rising beside it for 2.4 s, which reduced motion leaves out. Then the page tells the
+/** The overlay slot: the moment of an unlock, on every page. A toast through notify(),
+    and the badge rising beside it for 2.4 s, which reduced motion leaves out. Then the page tells the
     server, so that neither this page nor the Desktop shows these unlocks again; while the server still lists them,
     each new answer tells it again. It asks for /achievements at the view's pace, sharing the request with the view. */
 function AchMoment() {
   const d = usePoll("/achievements", AchPollMs).data;
-  const t = useToast();
   const [moment, setMoment] = useState(null);  // the unlock the badge animation shows
   useEffect(function () {
     const news = (d && d.news) || [];
@@ -10404,7 +10407,7 @@ function AchMoment() {
     const fresh = news.filter(function (u) { return u.n > AchShown.n; });
     if (fresh.length) {
       AchShown.n = fresh[fresh.length - 1].n;
-      t.showToast(AchNewsText(fresh), "success");
+      notify(AchNewsText(fresh), "success");
       if (!AchStill()) setMoment(fresh[fresh.length - 1]);
     }
     post("/achievements/seen", { n: news[news.length - 1].n }).catch(function () {});  // a failure: the next answer tries again
@@ -10414,10 +10417,8 @@ function AchMoment() {
     const timer = setTimeout(function () { setMoment(null); }, 2600);
     return function () { clearTimeout(timer); };
   }, [moment]);
-  const toast = C.Toast ? h(C.Toast, { toast: t.toast }) : t.toast
-    ? h("div", { className: "poly poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message) : null;
   const badge = moment && moment.kind === "badge";
-  return h(React.Fragment, null, toast, moment
+  return h(React.Fragment, null, moment
     ? h("div", { key: moment.n, className: "poly poly-ach-moment " + AchTierClass(badge ? moment.tier : "level"), "aria-hidden": "true" },
       h("span", { className: "poly-ach-moment-medal" }, h(AchGlyph, { name: badge ? moment.icon : "trophy" })),
       h("span", { className: "poly-ach-moment-words" },
