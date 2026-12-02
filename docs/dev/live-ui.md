@@ -33,6 +33,7 @@ The titles Hermes gave the chats that the live views name, so a row says "Fix th
   read-only (`mode=ro`) with a timeout of 0.5 s and closed again within the request, so it never changes the store and
   never opens another profile's. Hermes keeps the store in WAL mode; SQLite reads it so while Hermes holds it open,
   and when the `-wal` and `-shm` files are gone it makes them again, as for any reader.
+- `Cache-Control: no-store` (chat titles).
 - A chat without a title, an id that is not in the store, a missing, locked or broken store, or a store of another
   shape: the id is left out. The answer is never an error for these, so the page shows the ids.
 - A title has its runs of white space made one space and is cut to 120 characters, the last one `…`.
