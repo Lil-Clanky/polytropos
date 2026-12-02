@@ -200,7 +200,7 @@ in GET /actions), the view shows `hermes -p <profile> plugins enable rtk-rewrite
 
 ## The tokens card
 
-On Hermes's Analytics page, under the routing card: rtk's estimate and the share of output it cut, the tokens of the
+On Hermes's Analytics page, under the routing card, titled Polytropos tokens: rtk's estimate and the share of output it cut, the tokens of the
 router's requests on this machine and to cloud models (`GET /tally`), and, with the query log on, how many queries
 graphify answered from code graphs in 30 days. Tokens, never money, and none of them called saved but rtk's.
 

@@ -241,7 +241,7 @@ module.exports = {
     assert(text.indexOf("150,000") >= 0 && text.indexOf("75,000") >= 0, "local and cloud tokens from the tally");
     assert(text.indexOf("2 requests sent no token counts") >= 0, "requests without counts are named");
     assert(text.indexOf("graphify answered 17 queries of the agent from code graphs in the last 30 days") >= 0, "the graph queries");
-    const card = H.textOf(H.findOne(slot, function (n) { return n.props.role === "region" && n.props["aria-label"] === "Tokens"; }, "the tokens card"));
+    const card = H.textOf(H.findOne(slot, function (n) { return n.props.role === "region" && n.props["aria-label"] === "Polytropos tokens"; }, "the tokens card"));
     assert(card.indexOf("saved") < 0 && card.indexOf("free tier") < 0, "the router's tokens are not called saved, nor free");
     assert(text.indexOf("$") < 0, "never a dollar");
     const quiet = H.load({ routes: { "GET /tally": 404, "GET /rtk": 404 } });

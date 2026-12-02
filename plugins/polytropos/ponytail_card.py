@@ -203,8 +203,8 @@ def install(hermes_home: Path, lock: dict | None = None) -> dict:
 
 
 def local(hermes_home: Path) -> dict:
-    """[49] The router's ponytail_local setting, and the turns today whose request to a local model went without
-    ponytail's rules."""
+    """[49] The router's ponytail_local setting, and the requests to a local model today that went without ponytail's
+    rules: a turn with tool calls makes several."""
     from . import tally
     home = Path(hermes_home)
     installed = board._plugin_folder(home, "polytropos-router") is not None

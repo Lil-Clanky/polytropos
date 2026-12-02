@@ -45,7 +45,7 @@ function RgSavingsCard(props) {
   const unknown = ((tok.local && tok.local.unknown) || 0) + ((tok.cloud && tok.cloud.unknown) || 0);
   const log = props.graphs && props.graphs.log && props.graphs.log.on ? props.graphs.log : null;
   const queries = log ? (props.graphs.projects || []).reduce(function (a, p) { return a + ((p.usage && p.usage.queries) || 0); }, 0) : 0;
-  return h(Card, { title: "Tokens", label: "Tokens", extra: h(ViewLink, { view: "savers" }, "Token savers ", h(Icon, { name: "arrow" })) },
+  return h(Card, { title: "Polytropos tokens", label: "Polytropos tokens", extra: h(ViewLink, { view: "savers" }, "Token savers ", h(Icon, { name: "arrow" })) },
     h("p", { className: "poly-muted" }, "Tokens, not money, in the last " + plural(props.days, "day") + "."),
     h("div", { className: "poly-stats" },
       rtk ? h(Stat, { value: rtk.period.saved, label: "estimated tokens rtk cut from command output, " + (rtk.scope === "profile" ? "this profile" : "all agents on this machine") }) : null,

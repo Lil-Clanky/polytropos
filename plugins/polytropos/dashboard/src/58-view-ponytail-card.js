@@ -126,7 +126,7 @@ function PtInjected(props) {
       "Unknown when that file cannot be read."));
 }
 
-/** [49] The turns today whose request to a local model went without ponytail's rules, and the router's setting. */
+/** [49] The requests to a local model today that went without ponytail's rules, and the router's setting. */
 function PtLocal(props) {
   const l = props.local;
   const [busy, setBusy] = useState(false);
@@ -144,7 +144,7 @@ function PtLocal(props) {
   const count = !l.traces ? null : l.stripped_today;
   return h("div", { className: "poly-pt-local" },
     h("p", { className: "poly-pt-local-count" }, "Left out on ", h("strong", null, count == null ? "an unknown number of" : PtCount(count)),
-      " local " + (count === 1 ? "turn" : "turns") + " today."),
+      " local " + (count === 1 ? "request" : "requests") + " today."),
     !l.traces ? h("p", { className: "poly-muted poly-small" }, "The router counts this only while its routing log is on (save_traces).") : null,
     h("div", { className: "poly-inline" },
       h(Label, { htmlFor: "poly-pt-local" }, "ponytail's rules for local models"),

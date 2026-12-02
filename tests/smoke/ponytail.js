@@ -122,8 +122,8 @@ module.exports = {
       const where = "ponytail " + (components ? "with" : "without") + " the SDK's components";
       H.clean(v.root, v.tree, where);
       shows(v, where, ["Busy time per day, last 12 weeks", "All projects", "Route long prompts to the cloud", "Untitled chat", "42 passed",
-        "stale", "not run", "60%", "no price", "about $0.12", "no marker", "Claude Code (read only, from ponytail's band files)",
-        "Add the share card", "Left out on 3 local turns today.", "Published benchmark, Claude Code + Opus 5.5", "at the pin",
+        "stale", "not run", "60%", "15k / 1.2k", "no price", "about $0.12", "no marker", "Claude Code (read only, from ponytail's band files)",
+        "Add the share card", "Left out on 3 local requests today.", "Published benchmark, Claude Code + Opus 5.5", "at the pin",
         "Polytropos, and recorded: uninstall removes it", "about 700 tokens", "5 of 5 chats", "/ponytail-review [target or notes]",
         "Shortcut debt and reviews", "no trigger", "“Fix 1 first.”", "1 must fix, 2 should fix", "Audit: none in the last year",
         "This server does not offer this action.", "This Hermes has no plugin switch for the dashboard. Turn it off for this profile with:",
