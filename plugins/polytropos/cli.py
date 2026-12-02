@@ -1173,24 +1173,30 @@ def _purge(args, fx: Effects) -> int:
     that deleting this data takes, so --yes answers for it."""
     home, state = hermes_home(), paths.state_dir()
     data, profile = purge.folder(home), str(home)
-    print(f"This deletes {data}, with the doctor's last results and the dashboard's job logs, and this profile's lines "
-          f"in the routing log {state / board.TRACES}, its running turns in {state / 'live'} and its daily tally in "
-          f"{state / 'tally'}.")
+    print(f"This deletes what {data} holds about this profile's use: the doctor's last results, the dashboard's job "
+          "logs, the achievements, ponytail's ledger and debt trend, rtk's ledger for this profile, graphify's query log "
+          "and the Memory view's notes cache. It also deletes this profile's lines in the routing log "
+          f"{state / board.TRACES}, its running turns in {state / 'live'}, its quota glance for the TUI widget in "
+          f"{state / 'glance'} and its daily tally in {state / 'tally'}, so badges and levels do not come back.")
     if fx.yes:
         print("Type yes to delete them: yes (--yes)")
     elif _answer(fx, "Type yes to delete them: ") != "yes":
         print("Nothing was deleted.")
         return 0
     try:
-        print(f"Deleted {data}." if purge.data(home) else f"{data} was not there.")
+        print(f"Deleted the use data in {data}." if purge.data(home) else f"Nothing to delete in {data}.")
         print(f"Lines deleted from the routing log: {purge.traces(profile, state)}. Running turns deleted: "
               f"{purge.live(profile, state)}.")
         print(f"Deleted the daily tally {tallyfile.path(profile, state)}." if purge.tally(profile, state)
               else "There was no daily tally.")
+        if purge.glance(profile, state):
+            print("Deleted the quota glance of the TUI widget.")
     except OSError as err:
         print(f"Purge stopped: {type(err).__name__}: {err}. Run hermes polytropos purge again for the rest.")
         return 1
     print(f"These stay: {state / 'state.json'}, which uninstall needs to put back what Polytropos changed; "
+          f"ponytail's marker word and the welcome's answers in {data / 'ponytail.json'} and "
+          f"{data / 'onboarding.json'}; "
           "FreeLLMAPI's database and keys; the lines and turns of other profiles; and the canary results and caches "
           f"in {paths.data_dir() / 'canary'} and {paths.cache_dir()}, which every profile shares. Backups that hermes "
           f"backup made earlier still hold {data}.")
@@ -1260,8 +1266,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                    help="also delete FreeLLMAPI's database and keys after you type yes, or with --yes")
     p.add_argument("--remove-embedding-model", action="store_true",
                    help="also delete the embedding model that the memory part pulled into Ollama, without asking")
-    sub.add_parser("purge", help="delete this profile's routing log, daily tally, job logs and doctor results, after "
-                                 "you type yes")
+    sub.add_parser("purge", help="delete this profile's routing log, daily tally, achievements, ledgers, job logs and "
+                                 "doctor results, after you type yes")
     for p in sub.choices.values():  # every command takes it, so the dashboard can run any of them
         p.add_argument("--yes", action="store_true",
                        help="answer yes to the questions that are safe to answer so; a large download, a system "
