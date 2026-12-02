@@ -592,3 +592,35 @@ def freellmapi_action(action_id: str, body: dict | None = Body(None)):
     """Run one action of fl.ACTIONS; one with a confirm question needs {"confirm": true}."""
     home = _home()
     return _fl_run(home, lambda: fl.run_action(action_id, home, body or {}))
+
+
+# --- p2-achievements
+# Badges, levels and unlocks from the tally, the traces and rtk's ledger (docs/dev/achievements.md).
+achievements = importlib.import_module(_pkg.__name__ + ".achievements")
+
+
+@router.get("/achievements")
+def achievements_view():
+    """This profile's badges, level and unlocks. Asking counts what is new and keeps the unlocks it finds, with their
+    time; `news` are the unlocks no page or Desktop has shown yet."""
+    home = _home()
+    return board.cached(("achievements", str(home)), lambda: achievements.view(home), ttl=20.0)
+
+
+@router.post("/achievements/seen")
+def achievements_seen(body: dict = Body(...)):
+    """The unlocks up to {"n"} were shown: they are no news any more, in the dashboard or the Desktop."""
+    n = body.get("n")
+    if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+        raise HTTPException(status_code=400, detail='Send {"n": <the number of the newest unlock shown>}.')
+    home = _home()
+    try:
+        seen = achievements.mark_seen(home, n)
+    except achievements.Busy:
+        raise HTTPException(status_code=409, detail="The achievements are being counted; try again.") from None
+    except OSError as error:
+        raise HTTPException(status_code=500,
+                            detail=f"achievements.json could not be written ({type(error).__name__})") from None
+    board.forget(("achievements", str(home)))
+    return {"seen": seen}
+# --- end p2-achievements

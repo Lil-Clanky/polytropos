@@ -850,3 +850,54 @@ The job needs the repository setting "Allow GitHub Actions to create and approve
 ### Tests
 
 CI (`.github/workflows/test.yml`) runs on `ubuntu-latest`, `macos-latest` and `windows-latest` with Python 3.11 and 3.13. It installs `openai>=2`, `pytest`, `pyyaml`, `fastapi` and `httpx`, runs `python scripts/sync_shared.py --check` and then `python -m pytest -q -m "not e2e"`. The router tests run against a fake OpenAI-compatible server on loopback, `tests/fake_openai.py`, and the `tmp_home` fixture points `HOME`, `HERMES_HOME` and the XDG folders at a temporary folder. The end-to-end tests in `tests/e2e` are marked `e2e` and run only on your own machine with `POLYTROPOS_E2E=1`. `python scripts/hermes_sandbox.py build-root .sandbox/e2e` builds their root, and `scripts/hermes_sandbox.py` makes the isolated Hermes homes inside it. The README's development section says how to run them.
+
+<!-- p2-achievements -->
+## Achievements
+
+The tab's **Achievements** view, `/polytropos?view=achievements`, shows badges and a level for the profile the dashboard shows. They are counted only from what the router recorded for that profile: its daily tally, its routing log (the trace lines that name this profile, so those of router 0.4.0 and later) and rtk's ledger. Nothing is estimated. Tokens count only when a model counted them itself, `auto` is a choice and not a model, and a request through FreeLLMAPI counts toward a provider only when FreeLLMAPI named it. With `save_traces: false` the router records nothing, so nothing new counts; the view says so and the unlocks so far stay.
+
+### Badges
+
+Each badge has Hermes's five tiers, Copper, Silver, Gold, Diamond and Olympian, each at a larger count. A badge's card shows its highest tier, the count that unlocks the next one, how far it is, and under **What counts** every tier with the day it was unlocked.
+
+| Badge | Category | Counts | Copper, Silver, Gold, Diamond, Olympian |
+|---|---|---|---|
+| Open Weights Pilgrim | Model Lore | chats in which a model on this machine answered | 1, 3, 10, 30, 100 |
+| Five-Model Flight | Model Lore | different models that answered | 5, 10, 20, 40, 80 |
+| Multi-Model Mage | Model Lore | different models that answered | 10, 20, 40, 80, 160 |
+| Provider Polyglot | Model Lore | providers whose models answered | 2, 3, 5, 8, 12 |
+| Quota Saver | On This Machine | requests a model on this machine answered | 1, 100, 1,000, 10,000, 100,000 |
+| Home-Grown Tokens | On This Machine | tokens that models on this machine counted | 10 thousand to 100 million, times 10 per tier |
+| Unbroken Hearth | On This Machine | the longest run of requests in a row that models on this machine answered | 10, 50, 250, 1,000, 5,000 |
+| Home Majority | On This Machine | the longest run of days in a row on which models on this machine answered at least half of the requests | 2, 7, 30, 90, 365 |
+| Free Lunch | Routing | tokens that FreeLLMAPI's providers counted | 10 thousand to 100 million, times 10 per tier |
+| Many Ways | Routing | requests for the model `local`, `cloud` or a route's name instead of `auto` | 1, 25, 250, 2,500, 25,000 |
+| Fallback Survivor | Routing | requests a model answered after another model failed | 1, 25, 250, 2,500, 25,000 |
+| Long Voyage | Routing | days on which the router answered a request | 1, 7, 30, 100, 365 |
+| Privacy Keeper | Privacy and Thrift | requests to a cloud model that left stored memories out | 1, 50, 500, 5,000, 50,000 |
+| Lean Ponytail | Privacy and Thrift | requests to a local model that left ponytail's rules out | 1, 100, 1,000, 10,000, 100,000 |
+| Output Trimmer | Privacy and Thrift | tokens that rtk's ledger says it saved | 10 thousand to 100 million, times 10 per tier |
+
+The four Model Lore badges are Hermes's own, with its names and tiers. Hermes's Achievements page reads its session records, where every turn the router answers runs on the model `auto`, so it keeps them locked. Polytropos counts them from the models that really answered. Output Trimmer reads the profile's own rtk ledger when its `.env` names `RTK_DB_PATH`, as `hermes polytropos setup` writes it, and otherwise rtk's ledger for the whole machine, where every program that runs its commands through rtk counts; its card says which.
+
+### Levels
+
+Requests earn XP: 3 for each request a model on this machine answered, 1 for each request a cloud model answered, and 1 for each request to a cloud model that left stored memories out. Each level needs more XP than the one before: level 2 starts at 50 XP, level 5 at 1,600, level 10 at 12,150 and level 20 at 78,678. Each level has a rank, from Deckhand at level 1 to Polytropos at level 20. The view shows the level, the rank, the XP to the next level, and how XP is earned.
+
+### Unlocks
+
+An unlock is a badge's tier or a level. Polytropos keeps them with their time in `$HERMES_HOME/plugin-data/polytropos/achievements.json`, with the counts so far, so nothing is taken back when the tally drops days older than 400 days or the routing log rotates. A tier reached on days the tally no longer holds shows no date. The file holds no message text and no keys; it keeps a chat only as a short hash of its session id, to count each chat once. Uninstall leaves the file, `hermes polytropos purge` deletes it, and `hermes backup` takes it along. A file that cannot be read is moved aside as `achievements.json.broken-<time>`, and counting starts over from what the tally and the routing log still hold.
+
+Nothing counts in the background: the dashboard asks once a minute while its browser tab is visible, and Hermes Desktop at most once a minute while its window is visible. The first look takes in the past quietly. After that, each new unlock shows once:
+
+- In the web dashboard, on any page: a toast such as "Unlocked: Quota Saver, Silver" or "Level 4 reached: Rigger", and the badge rising at the top right for a moment. When the system asks for reduced motion, the toast shows without the badge.
+- In Hermes Desktop: a notice, "Polytropos: achievement unlocked" or "Polytropos: level up".
+
+When several unlocks arrive together, one toast names the newest and how many more came with it. An unlock that one of them showed is not shown again by the other, or by another browser tab, unless both looked within the same 20 seconds.
+
+### On Hermes's Achievements page
+
+Hermes's own Achievements page gets a **Polytropos** section above its list, with the four Model Lore badges as Polytropos counts them, the level and a link to the view. It is not shown in a profile without the router where nothing was unlocked.
+
+The routes are `GET /api/plugins/polytropos/achievements` and `POST /api/plugins/polytropos/achievements/seen`, which takes `{"n": <the number of the newest unlock shown>}`. [docs/dev/achievements.md](dev/achievements.md) lists every field.
+<!-- end p2-achievements -->

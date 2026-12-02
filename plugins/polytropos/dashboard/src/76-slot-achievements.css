@@ -1,0 +1,43 @@
+/* p2-achievements on Hermes's own pages: the Polytropos section on its Achievements page, and the moment of an unlock.
+   The moment's keyframes are here rather than in 99-motion.css, so this package touches no shared file; 99-motion.css
+   still turns them off, since the moment is a .poly element. Without its animation the moment stays invisible. */
+
+.poly-ach-section { display: flex; flex-direction: column; gap: 12px; }
+.poly-ach-section-head {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 16px; padding: 14px 16px;
+  border: 1px solid var(--poly-line);
+  background: radial-gradient(circle at 12% 0, color-mix(in srgb, var(--poly-ach-diamond) 10%, transparent), transparent 32%), var(--poly-card);
+}
+.poly-ach-section-intro { min-width: 0; max-width: 52rem; }
+.poly-ach-section-title { margin: 2px 0 0; font-family: var(--poly-display); font-size: 1.25rem; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; }
+.poly-ach-section-lead { margin: 6px 0 0; font-size: 0.86rem; line-height: 1.45; }
+.poly-ach-section-side { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 0.85rem; }
+.poly-ach-section-level { font-weight: 700; }
+
+/* the moment: under Hermes's toast (top 4rem, right 1rem), the badge pops in, glows, and goes */
+.poly-ach-moment {
+  position: fixed; top: 112px; right: 16px; z-index: 50; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px);
+  padding: 10px 14px 10px 10px; border: 1px solid var(--poly-ach-tier); background: var(--poly-card);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--poly-ach-tier) 30%, transparent); pointer-events: none;
+  opacity: 0; animation: poly-ach-moment 2.4s var(--poly-ease) both;
+}
+.poly-ach-moment-medal {
+  display: grid; place-items: center; width: 44px; height: 44px; flex: none; color: var(--poly-ach-tier);
+  border: 1px solid var(--poly-ach-tier); background: color-mix(in srgb, var(--poly-ach-tier) 14%, transparent);
+  animation: poly-ach-medal 0.9s var(--poly-ease) 0.1s both;
+}
+.poly-ach-moment-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.poly-ach-moment-kicker { color: var(--poly-ach-text); font-family: var(--poly-mono); font-size: 0.68rem; letter-spacing: 0.1em; text-transform: uppercase; }
+.poly-ach-moment-name { font-weight: 700; font-size: 0.92rem; overflow-wrap: anywhere; }
+
+@keyframes poly-ach-moment {
+  0% { opacity: 0; transform: translateY(-8px) scale(0.96); }
+  12% { opacity: 1; transform: none; }
+  82% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-4px); }
+}
+@keyframes poly-ach-medal {
+  0% { transform: scale(0.4) rotate(-14deg); box-shadow: 0 0 0 0 color-mix(in srgb, var(--poly-ach-tier) 55%, transparent); }
+  60% { transform: scale(1.12) rotate(3deg); }
+  100% { transform: none; box-shadow: 0 0 0 12px color-mix(in srgb, var(--poly-ach-tier) 0%, transparent); }
+}
