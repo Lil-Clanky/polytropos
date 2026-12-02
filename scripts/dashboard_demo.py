@@ -35,9 +35,9 @@ from hermes_sandbox import REPO, run_oneshot, sandbox_env  # noqa: E402
 PROVIDERS = ["groq", "cerebras", "google", "mistral", "openrouter"]
 ROUTED = ["groq/llama-3.3-70b-versatile", "cerebras/qwen-3-235b-a22b", "google/gemini-2.5-flash",
           "mistral/mistral-small-latest"]
-LOCAL_MODELS = {  # name: (size in bytes, parameter size, family)
+LOCAL_MODELS = {  # name: (size in bytes, parameter size, family); the embedding model as versions.lock names it
     "llama3.2:3b": (2_019_393_189, "3.2B", "llama"), "qwen3:4b": (2_620_788_260, "4.0B", "qwen3"),
-    "gemma3:1b": (815_319_791, "1.0B", "gemma3"), "nomic-embed-text:latest": (274_302_450, "137M", "nomic-bert")}
+    "gemma3:1b": (815_319_791, "1.0B", "gemma3"), "nomic-embed-text:v1.5": (274_302_450, "137M", "nomic-bert")}
 CLASSIFY = re.compile(r"code|debug|plan|refactor|research|write|analy", re.I)
 PROMPTS = ["hi, how are you today?", "what time is it in Tokyo?", "write a small python function that adds numbers",
            "plan a three-day trip to Lisbon", "thanks!", "debug this: list index out of range",
