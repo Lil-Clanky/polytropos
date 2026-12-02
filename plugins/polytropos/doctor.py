@@ -596,6 +596,14 @@ def stale_router(hermes_home: Path) -> tuple[str, str] | None:
     when = last.get("time") if last else None
     if not isinstance(when, (int, float)) or when < changed or str(last["v"]) == installed:
         return None
+    # --- p2-parts [30]: a gateway that started after that line loaded the router's files as they are now, so a
+    # restart clears the notice before the next turn writes a line. Hermes creates gateway.pid once, at its start.
+    try:
+        if (hermes_home / "gateway.pid").stat().st_mtime > when:
+            return None
+    except OSError:  # no gateway of this profile's own, or it stopped: the trace line decides
+        pass
+    # --- end p2-parts
     return str(last["v"]), installed
 
 
