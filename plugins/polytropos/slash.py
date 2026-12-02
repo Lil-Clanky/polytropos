@@ -11,7 +11,7 @@ from .settings import shown_url
 
 
 def _freellmapi() -> str:
-    root = doctor.freellmapi_root(hermes_home())  # [139]: where the router reaches it
+    root = doctor.freellmapi_root(hermes_home())  # [139]: the address setup wrote, else the port FreeLLMAPI uses now
     where = shown_url(root).split("://", 1)[-1]
     fl = FreeLLM(url=root)
     found = fl.detect()

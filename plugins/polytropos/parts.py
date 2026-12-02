@@ -176,7 +176,7 @@ def _freellmapi(home: Path, lock: dict, shared: dict) -> dict:
     version = (freellm.FreeLLM(node="node").current_tag() or None) if mode == "managed" else None
     part = _entry("freellmapi", installed=mode in ("managed", "external"), version=version, pinned=pin,
                   update_available=releases.newer(pin, version) if pin and version else None,
-                  where=shown_url(board.freellmapi_url(board.router_config(home))))
+                  where=shown_url(board.freellmapi_base(home)))
     if mode == "managed":
         part["actions"] = _actions("update.freellmapi", "rollback.freellmapi")
     elif mode == "external":

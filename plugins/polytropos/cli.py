@@ -527,6 +527,8 @@ def _install(args, fx: Effects) -> int:
         app = not (found.listening or desktop) and _app_answers(fx) and not fl.current_tag()  # [72] WSL
         if found.managed:
             use_shared(state, "freellmapi", profile, version=fl.current_tag() or pin.tag, installed_by_us=True)
+            if found.is_freellmapi:  # it answers: it applied the declarative config, also when install's wait ran out
+                fl.settle_config()
             print("FreeLLMAPI already runs as the Polytropos service.")
         elif found.is_freellmapi or desktop or app:
             use_shared(state, "freellmapi", profile, version="", installed_by_us=False)
@@ -1047,10 +1049,14 @@ def _uninstall(args, fx: Effects) -> int:
             shutil.rmtree(fl.root, ignore_errors=True)
             print(f"Deleted {fl.root}.")
         else:
-            print(f"Nothing was deleted. FreeLLMAPI's data stays in {fl.root / 'data'}.")
-    elif (fl.root / "data").is_dir():
-        print(f"FreeLLMAPI's data stays in {fl.root / 'data'}. "
+            print(f"Nothing was deleted. {fl.root} stays.")
+    elif fl.root.is_dir():  # also when it holds only the tab's session with FreeLLMAPI's dashboard, as on Windows
+        print(f"{fl.root} stays, with {', '.join(sorted(p.name for p in fl.root.iterdir())) or 'nothing in it'}. "
               "To delete it, run hermes polytropos uninstall --purge-data.")
+    link = freellmapi_service.startup_folder() / freellmapi_service.STARTUP_LINK
+    if sys.platform == "win32" and link.is_file():  # the tab's Start at login made it; the desktop app stays as well
+        print(f"The shortcut {link} stays, so FreeLLMAPI still starts when you sign in. Delete it yourself if you do "
+              "not want that.")
     names = [n for n in PACK_PLUGINS if (home / "plugins" / n).is_dir()]
     if names:
         print("Remove the pack plugins with these commands, then restart the gateway with hermes gateway restart:")

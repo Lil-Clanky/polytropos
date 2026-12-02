@@ -496,6 +496,7 @@ def test_the_service_waits_while_a_polytropos_command_runs(tmp_home, monkeypatch
     started = []
     monkeypatch.setattr(ServiceManager, "start", lambda self: started.append(1))
     monkeypatch.setattr(fl.service, "kind", lambda: "managed")
+    monkeypatch.setattr(fl.freellm, "_default_get", lambda url, headers: (0, b""))  # start asks whether it answers
     with state.lock():  # an update in a terminal: it stops the service and copies its database
         for action_id, params in (("freellmapi.start", {}), ("freellmapi.restart", {}),
                                   ("freellmapi.stop", {"confirm": True})):

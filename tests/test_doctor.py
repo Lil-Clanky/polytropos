@@ -134,6 +134,15 @@ def test_freellmapi_not_running(ctx):
     assert "desktop app" in only(d.check_freellmapi(ctx)).detail
 
 
+def test_freellmapi_root_is_the_address_setup_wrote_else_the_port_freellmapi_uses_now(ctx, monkeypatch):
+    monkeypatch.setattr(d.board.paths, "freellmapi_port", lambda: 31416)  # the desktop app moved after the import
+    assert d.freellmapi_root(ctx.hermes_home) == "http://127.0.0.1:31416"
+    write_config(ctx, "plugins:\n  entries:\n    polytropos-router:\n      upstreams:\n"
+                      "        freellmapi: {base_url: \"http://127.0.0.1:3001/v1\"}\n"
+                      "      routes: {complex: [freellmapi/auto]}\n")
+    assert d.freellmapi_root(ctx.hermes_home) == "http://127.0.0.1:3001"
+
+
 def test_freellmapi_port_taken_by_another_program(ctx):
     ctx.http_get = lambda url, headers: (200, b"<html>hello</html>")
     r = only(d.check_freellmapi(ctx))
@@ -334,6 +343,7 @@ def test_canary_local_result_fail_for_a_routed_slot(ctx, monkeypatch):
     (16 * GB, "qwen3.5:0.8b", 32768, "warn"),
     (16 * GB, "mystery", 8192, "info"),
     (32 * GB, "llama3:70b", 131072, "info"),
+    (16 * GB, "gpt-oss:120b-cloud", 32768, "info"),  # Ollama runs it in its cloud, as the router knows
 ])
 def test_fit(ctx, ram, model, window, status):
     write_config(ctx, f"""

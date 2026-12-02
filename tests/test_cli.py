@@ -308,6 +308,28 @@ def test_install_starts_a_stopped_release_of_ours_and_never_builds_over_it(tmp_h
     assert build.calls == [] and f.current_tag() == OLD.tag
 
 
+@managed
+def test_install_on_the_running_service_settles_its_declarative_config(tmp_home, capsys):
+    """Install's wait for the first boot can run out while the service boots on. Once FreeLLMAPI answers, it applied
+    the file at that boot, so a second install empties it: the next boot must not turn off providers again."""
+    f = make(tmp_home)
+    f.services.running = True
+    (f.root / "releases" / OLD.tag).mkdir(parents=True)
+    f._point(OLD.tag)
+    state = State()
+    cli._own_freellmapi(state, str(tmp_home / ".hermes"), OLD.tag)
+    save_state(state)
+    config = f.root / "declarative-config.json"
+    config.write_text(json.dumps({"keys": [{"platform": "kilo", "enabled": False}]}))
+    fx = cli.Effects(run=FakeRun(), ask=no_questions, freellm=f, http_get=lambda url, headers: (0, b""))
+    f.box["get"] = (0, b"")  # still booting: nothing answers yet
+    assert cli.handle(parse("install", "--only", "freellmapi"), fx) == 0
+    assert json.loads(config.read_text())["keys"] and "already runs" in capsys.readouterr().out
+    f.box["get"] = (200, b'{"data": []}')
+    assert cli.handle(parse("install", "--only", "freellmapi"), fx) == 0
+    assert json.loads(config.read_text()) == {} and f.services.events == []
+
+
 def test_install_rejects_unknown_names(tmp_home, capsys):
     run = FakeRun()
     assert cli.handle(parse("install", "--only", "nope"), cli.Effects(run=run, ask=no_questions)) == 1
@@ -607,7 +629,7 @@ def test_uninstall_keeps_data_without_purge_data(tmp_home, capsys):
     after = load_state()
     assert after.shared == {} and config_changes(after, profile) == []
     out = capsys.readouterr().out
-    assert "hermes plugins remove polytropos" in out and str(root / "data") in out
+    assert "hermes plugins remove polytropos" in out and f"{root} stays, with data. To delete it" in out
 
 
 def test_purge_data_waits_for_the_last_profile_and_a_typed_yes(tmp_home, monkeypatch, capsys):
@@ -632,6 +654,27 @@ def test_purge_data_waits_for_the_last_profile_and_a_typed_yes(tmp_home, monkeyp
     fx.ask = lambda q: "yes"
     assert cli.handle(parse("uninstall", "--purge-data"), fx) == 0
     assert not root.exists() and f"Deleted {root}." in capsys.readouterr().out
+
+
+def test_uninstall_on_windows_names_the_folder_and_the_shortcut_it_leaves(tmp_home, monkeypatch, capsys):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_home / "AppData" / "Roaming"))
+    state = State()
+    use_shared(state, "freellmapi", str(tmp_home / ".hermes"), version="", installed_by_us=False)
+    set_mode(state, "freellmapi", "external")
+    save_state(state)
+    root = paths.data_dir() / "freellmapi"
+    root.mkdir(parents=True)
+    (root / "dashboard-session.json").write_text("{}")  # the tab's session: all that Windows keeps there
+    link = cli.freellmapi_service.startup_folder() / "FreeLLMAPI.lnk"  # what the tab's Start at login made
+    link.parent.mkdir(parents=True)
+    link.write_text("shortcut")
+    fx = cli.Effects(run=FakeRun(), ask=no_questions, freellm=SimpleNamespace(root=root))  # its folder, nothing more
+    assert cli.handle(parse("uninstall"), fx) == 0
+    out = capsys.readouterr().out
+    assert f"{root} stays, with dashboard-session.json. To delete it, run hermes polytropos uninstall --purge-data." \
+        in out
+    assert f"The shortcut {link} stays, so FreeLLMAPI still starts when you sign in." in out and link.is_file()
 
 
 def test_uninstall_removes_programs_without_provider_keys(monkeypatch):

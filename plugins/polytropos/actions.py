@@ -259,7 +259,7 @@ action("router.make_default", "Make the router the default model", "polytropos-r
 
 @action("traces.clear", "Clear the routing log", "polytropos-router",
         "This deletes this profile's lines from the routing log and its running turns. The lines of other profiles "
-        "stay. hermes polytropos purge also deletes the doctor's results and the job logs.")
+        "stay. hermes polytropos purge also deletes the doctor's results, the job logs and the daily tally.")
 def _clear_traces(args: dict, job: jobs.Job) -> dict:
     """[187] The routing log's part of purge. Not purge itself, which would delete the log of the job that runs it."""
     state = paths.state_dir()

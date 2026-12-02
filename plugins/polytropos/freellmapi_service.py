@@ -203,7 +203,10 @@ def start(*, services: ServiceManager | None = None, popen: Callable = subproces
     found = kind()
     if found == "managed":
         try:
-            freellm.FreeLLM(services=services).ensure_config()  # the service boots only with its declarative config
+            fl = freellm.FreeLLM(services=services)
+            if fl.detect().is_freellmapi:  # it booted with its declarative config: a restart must not apply it again
+                fl.settle_config()
+            fl.ensure_config()  # the service boots only with its declarative config
             (services or ServiceManager()).start()
         except Exception as error:  # launchctl or systemctl refused: their message, never a traceback
             raise Problem(500, f"The service did not start: {mask(str(error))[:300]}")

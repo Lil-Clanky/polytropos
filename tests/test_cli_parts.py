@@ -162,6 +162,11 @@ def test_freellmapi_offers_updates_only_when_polytropos_runs_it(home, monkeypatc
     assert got["notes"] == ["It runs outside Polytropos, so Polytropos leaves its updates to you"]
 
 
+def test_freellmapi_is_where_it_runs_now(home, monkeypatch):
+    monkeypatch.setattr(paths, "freellmapi_port", lambda: 31416)  # the desktop app moved after the router's import
+    assert by_id(home)["freellmapi"]["where"] == "http://127.0.0.1:31416"
+
+
 @posix
 def test_freellmapi_shows_the_release_that_runs_after_a_rollback(home, monkeypatch):
     f = make(home.parent)

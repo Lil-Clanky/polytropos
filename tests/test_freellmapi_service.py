@@ -213,15 +213,33 @@ def test_starting_the_service_restores_a_missing_declarative_config(tmp_home, mo
     root = paths.data_dir() / "freellmapi"
     (root / "data").mkdir(parents=True)
     (root / "data" / "freeapi.db").write_bytes(b"SQLite")
+    monkeypatch.setattr(freellm, "_default_get", lambda url, headers: (0, b""))  # nothing answers on its port
     started = []
-    assert svc.start(services=SimpleNamespace(start=lambda: started.append(True)))["ok"] is True
+    services = SimpleNamespace(start=lambda: started.append(True), is_running=lambda: False)
+    assert svc.start(services=services)["ok"] is True
     assert started == [True] and json.loads((root / freellm.DECLARATIVE_CONFIG).read_text()) == {}
 
     def refused():
         raise RuntimeError("Failed to restart polytropos-freellmapi.service: Bearer abcdefgh12345678abcdefgh")
     with pytest.raises(svc.Problem) as failed:
-        svc.start(services=SimpleNamespace(start=refused))
+        svc.start(services=SimpleNamespace(start=refused, is_running=lambda: False))
     assert failed.value.status == 500 and "abcdefgh12345678" not in str(failed.value)
+    assert "Failed to restart" in str(failed.value)
+
+
+def test_start_and_restart_settle_the_declarative_config_of_a_service_that_answers(tmp_home, monkeypatch):
+    """A service that answers applied the file when it booted. The boot that start or restart causes gets {}, so it
+    does not turn off again a provider the user turned on since. While nothing answers, no boot applied it yet."""
+    monkeypatch.setattr(svc.sys, "platform", "linux")
+    mode("managed")
+    config = paths.data_dir() / "freellmapi" / freellm.DECLARATIVE_CONFIG
+    freellm.write_private(config, {"keys": [{"platform": p, "enabled": False} for p in OFF_BY_DEFAULT]})
+    booted = []
+    services = SimpleNamespace(start=lambda: booted.append(json.loads(config.read_text())), is_running=lambda: True)
+    monkeypatch.setattr(freellm, "_default_get", lambda url, headers: (0, b""))  # it still boots
+    assert svc.start(services=services)["ok"] is True and booted[-1]["keys"]
+    monkeypatch.setattr(freellm, "_default_get", lambda url, headers: (200, b'{"data": []}'))
+    assert svc.restart(services=services)["ok"] is True and booted[-1] == {}
 
 
 def test_stop_says_so_when_freellmapi_still_runs(tmp_home, monkeypatch):

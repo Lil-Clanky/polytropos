@@ -162,8 +162,8 @@ def check_plugins(ctx: DoctorContext) -> list[CheckResult]:
 
 
 def freellmapi_root(hermes_home: Path) -> str:
-    """FreeLLMAPI's root as the router reaches it: the address setup wrote, else this machine's usual one [139]."""
-    return board.freellmapi_url(board.router_config(hermes_home))
+    """FreeLLMAPI's root for this profile: the address setup wrote, else the port FreeLLMAPI uses now [139]."""
+    return board.freellmapi_base(hermes_home)
 
 
 def loopback(url: str) -> bool:
@@ -424,6 +424,8 @@ def check_fit(ctx: DoctorContext) -> list[CheckResult]:
     cfg, _ = _router_config(ctx)
     results = []
     for slot, up in _local_slots(cfg).items():
+        if not _router().on_machine(cfg, slot):  # an Ollama cloud model takes no memory here, as in the router
+            continue
         size = _params_b(slot.model)
         if (size is not None and size > ADVICE_PARAMS_B) or up.context_window > ADVICE_WINDOW:
             results.append(CheckResult(
