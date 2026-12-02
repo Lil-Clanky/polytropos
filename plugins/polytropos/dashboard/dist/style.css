@@ -133,7 +133,7 @@
 
 /* a command to copy */
 .poly-cmd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; }
-.poly-cmd-text { font-family: var(--poly-mono); font-size: 0.8rem; padding: 4px 8px; background: var(--poly-sunk); border: 1px solid var(--poly-line); overflow-wrap: anywhere; user-select: all; }
+.poly-cmd-text { font-family: var(--poly-mono); font-size: 0.8rem; padding: 4px 8px; color: var(--poly-text); background: var(--poly-sunk); border: 1px solid var(--poly-line); overflow-wrap: anywhere; user-select: all; }
 .poly-cmd-note { font-size: 0.8rem; }
 
 /* an action the server runs */

@@ -52,6 +52,7 @@ def test_the_last_full_run_adds_what_only_it_sees(home, monkeypatch):
         {"id": "programs.qmd", "part": "qmd", "status": "warn", "label": "qmd 1.0 differs from pinned 2.9.0",
          "detail": "", "fix": "hermes polytropos install --only qmd"},
         {"id": "ponytail", "part": "ponytail", "status": "info", "label": "ponytail adds about 700 tokens"},
+        {"status": "fail", "label": "FreeLLMAPI is not running", "detail": "", "fix": ""},  # a run before 0.4.0
         "not a result"], now=50.0)
     view = attention.view(home, "0.23.2")
     assert [(i["id"], i["level"]) for i in view["items"]] == [("router", "fail"), ("rtk", "warn"),

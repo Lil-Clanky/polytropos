@@ -49,9 +49,11 @@ def view(home: Path, hermes_version: str | None = None, *, now: Callable[[], flo
         "ran": {doctor.check_name(c) for c in quick_checks(home, hermes_version)}}, ttl=TTL, now=now)
     items = [_item(r, home) for r in fresh["results"] if r.get("status") in LEVELS]
     last, titles = board.last_doctor(home), {item["title"] for item in items}
-    for r in (last or {}).get("results") or []:  # what only the full run sees; the quick checks are newer
-        if isinstance(r, dict) and r.get("status") in ("fail", "warn") and r.get("label") not in titles \
-                and str(r.get("id") or "").split(".")[0] not in fresh["ran"]:
+    # What only the full run sees; the quick checks are newer. A run from before 0.4.0 has no ids, so nothing
+    # tells which of its results the quick checks replaced: it shows on the Doctor card only.
+    for r in (last or {}).get("results") or []:
+        if isinstance(r, dict) and r.get("id") and r.get("status") in ("fail", "warn") \
+                and r.get("label") not in titles and str(r["id"]).split(".")[0] not in fresh["ran"]:
             items.append(_item(r, home))
     items.sort(key=lambda item: LEVELS.index(item["level"]))
     return {"items": items, "checked_at": fresh["checked_at"], "doctor_at": last.get("time") if last else None}
