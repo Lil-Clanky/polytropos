@@ -69,6 +69,7 @@
 .poly-fl-dialog-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; font-size: 0.86rem; }
 .poly-fl-dialog-body p { margin: 0; }
 .poly-fl-dialog-body .poly-section { margin-top: 4px; }
+.poly-fl-dialog .poly-fl-dialog-body { padding: 0 16px; }  /* Hermes's DialogContent pads only its header and footer */
 .poly-fl-dialog-foot { display: flex; justify-content: flex-end; gap: 8px; }
 .poly-fl-panel { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; padding: 14px 16px; border: 1px solid var(--poly-strong); background: var(--poly-card); animation: poly-rise 0.2s var(--poly-ease); }
 .poly-fl-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }

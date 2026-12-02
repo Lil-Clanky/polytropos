@@ -34,6 +34,8 @@ def freellmapi(summary=(200, {"totalRequests": 42}), desktop=True):
     def call(method, url, *, key=None, token=None, body=None, timeout=5.0):
         path = url[len(BASE):]
         seen.append((method, path, token))
+        if path == "/livez":
+            return 200, {"status": "ok"}
         if path == "/api/auth/desktop-session":
             return (200, {"token": "session-1"}) if desktop else (404, None)
         if path == "/api/auth/status":

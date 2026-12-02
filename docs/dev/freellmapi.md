@@ -71,7 +71,7 @@ The release comes from the managed tag (`current` link), or from `GET /api/setti
 | `lan_access` | The desktop app's `lanAccess` setting, `null` without the app |
 | `login_start` | Windows only, else `null`. `{"kind": "store", "enabled", "fix"}` for the Store app (`fix` is `freellmapi.login_start` until the Startup shortcut exists), `{"kind": "exe", "enabled", "fix": null, "how"}` for the `.exe`, where `enabled` can be `null` when the registry could not be read |
 | `router_replaced` | `{"model", "base_url"}` when FreeLLMAPI's own Connect Hermes made a custom provider at FreeLLMAPI the default model, so turns skip the router [75]; else `null` |
-| `low_pools` | Forecast pools (shape as in [quota](#get-freellmapiquota)) that FreeLLMAPI marks low or expects to run dry within an hour. Only with the unified key; cached 30 seconds |
+| `low_pools` | Forecast pools (shape as in [quota](#get-freellmapiquota)) that FreeLLMAPI marks low or expects to run dry within an hour, except a pool that refills within the hour and an empty pool without a reset time, as the outlook rates them. Only with the unified key; cached 30 seconds |
 | `logging_providers` | Enabled providers that log or may share prompts: Kilo, AI Horde, OVH |
 | `update` | `{"tag", "pinned"}` when the managed release differs from the pin in `versions.lock`, else `null` |
 
@@ -104,7 +104,7 @@ Health checks from the outside in and reports the first problem it finds, in the
  "fix": {"action": "freellmapi.connect", "label": "Connect"}}
 ```
 
-`fix` is `{"action", "label"}`, `{"command"}` or `null`. An item keeps its id while its cause stays.
+`fix` is `{"action", "label"}`, `{"command"}`, both (the command for a client without the action) or `null`. An item keeps its id while its cause stays.
 
 | `id` | `level` | When | `fix` |
 |---|---|---|---|
@@ -114,7 +114,7 @@ Health checks from the outside in and reports the first problem it finds, in the
 | `freellmapi.lan_access` | warn | The desktop app listens on the network | `null`: the detail says to turn LAN access off in FreeLLMAPI's settings |
 | `freellmapi.login_start` | warn | FreeLLMAPI does not start at sign-in on Windows | Store app: action `freellmapi.login_start`. `.exe`: `null`, the detail says how |
 | `freellmapi.privacy` | info | Providers that log prompts are on | action `freellmapi.privacy_default` |
-| `freellmapi.update` | info | The managed release is not the pinned one | command `hermes polytropos update freellmapi` |
+| `freellmapi.update` | info | The managed release is not the pinned one | action `update.freellmapi`, label `Update FreeLLMAPI`, with the command `hermes polytropos update freellmapi` |
 
 ## Actions
 
@@ -277,7 +277,7 @@ Unchanged in shape. Its cloud part now shares one keyed `/v1/models` call per pr
 
 ## The dashboard session
 
-The key helper, Connect, the release and the extra pools need FreeLLMAPI's dashboard API (`/api/*`), which takes a dashboard session as a bearer token. Polytropos gets one in this order and keeps it for FreeLLMAPI's 30 days:
+The key helper, Connect, the release and the extra pools need FreeLLMAPI's dashboard API (`/api/*`), which takes a dashboard session as a bearer token. No session or password goes out before FreeLLMAPI itself answers `/livez` at that address, as health tells it from another program; otherwise the call answers 503 with `session: "not_running"`, sign-in included. Polytropos gets one in this order and keeps it for FreeLLMAPI's 30 days:
 
 1. The session it holds: in this process, else in `dashboard-session.json` in Polytropos's data folder (`~/.local/share/polytropos/freellmapi/` on Linux; mode 0600, `{"base", "token"}`), for the same FreeLLMAPI URL. FreeLLMAPI is one per machine, so its session sits next to the managed install rather than in a profile.
 2. `POST /api/auth/desktop-session`: FreeLLMAPI's desktop app gives a session to a caller on this machine. Each call adds a row to FreeLLMAPI's sessions table, which is why the session is kept.

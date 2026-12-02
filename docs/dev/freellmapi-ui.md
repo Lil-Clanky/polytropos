@@ -29,7 +29,7 @@ The view's parts, top to bottom:
 2. **Getting started.** FreeLLMAPI's own three steps to a first request: add a provider key, send a test request, connect your app. As FreeLLMAPI's checklist, it is gone for good once there are keys and FreeLLMAPI has served a request: the count is FreeLLMAPI's own 30-day total from `GET /freellmapi/setup`, and this month's usage when that total is not available. A profile with a client key, which gets no usage, still has that total. Once complete, or once dismissed with its × button, it is remembered per profile in `localStorage` (`polytropos.fl-steps:<profile>` = `done`), so a quiet month never brings it back and its count is not asked for again. It waits for the providers, the usage and the count, so a set-up install never flashes it, and while the count is unknown it shows nothing. A done step folds to its title.
 3. **Providers.** "N of M providers configured", the configured providers with their keys, status and switch, and chips for the rest (a few common free ones first, then the others, then the ones Polytropos marks as not free). A chip opens the key helper.
 4. **Quota outlook** and **This month**, from `/freellmapi/quota` and `/freellmapi/usage`. See [Quota](#quota).
-5. **Service.** How it runs, the release with its pin and whether an update waits, the address, the Windows app and whether it starts at sign-in, LAN access, the managed dashboard account, the last log lines and a command that shows more of the log. Start is offered for `not_running` only when Polytropos runs the service (`managed`) or the desktop app (`desktop`), restart only for `managed`, and neither when the Health card already shows that button.
+5. **Service.** How it runs (with no mode recorded: "One Polytropos did not set up" while a FreeLLMAPI answers or has moved, else "No FreeLLMAPI on this machine"), the release with its pin and whether an update waits, the address, the Windows app and whether it starts at sign-in, LAN access, the managed dashboard account, the last log lines and a command that shows more of the log. Start is offered for `not_running` only when Polytropos runs the service (`managed`) or the desktop app (`desktop`), restart only for `managed`, and neither when the Health card already shows that button.
 
 ### The key helper
 
@@ -105,7 +105,6 @@ The quota and getting-started texts follow FreeLLMAPI's own code (MIT, credited 
 
 ## Asked of freellmapi_api.py
 
-Two things this view works around, for the owner of the FreeLLMAPI backend:
+One thing this view works around, for the owner of the FreeLLMAPI backend:
 
-- `health.low_pools`, and so the attention items `freellmapi.quota.<pool>`, include pools that refill within the hour (a per-minute window). The outlook and the notice leave them out by the rule above, but the attention list still shows them. Filtering them there, with the pool's window, would make the three agree.
 - `_forecast_pool` and `_health_pools` drop a `reset_at` that has passed but keep `remaining`, so an empty pool without a reset time can be an old reading or one that never had a reset. Sending the passed reset (or a `stale: true`) would let the view say which.

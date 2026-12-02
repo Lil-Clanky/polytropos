@@ -230,9 +230,23 @@ def _sign_in_needed(base: str, call: Call) -> Problem:
                                "manage its keys.", session="sign_in_needed")
 
 
+def _answers(base: str, call: Call) -> bool:
+    """FreeLLMAPI's own /livez answers at base, as health() tells it apart from another program."""
+    # shortcut: a program that copies /livez's JSON still passes; only the managed service holding the port stops it
+    code, live = call("GET", f"{base}/livez", timeout=2.0)
+    return code is not None and isinstance(live, dict) and "status" in live
+
+
+def _not_answering(base: str) -> Problem:
+    return Problem(503, f"FreeLLMAPI does not answer at {shown_url(base)}: it is not running, or another program uses "
+                        "its port.", session="not_running")
+
+
 def api(method: str, base: str, path: str, *, body: Any = None, call: Call = call) -> tuple[int | None, Any]:
     """A dashboard API call with the session. A refused session is replaced once; with none to be had it raises the
-    Problem that says how to get one."""
+    Problem that says how to get one. No session or password goes out before FreeLLMAPI itself answers at base."""
+    if not _answers(base, call):
+        raise _not_answering(base)
     token = _token(base, call)
     if token is None:
         raise _sign_in_needed(base, call)
@@ -248,6 +262,8 @@ def api(method: str, base: str, path: str, *, body: Any = None, call: Call = cal
 
 def sign_in(base: str, email: str, password: str, *, call: Call = call) -> dict:
     """Sign in with the user's dashboard account. The password goes to FreeLLMAPI only; the session stays here."""
+    if not _answers(base, call):
+        raise _not_answering(base)
     status, data = call("POST", f"{base}/api/auth/login", body={"email": email, "password": password})
     if status == 200 and isinstance(data, dict) and isinstance(data.get("token"), str):
         _keep(base, data["token"])
@@ -456,12 +472,21 @@ def _managed_tag() -> str:
     return freellm.FreeLLM(node="node").current_tag()  # the release the managed service runs, e.g. v0.16.36
 
 
+def _rated(pool: dict, now: float) -> bool:
+    """As the outlook rates a pool (FreeLLMAPI's quota-balance.ts): not one that refills within the hour, nor an empty
+    one whose reset passed (_forecast_pool already dropped it), so attention, the notice and the Desktop agree."""
+    reset = _when(pool["reset_at"])
+    if reset is not None:
+        return reset - now >= 3600
+    return not (isinstance(pool["remaining"], (int, float)) and pool["remaining"] <= 0)
+
+
 def _low_pools(base: str, key: str, now: float, call: Call) -> list[dict]:
     status, forecast = call("GET", f"{base}/v1/quota-forecast", key=key, timeout=3.0)
     if status != 200 or not isinstance(forecast, dict):
         return []
     pools = [_forecast_pool(p, {}, now) for p in forecast.get("pools") or [] if isinstance(p, dict)]
-    return [p for p in pools if p["low_balance"] or p["runs_out_soon"]]
+    return [p for p in pools if (p["low_balance"] or p["runs_out_soon"]) and _rated(p, now)]
 
 
 def add_to_status(data: dict, home: Path, key: str | None, *, call: Call = call, now: float | None = None) -> None:
@@ -558,7 +583,8 @@ def freellmapi_attention(status: dict) -> list[dict]:
     if h.get("update"):
         items.append(_item("freellmapi.update", "info", f"FreeLLMAPI {h['update']['pinned']} is available",
                            f"{h['update']['tag']} runs now. Update it; a failed update rolls back.",
-                           {"command": "hermes polytropos update freellmapi"}))
+                           {"action": "update.freellmapi", "label": "Update FreeLLMAPI",
+                            "command": "hermes polytropos update freellmapi"}))
     return items
 
 

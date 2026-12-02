@@ -13,8 +13,9 @@ import pytest
 import yaml
 
 from fake_freellmapi import CLIENT, UNIFIED, FakeFreeLLMAPI
-from polytropos import board, freellm
+from polytropos import actions, board, freellm
 from polytropos import freellmapi_api as fl
+from test_cli_jobs import wait
 
 ROOT = Path(__file__).resolve().parent.parent
 NOW = time.time()
@@ -136,7 +137,7 @@ def test_add_to_status_fills_in_the_card(fake, tmp_home, monkeypatch):
     monkeypatch.setattr(fl.paths, "freellmapi_port", lambda: int(fake.url.rsplit(":", 1)[1]))
     fake.forecast["pools"] = [
         {"platform": "groq", "pool": "groq::account", "used": 990, "remaining": 10, "limit": 1000,
-         "remaining_pct": 1, "reset_at": iso(3600), "low_balance": True, "seconds_until_reset": 3600,
+         "remaining_pct": 1, "reset_at": iso(7200), "low_balance": True, "seconds_until_reset": 7200,
          "rate_per_min": 2, "estimated_exhaustion_at": iso(300)},
         {"platform": "kilo", "pool": "kilo::default", "used": None, "remaining": None, "limit": 200,
          "remaining_pct": None, "reset_at": None, "low_balance": False, "seconds_until_reset": None,
@@ -155,6 +156,27 @@ def test_add_to_status_fills_in_the_card(fake, tmp_home, monkeypatch):
     assert [p["pool"] for p in h["low_pools"]] == ["groq::account"]
     assert h["port"]["configured"] == h["port"]["expected"] and h["port"]["explicit"] is False
     assert UNIFIED not in json.dumps(data)
+
+
+def test_low_pools_leave_out_what_the_outlook_does_not_rate(fake, tmp_home, monkeypatch):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    monkeypatch.setattr(fl.service, "kind", lambda: "desktop")
+    monkeypatch.setattr(fl.paths, "freellmapi_port", lambda: int(fake.url.rsplit(":", 1)[1]))
+
+    def low(platform, **extra):
+        return {"platform": platform, "pool": f"{platform}::default", "used": 95, "remaining": 5, "limit": 100,
+                "remaining_pct": 5, "low_balance": True, "rate_per_min": None, "estimated_exhaustion_at": None,
+                **extra}
+    fake.forecast["pools"] = [
+        low("groq", reset_at=iso(1800), seconds_until_reset=1800),  # a per-minute window: refills within the hour
+        low("cerebras", remaining=0, reset_at=None, seconds_until_reset=None),  # its reset passed: an old reading
+        low("google", reset_at=iso(7200), seconds_until_reset=7200)]
+    data = {"freellmapi": {"url": fake.url}}
+    fl.add_to_status(data, home, UNIFIED, now=NOW)
+    assert [p["pool"] for p in data["freellmapi"]["health"]["low_pools"]] == ["google::default"]
+    items = [i["id"] for i in fl.freellmapi_attention(data) if i["id"].startswith("freellmapi.quota.")]
+    assert items == ["freellmapi.quota.google::default"]
 
 
 def router_address(home: Path, url: str) -> None:
@@ -232,6 +254,7 @@ def test_add_to_status_works_when_freellmapi_is_down(tmp_home, monkeypatch):
     items = fl.freellmapi_attention(data)
     assert [i["id"] for i in items] == ["freellmapi.not_running", "freellmapi.update"]
     assert items[0]["fix"] == {"action": "freellmapi.start", "label": "Start FreeLLMAPI"}
+    assert items[1]["fix"]["action"] == "update.freellmapi"  # the attention panel's one-click Update
 
 
 def test_a_failed_check_leaves_the_rest_of_the_status(tmp_home, monkeypatch):
@@ -262,7 +285,7 @@ def test_attention_items_follow_the_contract(fake):
         assert set(item) == {"id", "part", "level", "title", "detail", "fix"} and item["part"] == "freellmapi"
         assert item["level"] in ("fail", "warn", "info")
         fix = item["fix"]
-        assert fix is None or set(fix) in ({"action", "label"}, {"command"})
+        assert fix is None or set(fix) in ({"action", "label"}, {"command"}, {"action", "label", "command"})
         assert "—" not in item["title"] + item["detail"]  # no em dashes in the tab's text
     assert "1,200 requests left, runs out in about 12 minutes" in items[1]["detail"]
     assert items[2]["fix"] == {"action": "router.make_default", "label": "Put the router back"}
@@ -343,12 +366,37 @@ def test_the_install_account_signs_in_on_this_machine_only():
 
     def call(method, url, **kw):
         sent.append((method, url, kw.get("body")))
+        if url.endswith("/livez"):
+            return 200, {"status": "ok"}
         return 403, {"error": {"message": "Desktop sign-in is not available"}}
     with pytest.raises(fl.Problem):
         fl.api("GET", "http://192.0.2.10:3001", "/api/keys", call=call)  # a FreeLLMAPI elsewhere
-    assert [url for _, url, _ in sent] == ["http://192.0.2.10:3001/api/auth/desktop-session",
+    assert [url for _, url, _ in sent] == ["http://192.0.2.10:3001/livez",
+                                           "http://192.0.2.10:3001/api/auth/desktop-session",
                                            "http://192.0.2.10:3001/api/auth/status"]
     assert "pw-of-this-machine" not in repr(sent)
+
+
+def test_no_session_or_password_goes_to_another_program_on_freellmapis_port(tmp_home):
+    from polytropos import freellmapi_ui
+    freellm.write_private(fl._folder() / freellm.ADMIN_FILE, {"email": "a@b.example", "password": "pw-of-this-machine"})
+    fl._keep("http://127.0.0.1:3001", "held-session")
+    fl._sessions.clear()  # held in the file only: a new dashboard process
+    sent = []
+
+    def squatter(method, url, **kw):  # FreeLLMAPI is stopped and another program took its port
+        sent.append((method, url, kw.get("token"), kw.get("body")))
+        return (200, None) if url.endswith("/livez") else (200, {})
+    base = "http://127.0.0.1:3001"
+    listing = fl.provider_list(base, call=squatter)
+    assert listing["available"] is False and listing["session"] == "not_running"
+    assert fl.quota(base, UNIFIED, call=squatter)["more_pools"] == "not_running"
+    assert freellmapi_ui.setup(base, call=squatter)["session"] == "not_running"
+    with pytest.raises(fl.Problem) as down:
+        fl.sign_in(base, "me@example.com", "the user's own password", call=squatter)
+    assert down.value.status == 503
+    assert not [s for s in sent if s[1].endswith(("/api/auth/desktop-session", "/api/auth/login")) or s[2]]
+    assert "pw-of-this-machine" not in repr(sent) and "the user's own password" not in repr(sent)
 
 
 def test_sign_in_keeps_the_session_and_never_the_password(fake):
@@ -505,6 +553,21 @@ def test_the_service_waits_while_a_polytropos_command_runs(tmp_home, monkeypatch
             assert busy.value.status == 409 and str(busy.value) == fl.BUSY
     assert started == []
     assert fl.run_action("freellmapi.start", tmp_home, {})["ok"] is True and started == [1]
+
+
+def test_a_freellmapi_stop_runs_as_a_job_and_fails_with_its_fix(tmp_home, monkeypatch):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    monkeypatch.setattr(fl.service, "kind", lambda: "managed")
+    monkeypatch.setattr(freellm.FreeLLM, "_stop", lambda self: None)
+    view = wait(home, actions.start("freellmapi.stop", {}, home)["job"])  # the POST is the confirmation
+    assert view["state"] == "done" and view["lines"] == ["FreeLLMAPI stopped. Cloud turns fail until it runs again."]
+
+    def stuck(self):
+        raise freellm.BuildError("the service did not stop; port 3001 still answers")
+    monkeypatch.setattr(freellm.FreeLLM, "_stop", stuck)
+    view = wait(home, actions.start("freellmapi.stop", {}, home)["job"])
+    assert view["state"] == "failed" and view["error"].startswith("FreeLLMAPI still runs. Stop it by hand: ")
 
 
 def test_repoint_changes_only_the_upstream_url(tmp_home, monkeypatch):
