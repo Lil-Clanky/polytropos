@@ -49,22 +49,35 @@ def _saved_port(config: Path) -> int | None:
     return port if type(port) is int and 0 < port < 65536 else None
 
 
-def freellmapi_port() -> int:
-    """3001, where Polytropos runs FreeLLMAPI and where FreeLLMAPI listens when you run it yourself. On Windows with
-    the desktop app the app's port: it moves to the next free port when its port is taken and saves the one it got as
-    "port" in %APPDATA%\\FreeLLMAPI\\config.json (config.ts). Without that file 3001, also on Windows."""
-    if sys.platform != "win32":
-        return 3001
-    # The Store (MSIX) app, identityName TashAhmed.FreeLLMAPI in desktop/electron-builder.yml, reads and writes its own
-    # copy of %APPDATA% in its package folder. That copy comes first, so a plain file that an earlier .exe install left
-    # does not win; of several packages the newest copy counts.
+def freellmapi_desktop_configs() -> list[Path]:
+    """The config.json files of FreeLLMAPI's desktop app, the one it reads first in front. Its folder is Electron's
+    userData: %APPDATA%\\FreeLLMAPI, ~/Library/Application Support/FreeLLMAPI or ~/.config/FreeLLMAPI."""
     try:
-        stored = sorted(_local_appdata().glob(f"Packages/TashAhmed.FreeLLMAPI_*/LocalCache/Roaming/{_CONFIG}"),
-                        key=lambda config: config.stat().st_mtime, reverse=True)
-        plain = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / _CONFIG
-        configs = [*stored, plain] if plain.is_file() else stored
+        if sys.platform == "win32":
+            # The Store (MSIX) app, identityName TashAhmed.FreeLLMAPI in desktop/electron-builder.yml, reads and writes
+            # its own copy of %APPDATA% in its package folder. That copy comes first, so a plain file that an earlier
+            # .exe install left does not win; of several packages the newest copy counts.
+            stored = sorted(_local_appdata().glob(f"Packages/TashAhmed.FreeLLMAPI_*/LocalCache/Roaming/{_CONFIG}"),
+                            key=lambda config: config.stat().st_mtime, reverse=True)
+            plain = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / _CONFIG
+            return [*stored, plain] if plain.is_file() else stored
+        base = (Path.home() / "Library" / "Application Support" if sys.platform == "darwin"
+                else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"))
+        return [base / _CONFIG] if (base / _CONFIG).is_file() else []
     except (OSError, RuntimeError):  # an unreadable folder, or no home: this runs when the plugins load
-        configs = []
+        return []
+
+
+def freellmapi_port() -> int:
+    """3001, where Polytropos runs FreeLLMAPI and where FreeLLMAPI listens when you run it yourself. With FreeLLMAPI's
+    desktop app (and no FreeLLMAPI that Polytropos runs) the app's port: it moves to the next free port when its port is
+    taken and saves the one it got as "port" in its config.json (config.ts)."""
+    try:
+        if sys.platform != "win32" and (data_dir() / "freellmapi" / "current").is_symlink():
+            return 3001  # Polytropos runs FreeLLMAPI as a service here, also when the desktop app is installed too
+    except (OSError, RuntimeError):
+        pass
+    configs = freellmapi_desktop_configs()
     if not configs:  # no desktop app: a FreeLLMAPI run from its source listens on 3001
         return 3001
     return next((port for config in configs if (port := _saved_port(config))), FREELLMAPI_DESKTOP_PORT)

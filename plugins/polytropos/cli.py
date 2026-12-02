@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 from urllib.parse import urlparse
 
-from . import board, doctor, programs, recall, vault
+from . import board, doctor, freellmapi_service, programs, recall, vault
 from ._shared import canary, guard, paths
 from .freellm import DESKTOP_PORT, PORT, REPO_URL, FreeLLM, Pin, PortBusy, _default_get, secret
 from .services import ServiceManager
@@ -41,13 +41,19 @@ PLUGIN_UPDATES = ("Hermes updates the Polytropos plugins themselves. After an in
                   "hermes plugins update. After a pack install, run hermes plugins pack install --force with the "
                   "hermes-pack.yaml of the newer release.")
 # FreeLLMAPI's README: the Store app is signed and updates itself; the Releases .exe is the same app, unsigned.
-# desktop/src/tray-platform.ts: on Windows a click on the tray icon opens the dashboard.
+# desktop/src/tray-platform.ts: on Windows a click on the tray icon opens the dashboard. freellmapi work package [64] [80]
 WINDOWS_FREELLMAPI = (
     "On Windows FreeLLMAPI runs as its own desktop app, and Polytropos uses it as it is. Install it from the "
-    "Microsoft Store (https://apps.microsoft.com/detail/9PBN6G8K2B7F), which keeps it updated, or from "
-    "https://github.com/tashfeenahmed/freellmapi/releases, and open it. It serves the API on "
-    f"127.0.0.1:{DESKTOP_PORT}, or the next free port. Click its tray icon to open the dashboard: the Keys page "
-    "shows the unified API key.")
+    "Microsoft Store (https://apps.microsoft.com/detail/9PBN6G8K2B7F): it is signed and updates itself. The .exe on "
+    "FreeLLMAPI's GitHub page is unsigned, so Smart App Control blocks it, and without Smart App Control Windows "
+    "warns first (More info, then Run anyway); skip the .zip, which does not update itself. Open the app: it serves "
+    f"the API on 127.0.0.1:{DESKTOP_PORT}, or the next free port. Its tray icon can hide in the overflow area next to "
+    "the clock. Click it to open the dashboard: the Keys page shows the unified API key. Right-click it and choose "
+    "Show Compact Panel for Copy Key and Start at login; the Store app needs the Polytropos tab's Start at login "
+    "instead.")
+DESKTOP_FREELLMAPI = (  # freellmapi work package [72]: macOS and Linux; {port} is the one the app saved
+    "FreeLLMAPI's desktop app is installed here, so Polytropos uses it instead of running a second FreeLLMAPI. Keep "
+    "it open: it serves the API on 127.0.0.1:{port}.")
 _HERE = Path(__file__).resolve()
 
 
@@ -390,22 +396,27 @@ def _install(args, fx: Effects) -> int:
     elif not only or "freellmapi" in only:
         fl, pin = fx.fl(), _pin(lock)
         found = fl.detect()
-        if found.listening and not found.is_freellmapi:
+        # freellmapi work package [72]: FreeLLMAPI's desktop app, also while it is closed, and no service of ours
+        desktop = bool(paths.freellmapi_desktop_configs()) and not fl.current_tag()
+        if found.listening and not found.is_freellmapi and not desktop:  # the app moves to a free port by itself
             print(f"Port {PORT} is used by a program that is not FreeLLMAPI, so FreeLLMAPI cannot run there. "
                   f"Stop that program or free port {PORT}, then run hermes polytropos install again.")
             return 1
         if found.managed:
             use_shared(state, "freellmapi", profile, version=fl.current_tag() or pin.tag, installed_by_us=True)
             print("FreeLLMAPI already runs as the Polytropos service.")
-        elif found.is_freellmapi:
+        elif found.is_freellmapi or desktop:
             use_shared(state, "freellmapi", profile, version="", installed_by_us=False)
             set_mode(state, "freellmapi", "external")
-            print(f"A FreeLLMAPI already answers on port {PORT}, so Polytropos uses it as it is. To let Polytropos "
+            print(DESKTOP_FREELLMAPI.format(port=paths.freellmapi_port()) if desktop else
+                  f"A FreeLLMAPI already answers on port {PORT}, so Polytropos uses it as it is. To let Polytropos "
                   "run it as a service, stop it and run: hermes polytropos adopt --from <its checkout>")
         else:
             try:
                 fl.install(pin)
                 print(f"FreeLLMAPI {pin.tag} runs as a service on 127.0.0.1:{PORT}.")
+                if note := freellmapi_service.account_text():  # freellmapi work package [79]
+                    print(note)
             except Exception as err:  # build, node, port or service errors stop this step only
                 print(f"FreeLLMAPI was not installed: {err}")
                 failed += 1

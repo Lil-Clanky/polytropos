@@ -92,6 +92,7 @@ def status():
     def make():
         data = board.status(home, _key(), hermes_version=_hermes_version())
         data["memory"] = recall.status(home, board.config(home))
+        fl.add_to_status(data, home, _key())  # freellmapi work package: health, real version
         return data
     return board.cached(("status", str(home)), make)
 
@@ -167,7 +168,7 @@ def models_view(home: Path) -> dict:
     def make():
         cfg = board.router_config(home)
         return {"local": board.local_models(cfg, verdicts=board.matrix_verdicts()),
-                "cloud": board.cloud_models(cfg, _key())}
+                "cloud": board.cloud_models(cfg, _key(), get=fl.models_get(str(home)))}  # freellmapi work package
     return board.cached(("models", str(home)), make, ttl=60.0)  # the view polls every 30 s; models change seldom
 
 
@@ -267,3 +268,124 @@ def run_doctor():
         except OSError as error:
             raise HTTPException(status_code=500, detail=f"The doctor could not start: {type(error).__name__}")
     return {"running": True}
+
+
+# --- freellmapi work package: FreeLLMAPI's quota, usage, key helper, service and actions. Thin routes over
+# freellmapi_api and freellmapi_service; docs/dev/freellmapi.md is the contract for the views. Keys stay here.
+from fastapi.responses import JSONResponse  # noqa: E402
+
+fl = importlib.import_module(_pkg.__name__ + ".freellmapi_api")
+fl_service = importlib.import_module(_pkg.__name__ + ".freellmapi_service")
+
+
+def _fl_base(home: Path) -> str:
+    return board.freellmapi_url(board.router_config(home))
+
+
+def _fl_error(message: str, status: int = 400, **extra) -> JSONResponse:
+    return JSONResponse({"error": message, **extra}, status_code=status)
+
+
+def _fl_run(home: Path, run):
+    """A change in FreeLLMAPI: its answer, or its Problem as {"error": ...}; the views show the change at once."""
+    try:
+        return run()
+    except fl.Problem as problem:
+        return _fl_error(str(problem), problem.status, **problem.extra)
+    finally:
+        fl.forget(home)
+
+
+@router.get("/freellmapi/quota")
+def freellmapi_quota():
+    home = _home()
+    return board.cached(("freellmapi-quota", str(home)), lambda: fl.quota(_fl_base(home), _key()))
+
+
+@router.get("/freellmapi/usage")
+def freellmapi_usage():
+    home = _home()
+    return board.cached(("freellmapi-usage", str(home)), lambda: fl.usage(_fl_base(home), _key()), ttl=60.0)
+
+
+@router.get("/freellmapi/providers")
+def freellmapi_providers():
+    home = _home()
+    return board.cached(("freellmapi-providers", str(home)), lambda: fl.provider_list(_fl_base(home)))
+
+
+@router.post("/freellmapi/keys")
+def freellmapi_add_key(body: dict = Body(...)):
+    platform, key, label = body.get("platform"), body.get("key"), body.get("label")
+    key = (key.strip() or None) if isinstance(key, str) else key  # a pasted key often ends in a newline
+    if not isinstance(platform, str) or not fl.PLATFORM.fullmatch(platform):
+        return _fl_error("platform must be a FreeLLMAPI provider id.")
+    if key is not None and not (isinstance(key, str) and fl.PROVIDER_KEY.fullmatch(key)):
+        return _fl_error("key must be one key: 4 to 4096 characters, no spaces.")
+    if label is not None and not (isinstance(label, str) and len(label) <= 80 and label.isprintable()):
+        return _fl_error("label must be one line of at most 80 characters.")
+    home = _home()
+    return _fl_run(home, lambda: fl.add_key(_fl_base(home), platform, key, label or None))
+
+
+@router.post("/freellmapi/keys/{key_id}/test")
+def freellmapi_check_key(key_id: int):
+    if not 0 < key_id < 2**31:
+        return _fl_error("key_id must be a key's id.")
+    home = _home()
+    return _fl_run(home, lambda: fl.check_key(_fl_base(home), key_id))
+
+
+@router.post("/freellmapi/providers/{platform}")
+def freellmapi_set_provider(platform: str, body: dict = Body(...)):
+    enabled = body.get("enabled")
+    if not fl.PLATFORM.fullmatch(platform) or not isinstance(enabled, bool):
+        return _fl_error('Send {"enabled": true} or {"enabled": false} for a FreeLLMAPI provider id.')
+    home = _home()
+    return _fl_run(home, lambda: fl.set_provider(_fl_base(home), platform, enabled))
+
+
+@router.post("/freellmapi/keyless/{choice}")
+def freellmapi_keyless(choice: str):
+    if choice not in ("enable", "dismiss"):
+        return _fl_error("choice must be enable or dismiss.")
+    home = _home()
+    return _fl_run(home, lambda: fl.keyless_choice(_fl_base(home), choice))
+
+
+@router.post("/freellmapi/sign-in")
+def freellmapi_sign_in(body: dict = Body(...)):
+    email, password = body.get("email"), body.get("password")
+    if not (isinstance(email, str) and "@" in email and len(email) <= 254) or \
+            not (isinstance(password, str) and 0 < len(password) <= 1024):
+        return _fl_error("Send the email and password of FreeLLMAPI's dashboard account.")
+    home = _home()
+    return _fl_run(home, lambda: fl.sign_in(_fl_base(home), email, password))
+
+
+@router.post("/freellmapi/sign-out")
+def freellmapi_sign_out():
+    home = _home()
+    return _fl_run(home, lambda: fl.sign_out(_fl_base(home)))
+
+
+@router.get("/freellmapi/service")
+def freellmapi_service():
+    return board.cached(("freellmapi-service",), fl_service.info)
+
+
+@router.get("/freellmapi/logs")
+def freellmapi_logs():
+    return fl_service.logs()
+
+
+@router.get("/freellmapi/actions")
+def freellmapi_actions():
+    return {"actions": fl.describe_actions(_home())}
+
+
+@router.post("/freellmapi/actions/{action_id}")
+def freellmapi_action(action_id: str, body: dict | None = Body(None)):
+    """Run one action of fl.ACTIONS; one with a confirm question needs {"confirm": true}."""
+    home = _home()
+    return _fl_run(home, lambda: fl.run_action(action_id, home, body or {}))

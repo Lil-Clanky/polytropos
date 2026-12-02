@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 from ._shared import paths
+from .freellmapi_providers import OFF_BY_DEFAULT
 from .programs import child_env
 from .services import ServiceManager, ServiceSpec
 from .state import load_state
@@ -31,6 +32,24 @@ _DATA_FILES = ("freeapi.db", "freeapi.db-wal", "freeapi.db-shm", ".encryption-ke
 _SECRET_FILES = {".encryption-key", ".env"}
 _KEY_LINE = re.compile(r"^\s*(?:export\s+)?ENCRYPTION_KEY(?:\s*=|:\s)\s*([^\s#]*)")
 _PLACEHOLDER = "your-64-char-hex-key-here"  # crypto.ts treats this value as no key
+# FREEAPI_CONFIG_PATH: FreeLLMAPI applies this file at every boot, before it listens (services/declarative-config.ts).
+# A boot with a missing or invalid file fails, so the file always exists and holds at least {}.
+DECLARATIVE_CONFIG = "declarative-config.json"
+ADMIN_FILE = "dashboard-admin.json"  # the dashboard account Polytropos created at install; the key helper signs in with it
+ADMIN_EMAIL = "polytropos@freellmapi.invalid"  # passes zod's email check; FreeLLMAPI never mails it
+
+
+def write_private(path: Path, data: dict) -> None:
+    """Write JSON readable by this user only (mode 0o600), replacing the old file in one step."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _usable_key(raw: str) -> bool:
@@ -222,6 +241,33 @@ class FreeLLM:
         env.chmod(0o600)
         return env
 
+    def ensure_config(self) -> Path:
+        """The declarative config. A new install gets a dashboard account (so no other program can claim the setup
+        page) and keeps the providers that log or train on prompts off. An existing database keeps its accounts and
+        providers: it gets {}."""
+        path = self.root / DECLARATIVE_CONFIG
+        if path.is_file():
+            return path
+        if (self._data_dir() / "freeapi.db").exists():
+            write_private(path, {})
+            return path
+        password = secrets.token_urlsafe(24)
+        write_private(self.root / ADMIN_FILE, {"email": ADMIN_EMAIL, "password": password})
+        write_private(path, {"admin": {"email": ADMIN_EMAIL, "password": password},
+                             "keys": [{"platform": p, "enabled": False} for p in OFF_BY_DEFAULT]})
+        return path
+
+    def settle_config(self) -> None:
+        """After a boot: FreeLLMAPI applies the file at every boot, and `enabled: false` would undo a provider the user
+        turned on later. The account and the key rows exist by then, so the file becomes {}."""
+        path = self.root / DECLARATIVE_CONFIG
+        try:
+            if json.loads(path.read_text(encoding="utf-8")) == {}:
+                return
+        except (OSError, ValueError):
+            pass
+        write_private(path, {})
+
     def current_tag(self) -> str:
         link = self.root / "current"
         return Path(os.readlink(link)).name if link.is_symlink() else ""
@@ -236,6 +282,7 @@ class FreeLLM:
         deadline = time.monotonic() + self.ready_timeout
         while True:
             if self.detect().is_freellmapi:
+                self.settle_config()  # it answers, so it applied the declarative config before it listened
                 return True
             if time.monotonic() >= deadline:
                 return False
@@ -246,7 +293,8 @@ class FreeLLM:
             program=[self.node, str(self.root / "current/server/dist/index.js")],
             env={"PORT": str(PORT), "HOST": "127.0.0.1", "NODE_ENV": "production",
                  "FREEAPI_ENV_PATH": str(self.root / "data/.env"),
-                 "FREEAPI_DB_PATH": str(self.root / "data/freeapi.db")},
+                 "FREEAPI_DB_PATH": str(self.root / "data/freeapi.db"),
+                 "FREEAPI_CONFIG_PATH": str(self.root / DECLARATIVE_CONFIG)},
             workdir=self.root / "current",
             log_path=paths.state_dir() / "freellmapi.log",
         )
@@ -260,6 +308,7 @@ class FreeLLM:
             raise NodeMissing(why)
         self.build(pin)
         self.ensure_env()
+        self.ensure_config()
         self._point(pin.tag)
         self.services.install(self._spec())
         if not self._wait_ready():
