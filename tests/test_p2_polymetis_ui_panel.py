@@ -98,6 +98,31 @@ def parse_settings(get):
 ''',
 }
 
+# Polymetis 0.1.0, the version hermes-pack.yaml pins: parse_settings, rank, tip and session_level, no parse_mapping or explain
+RANKED = {**OLD, "catalog.py": '''
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Skill:
+    name: str
+    description: str
+    category: str
+''', "search.py": '''
+def rank(query, skills, *, pin=(), block=frozenset(), limit=10):
+    words = set(query.lower().split())
+    found = [(s.name, float(len(words & set((s.name + " " + s.description).lower().split())))) for s in skills
+             if s.name not in block]
+    return sorted([f for f in found if f[1]], key=lambda f: (-f[1], f[0]))[:limit]
+''', "decide.py": '''
+def session_level(settings, *, platform, top):
+    return ("lean", "match") if top >= settings.min_score else ("none", "no_match")
+
+
+def tip(settings, candidates):
+    return [n for n, s in candidates if s >= settings.min_score][:settings.max_tips]
+'''}
+
 SKILLS = [{"name": "git", "description": "Use git to commit and merge", "category": "dev"},
           {"name": "pdf", "description": "Read and fill PDF files", "category": "docs"},
           {"name": "plan", "description": "Plan a project step by step", "category": "work"}]
@@ -176,6 +201,21 @@ def test_state_reads_the_settings_the_gateway_and_the_experiment(home):
     assert panel.state(home)["ablation"]["state"] == "ended"
     profile(home, settings={"ablation": {"share": 0, "until": None}})
     assert panel.state(home)["ablation"]["state"] == "off"
+
+
+def test_an_older_polymetis_is_read_and_explained_by_hand(home):
+    profile(home, code=RANKED, settings={"apply": ["tips"], "min_score": 1, "min_scroe": 3})
+    mods = panel.modules(home)
+    assert panel.features(mods)["rank"] and not panel.features(mods)["explain"]
+    found, problems = panel.parse(mods, {"min_scroe": 3, "ablation": {"share": 0.25, "until": datetime.date(2099, 1, 31)}})
+    assert problems == ["min_scroe: not a Polymetis setting", panel.UNQUOTED]
+    assert panel.as_mapping(found) == {"apply": [], "log": True, "min_score": 1.0, "max_tips": 1, "pin": [], "block": [],
+                                       "platform_levels": {}, "local_tools": ["terminal"],
+                                       "ablation": {"share": 0.25, "until": "2099-01-31"}}
+    e = panel.explain(home, "plan a git commit", "cli")
+    assert [(k["name"], k["why"]) for k in e["skills"]] == [("git", "tip"), ("plan", "over_max_tips")]
+    assert (e["level"], e["tip"], e["tip_given"], e["can_explain"]) == ("lean", ["git"], True, False)
+    assert any(p["key"] == "min_scroe" for p in panel.state(home)["problems"])
 
 
 def test_state_gives_the_update_that_moves_a_pinned_polymetis(home):
