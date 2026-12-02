@@ -15,8 +15,12 @@ function DkSession() {
 }
 
 function DkNodeList(props) {
-  const nodes = props.nodes;
-  return h("div", { className: "poly-dk-strip", role: "list", "aria-label": props.label },
+  const nodes = props.nodes, ref = useRef(null), last = nodes[nodes.length - 1] || {};
+  useLayoutEffect(() => {  // the newest step matters most: keep it in view when the row is wider than its room
+    const el = ref.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [nodes.length, last.key, last.kind, last.sub]);
+  return h("div", { ref: ref, className: "poly-dk-strip", role: "list", "aria-label": props.label },
     nodes.map((n, i) => h(React.Fragment, { key: n.key },
       i ? h("span", { className: "poly-dk-link" + (n.kind === "skip" ? " poly-dk-link-skip" : ""), "aria-hidden": "true" }) : null,
       h("span", { role: "listitem", className: "poly-dk-node" + (DkNodeClass[n.kind] || "")

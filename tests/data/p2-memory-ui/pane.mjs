@@ -222,3 +222,4 @@ assert.equal(steady(null, "work"), null);
 assert.equal(steady(GRAPH, "work"), GRAPH);
 
 console.log("memory pane smoke ok");
+process.exit(0);  // the Desktop half's live poll keeps a 10 s timer pending

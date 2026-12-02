@@ -122,6 +122,7 @@ const API = {
     return { saved: true, view: { polymetis: { ...POLYMETIS, values: pmSaved } } };
   },
   "/doctor": { running: true },
+  "/desktop/dashboard": { url: "http://127.0.0.1:9119" },
 };
 
 function reply(path, opts) {
@@ -173,6 +174,9 @@ function fakeCtx({ events = true } = {}) {
 const part = (ctx, area) => ctx.parts.find((p) => p.area === area);
 const off = (ctx) => ctx.disposers.splice(0).forEach((fn) => fn());
 const asked = (ctx, what) => ctx.asked.filter((a) => a.includes(what));
+// the last request the test made: the live poll runs on real timers and can ask in between
+const lastAsked = (ctx) => ctx.asked.filter((a) => !["GET /live", "GET /desktop/glance", "GET /desktop/models"]
+  .includes(a)).at(-1);
 
 // --- a live turn, as the router's event carries it (docs/dev/live.md), and what Hermes says a chat runs
 
@@ -245,6 +249,17 @@ says(strip.text(), "Polytropos: Answering on qwen3:8b", "simple route", "classif
      "Keep on this machine");
 lacks(strip.text(), "Classifying");  // the tier is known, so the classifier is the route's reason
 assert.equal(strip.hosts().filter((e) => e.props.role === "listitem").length, 3);
+// wider than the composer: each new step scrolls the row to its end, so the model at work stays in view (dk_react.mjs
+// attaches no refs, so the row's element is set by hand)
+const row = strip.hosts().find((e) => e.props.role === "list");
+row.props.ref.current = { scrollLeft: 0, scrollWidth: 900 };
+send(ctx, RUNTIME, turn({ phase: "thinking", steps: [...STEPS.slice(0, 5),
+  { t_ms: 600, kind: "thinking", slot: "ollama/qwen3:8b", local: true, why: null, detail: null }] }));
+await strip.flush();
+says(strip.text(), "thinking");
+assert.equal(row.props.ref.current.scrollLeft, 900);
+send(ctx, RUNTIME, turn());
+await strip.flush();
 assert.equal(label(), "Polytropos: Answering on qwen3:8b");
 assert.equal(pill("auto"), "Polytropos · qwen3:8b");
 assert.equal(pill("local"), null);
@@ -314,6 +329,13 @@ const key = async (k) => {
   return page.flush();
 };
 assert.equal(selected(), "Routing log");
+// the Desktop's own settings page and the memory graph pane, named in the lead and a button away
+says(page.text(), "Its settings, Polymetis's among them, are under Settings, Plugins, Polytropos, and the memory graph "
+     + "opens as a pane.");
+await page.click("Memory graph");
+assert.deepEqual(calls.reveal, ["polytropos:memory-graph"]);
+await page.click("Settings");
+assert.equal(calls.navigate.at(-1), "/settings?tab=plugins&plugin=polytropos");
 says(page.text(), "qwen3:8b, local", "simple · classifier · 0.4 s", "llama-3.3-70b, cloud", "complex · channel hint: telegram",
      "No model took it", "complex · default route", "Filters and details in dashboard", "Older");
 assert.equal(page.find("qwen3:8b, local", "button").props["aria-expanded"], "false");
@@ -356,11 +378,22 @@ says(page.text(), "Use the router: done");
 await page.click("Copy the command hermes polytropos install --only ollama");
 assert.deepEqual(ctx.copied, ["hermes polytropos install --only ollama"]);
 says(page.text(), "Copied");
-ctx.openOk = false;  // the Desktop could not open the browser: the way by hand
+ctx.openOk = false;  // the Desktop could not open the browser: the address by hand
 await page.click("Fix in dashboard");
+assert.equal(lastAsked(ctx), "GET /desktop/dashboard");  // asked at the click: where hermes dashboard runs now
 assert.equal(ctx.opened.at(-1), "http://127.0.0.1:9119/polytropos?view=overview");
-says(page.text(), "Start it with", "hermes dashboard", "then open http://127.0.0.1:9119/polytropos?view=overview");
+says(page.text(), "Open http://127.0.0.1:9119/polytropos?view=overview in your browser.");
 ctx.openOk = true;
+API["/desktop/dashboard"] = { url: null };  // no hermes dashboard runs: the command, and no browser on a dead port
+const openedBefore = ctx.opened.length;
+await page.click("Fix in dashboard");
+assert.equal(ctx.opened.length, openedBefore);
+says(page.text(), "Start the web dashboard with", "hermes dashboard", "then try again");
+API["/desktop/dashboard"] = { url: "http://127.0.0.1:9200" };  // a dashboard on another port: that one opens
+await page.click("Fix in dashboard");
+assert.equal(ctx.opened.at(-1), "http://127.0.0.1:9200/polytropos?view=overview");
+lacks(page.text(), "Start the web dashboard with", "in your browser.");
+API["/desktop/dashboard"] = { url: "http://127.0.0.1:9119" };
 
 // the fixes while GET /actions is still asked, and when it fails: no button without a reason, the way by hand instead
 const ACTIONS = API["/actions"];
@@ -399,6 +432,8 @@ assert.deepEqual(meters.map((m) => [m.props["aria-label"], m.props["aria-valueno
                  [["Groq quota left", 12], ["Gemini quota left", 55]]);
 await page.click("Open FreeLLMAPI");
 assert.equal(ctx.opened.at(-1), "http://127.0.0.1:3001");
+await page.click("Open in dashboard");  // the view the dashboard's nav calls FreeLLMAPI, not its old name
+assert.equal(ctx.opened.at(-1), "http://127.0.0.1:9119/polytropos?view=freellmapi");
 for (const [quota, shown] of [
   [{ available: false, state: "no_key", reason: "This profile has no FreeLLMAPI key." }, "This profile has no FreeLLMAPI key."],
   [new Error('502: {"detail":"FreeLLMAPI did not answer"}'), "Could not be read: FreeLLMAPI did not answer"],
@@ -457,10 +492,10 @@ says(set.text(), "simple qwen3:8b on ollama, then auto on freellmapi", "complex 
      "Edit in dashboard", "Hermes Desktop changes the memory guard, keep awake and the FreeLLMAPI key itself");
 assert.equal(asked(ctx, "GET /settings").length, 1);  // one request for the page's sections
 await set.click("Show the router's steps", "switch");
-assert.equal(ctx.asked.at(-1), 'PUT /settings/router {"show_steps":false}');
+assert.equal(lastAsked(ctx), 'PUT /settings/router {"show_steps":false}');
 assert.equal(on("Show the router's steps"), "false");
 await set.click("Ponytail's rules for local models", "switch");
-assert.equal(ctx.asked.at(-1), 'PUT /settings/router {"ponytail_local":"keep"}');
+assert.equal(lastAsked(ctx), 'PUT /settings/router {"ponytail_local":"keep"}');
 assert.equal(on("Ponytail's rules for local models"), "true");
 API["/settings/router"] = new Error('409: {"detail":"Another save holds the settings now. Try again in a moment."}');
 await set.click("Send stored memories to cloud models", "switch");
@@ -468,15 +503,16 @@ says(set.text(), "Not saved: Another save holds the settings now. Try again in a
 assert.equal(on("Send stored memories to cloud models"), "false");
 
 // Polymetis: its switches and numbers change here, its lists show here
-says(set.text(), "Polymetis", "Changes apply mostly from the next session.", "Pinned skills come first: git.",
+says(set.text(), "Polymetis", "Changes apply mostly from the next session.", "The Polymetis view of the web dashboard",
+     "Pinned skills come first: git.",
      "Blocked skills leave the index: none.", "Tools for local models clarify, memory.", "telegram: lean.");
 assert.deepEqual(["Give strong models a tip", "Smaller requests for local models", "Log Polymetis's choices"].map(on),
                  ["true", "false", "true"]);
 await set.click("Smaller requests for local models", "switch");
-assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"apply":["tips","local_tools"]}');
+assert.equal(lastAsked(ctx), 'PUT /settings/polymetis {"apply":["tips","local_tools"]}');
 assert.equal(on("Smaller requests for local models"), "true");
 await set.click("Give strong models a tip", "switch");
-assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"apply":["local_tools"]}');
+assert.equal(lastAsked(ctx), 'PUT /settings/polymetis {"apply":["local_tools"]}');
 assert.equal(on("Give strong models a tip"), "false");
 const field = (name) => set.find(name, "input");
 assert.equal(field("Least match for a tip").props.value, "5");
@@ -486,14 +522,14 @@ assert.equal(field("Least match for a tip").props.value, "12.5");
 assert.equal(asked(ctx, "PUT /settings/polymetis {\"min_score\"").length, 0);  // not saved at each key
 field("Least match for a tip").props.onBlur();
 await set.flush();
-assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"min_score":12.5}');
+assert.equal(lastAsked(ctx), 'PUT /settings/polymetis {"min_score":12.5}');
 assert.equal(field("Least match for a tip").props.value, "12.5");
 API["/settings/polymetis"] = new Error('400: {"detail":{"field":"max_tips","message":"expected a whole number from 0 to 5"}}');
 field("Skills per tip").props.onChange({ target: { value: "9" } });
 await set.flush();
 field("Skills per tip").props.onKeyDown({ key: "Enter" });
 await set.flush();
-assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"max_tips":9}');
+assert.equal(lastAsked(ctx), 'PUT /settings/polymetis {"max_tips":9}');
 says(set.text(), "Not saved: expected a whole number from 0 to 5");
 assert.equal(field("Skills per tip").props.value, "2");  // the saved value again
 set.unmount();
@@ -670,6 +706,25 @@ keep2.unmount();
 API["/desktop/models"] = MODELS;
 host.state.profile.set("default");
 await settle();
+
+// --- a fix that runs as a job stops watching it once the Desktop shows another profile, which has no such job, or
+//     once the plugin is off
+API["/jobs/j1"] = { state: "running" };
+for (const leave of [() => host.state.profile.set("work"), () => off(ctx)]) {
+  const jobs = mount(h(part(ctx, "routes").render));
+  await jobs.flush();
+  const fixing = jobs.find("Start FreeLLMAPI", "button").props.onClick();
+  await jobs.flush();
+  says(jobs.text(), "Start FreeLLMAPI: running...");
+  const polls = asked(ctx, "GET /jobs/j1").length;
+  leave();
+  await Promise.race([fixing, settle(2000)]);
+  await settle(200);  // a poll that went on would be due 1.5 s after the last
+  assert.equal(asked(ctx, "GET /jobs/j1").length, polls);
+  jobs.unmount();
+}
+host.state.profile.set("default");
+API["/jobs/j1"] = { state: "done", result: { ok: true } };
 
 // --- turned off: its style goes, nothing it had stays
 

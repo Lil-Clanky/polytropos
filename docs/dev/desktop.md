@@ -12,11 +12,11 @@ in a real Desktop. The last section lists what could not be confirmed.
 
 | Part | Where | What it shows or does |
 |---|---|---|
-| Page | `routes` at `/polytropos`, with a `sidebar.nav` row | Five views as tabs (`DkTab`): Now (the live turns with their routes), Overview (the health checks from `GET /status`, what needs attention from `GET /attention` with its fixes, today's split, the last route, the doctor's last run, the versions), Routing log, Models and FreeLLMAPI. Buttons: Refresh, Run doctor, and "Open in dashboard" where the web dashboard has more. |
+| Page | `routes` at `/polytropos`, with a `sidebar.nav` row | Five views as tabs (`DkTab`): Now (the live turns with their routes), Overview (the health checks from `GET /status`, what needs attention from `GET /attention` with its fixes, today's split, the last route, the doctor's last run, the versions), Routing log, Models and FreeLLMAPI. Buttons: Refresh, Run doctor, Memory graph (`SDK.host.revealPane("polytropos:memory-graph")`, when the Desktop has it), Settings (`/settings?tab=plugins&plugin=polytropos`, when the Desktop has settings pages), and "Open in dashboard" where the web dashboard has more. |
 | Status bar item | `statusBar.right` | A dot and a few words: while a turn runs `Polytropos: <its step>`, otherwise `Polytropos ok · 80% local today`, the worst fault by name (`FreeLLMAPI down`, `Ollama down`, `Router not installed`, ...), or `Polytropos unreachable` / `not loaded` / `error`. Its menu has the step now, the checks, today's split, the last route, the two lowest free quota pools, the `POLY.menuRows`, and Open Polytropos, Open the routing log and Run Polytropos doctor. Users can hide it with a right-click on the bar. |
 | Settings page | `registerSettingsPage` | The router's switches `show_steps`, `save_traces`, `memory_to_cloud` and `ponytail_local` (`GET /settings`, `PUT /settings/router`), the routes read-only, Polymetis's switches and numbers when it is installed (`PUT /settings/polymetis`) with its lists read-only, which settings the Desktop changes itself (memory guard and keep awake in the Agent settings that Hermes adds under this page from plugin.yaml; the FreeLLMAPI key on Settings, Providers, API keys, the Polytropos router's card) and where the others live. |
 | Palette | `palette` | Open Polytropos; Run Polytropos doctor (`POST /doctor`); Open Polytropos routing log; Open FreeLLMAPI in Polytropos. |
-| Live route | `composer.top` | The turn of this composer's chat, step by step, then folded to one summary line. See [The live parts](#the-live-parts-phase-2). |
+| Live route | `composer.top` | The turn of this composer's chat, step by step (a row wider than the composer scrolls to its newest step), then folded to one summary line. See [The live parts](#the-live-parts-phase-2). |
 | Keep on this machine | `composer.top`, beside the live route | Switches the chat to the router's `local` model and back to `auto`, through the Desktop's confirm dialog when Hermes asks. |
 | Model pill and menu | `composer.modelPill`, `modelMenu.row` | `Polytropos · <the model that answered last>` while that is certain for every composer on screen; the router's rows marked local, cloud, local + cloud or no model. |
 | Chat list | `sessionRow.trailing` | Where each chat's requests ran: `local`, `cloud` or the local share. |
@@ -350,10 +350,35 @@ missing or foreign `state.db`, 60 compactions and the cap, Hermes's order among 
 without `last_activity_at` and `messages`, damaged times), the merge per chat, the lowest pools and the glance file,
 the widget's install and its removal by uninstall, the glance after a turn (only with the widget, at most every five
 minutes, a failed ask, the turn's context on a thread of its own, the `post_llm_call` hook), the `ponytail_local`
-setting, and the three routes through FastAPI's TestClient, 400s included. No network: FreeLLMAPI's quota and the
-router's config are monkeypatched.
+setting, the web dashboard's address from ledger entries, and the four routes through FastAPI's TestClient, 400s
+included. No network: FreeLLMAPI's quota, the router's config and Hermes's spawn ledger are monkeypatched.
 
 CI runs `python scripts/build_desktop.py --check` (`.github/workflows/test.yml`).
+
+## Trying the half in a browser
+
+Hermes v0.23.2, v0.23.3 and main serve the Desktop in a browser too: `hermes webapp`, from the gateway when
+`webapp.enabled` is set in config.yaml. It loads plugin halves the same way (`desktop_plugin_halves.py`), so the
+half can be tried without Electron:
+
+- `scripts/dashboard_demo.py --hermes PATH --port N --webapp` sets `webapp: {enabled: true, host: 127.0.0.1, port:
+  N + 12}` in the sandbox home, builds the bundle once with `hermes webapp --build-only`, starts `hermes gateway run`
+  beside the dashboard, and keeps that gateway running between its turns. Without `--webapp` it removes the block
+  again. The first build needs node and the network (pnpm) and writes `.build/webapp-workspace` and
+  `apps/desktop/dist-webapp` into the Hermes checkout; `--webapp-dist DIR` serves a prebuilt bundle instead
+  (`HERMES_WEBAPP_DIST`, which Hermes never builds).
+- The demo never runs `hermes webapp` itself, so the one-use sign-in link stays out of its log. It prints the command
+  that opens one: `env HERMES_HOME=<sandbox home> HOME=<sandbox HOME> <hermes> webapp`.
+- Polytropos's half is an opt-in package half (`defaultEnabled: false` for a half with a Python marker), so turn it on
+  in Capabilities, Plugins. The browser keeps that choice in its localStorage (`hermes.desktop.pluginDecisions.v2`),
+  so the server cannot turn it on.
+- After an edit in `desktop/src`, run `scripts/build_desktop.py`, then Rescan in Capabilities, Plugins or the
+  palette's Reload desktop plugins.
+
+Seen with Hermes v0.23.2 and a stub bundle (`--webapp-dist` with a bare `index.html`): the gateway served on the
+port + 12 beside the dashboard, the demo's turns ran with that gateway left running, `GET /desktop/dashboard` on the
+`--isolated` demo dashboard answered its own address from the spawn ledger, and Ctrl+C stopped both. The half itself
+has not yet run in the real Webapp bundle, which needs the first build (see Not confirmed).
 
 ## v0.23.3 and main
 
@@ -373,7 +398,8 @@ pages, `api/plugins.ts` (`ctx.rest`, `ctx.socket`), events and their names, `des
 
 ## Not confirmed
 
-Nothing here ran in a real Desktop, a real `hermes serve` or a browser. In particular:
+Nothing here ran in a real Desktop, a real `hermes serve` or a browser; `dashboard_demo.py --webapp` can now show
+the half in the browser-hosted Desktop, but its first run has yet to be done. In particular:
 
 - that the page, the status bar item and its menu look right and fit (the menu is `w-56`), and that keyboard focus
   moves through the menu's three items as in the Desktop's own menus;
@@ -431,6 +457,7 @@ other packages can add theirs to the same module scope and the same `<style>`. `
 | What each chat runs (`DkChats`) | the core event `session.info`: its `payload.model` and `payload.provider` | as it comes; without it, a chat's live turns stand in |
 | Today's counts and the lowest pools (`DkGlance`) | `GET /desktop/glance` | with the live poll, at most once a minute |
 | Where the router's models run (`DkMarks`) | `GET /desktop/models` | when the plugin starts, and on a switch of profile or connection |
+| Where the web dashboard runs | `GET /desktop/dashboard` | at each click on Open in dashboard |
 | The chat list's marks (`DkRows`) | `GET /desktop/sessions?ids=` | for the rows on screen, 150 ms after the first shows, at most 100 ids per request; again for every row on screen when a turn ends or the profile or connection changes |
 | Notifications | `GET /status`, which `20-api.js` polls anyway | every 30 seconds, also while the window is hidden |
 | The page's views | `GET /attention` and `GET /actions` (every 15 s), `GET /traces?limit=30&skip=` (every 10 s on the first page), `GET /models` (60 s), `GET /freellmapi/quota` (30 s), `GET /settings` | while the view shows and the window is visible (`DkUseRest`) |
@@ -451,6 +478,16 @@ All `GET` under `/api/plugins/polytropos/`, in the p2-desktop block at the end o
 `GET /desktop/models` says where each model the router offers Hermes can run: `auto` takes every route, `local` and
 `cloud` their pinned models, and a route its own models and the routes it falls back to. `none` means no model at all.
 Without the router in the profile, `marks` is `{}`.
+
+`GET /desktop/dashboard` says where a `hermes dashboard` for this Hermes runs, from Hermes's spawn ledger
+(`process_identity.ledger_entries()`): the first entry with the purpose `dashboard` and a port, skipping an
+`--isolated` one of another profile home (`hermes_home_key`). A loopback or wildcard host becomes `127.0.0.1`. A
+`hermes serve` has no web UI, so it never counts. Without a running dashboard, in an older Hermes or with an
+unreadable ledger, `url` is `null`.
+
+```json
+{"url": "http://127.0.0.1:9119"}
+```
 
 ```json
 {"provider": "polytropos-router",
@@ -545,10 +582,14 @@ the last file and never reaches the turn.
   changes, and a kind counts as said only once its notification went out.
 - `15-dk-style.js` puts `POLY.styles` into one `<style>` element when the plugin starts and removes it when the plugin
   stops. Another package adds its CSS with `POLY.styles.push(...)` from its own src file.
-- "Open in dashboard" opens `http://127.0.0.1:9119/polytropos?view=<view>`, with `&profile=<name>` for a profile other
-  than `default`, through `ctx.os.openExternal`. When that returns false or throws, it shows `hermes dashboard` to copy
-  and the URL. A fix button runs an action of `GET /actions` with `POST /actions/<id>`, asking first when the action
-  has a `confirm`; a job is polled every 1.5 s through `GET /jobs/<id>` until it ends, for at most 30 minutes. The
+- "Open in dashboard" asks `GET /desktop/dashboard` at the click, which reads Hermes's spawn ledger for a running
+  `hermes dashboard` (never the headless `hermes serve`). It opens `<that address>/polytropos?view=<view>`, with
+  `&profile=<name>` for a profile other than `default`, through `ctx.os.openExternal`. When no dashboard runs, or the
+  Desktop shows another machine, it shows `hermes dashboard` to copy. When opening fails, it shows the address. A fix
+  button runs an action of `GET /actions` with `POST /actions/<id>`, asking first when the action
+  has a `confirm`; a job is polled every 1.5 s through `GET /jobs/<id>` until it ends, for at most 30 minutes, and no longer once
+  the plugin stops or the Desktop shows another profile or connection (which has no such job): the fix then says it
+  stopped watching and that the job runs on. The
   button shows only for an action the list holds (asked every 15 s while the view shows): while the list loads the fix
   says `Checking...`, when it fails it says why, and a fix without its action shows its command to copy or Fix in
   dashboard.

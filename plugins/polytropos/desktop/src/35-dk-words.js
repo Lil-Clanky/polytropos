@@ -86,9 +86,10 @@ function DkPoolText(p) {
     + (p.minutes_left ? ", out in about " + p.minutes_left + " min" : "");
 }
 
-/** The web dashboard's Polytropos tab at a view, for the profile the Desktop shows (hermes dashboard, port 9119). */
-function DkDashboardUrl(viewId) {
+/** The web dashboard's Polytropos tab at a view, on the dashboard at `base` (GET /desktop/dashboard), for the profile
+    the Desktop shows. */
+function DkDashboardUrl(base, viewId) {
   const p = profileName();
-  return "http://127.0.0.1:9119/polytropos?view=" + encodeURIComponent(viewId)
+  return base + "/polytropos?view=" + encodeURIComponent(viewId)
     + (p === "default" ? "" : "&profile=" + encodeURIComponent(p));
 }

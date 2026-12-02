@@ -1799,10 +1799,11 @@ function DkPoolText(p) {
     + (p.minutes_left ? ", out in about " + p.minutes_left + " min" : "");
 }
 
-/** The web dashboard's Polytropos tab at a view, for the profile the Desktop shows (hermes dashboard, port 9119). */
-function DkDashboardUrl(viewId) {
+/** The web dashboard's Polytropos tab at a view, on the dashboard at `base` (GET /desktop/dashboard), for the profile
+    the Desktop shows. */
+function DkDashboardUrl(base, viewId) {
   const p = profileName();
-  return "http://127.0.0.1:9119/polytropos?view=" + encodeURIComponent(viewId)
+  return base + "/polytropos?view=" + encodeURIComponent(viewId)
     + (p === "default" ? "" : "&profile=" + encodeURIComponent(p));
 }
 
@@ -1892,8 +1893,12 @@ function DkSession() {
 }
 
 function DkNodeList(props) {
-  const nodes = props.nodes;
-  return h("div", { className: "poly-dk-strip", role: "list", "aria-label": props.label },
+  const nodes = props.nodes, ref = useRef(null), last = nodes[nodes.length - 1] || {};
+  useLayoutEffect(() => {  // the newest step matters most: keep it in view when the row is wider than its room
+    const el = ref.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [nodes.length, last.key, last.kind, last.sub]);
+  return h("div", { ref: ref, className: "poly-dk-strip", role: "list", "aria-label": props.label },
     nodes.map((n, i) => h(React.Fragment, { key: n.key },
       i ? h("span", { className: "poly-dk-link" + (n.kind === "skip" ? " poly-dk-link-skip" : ""), "aria-hidden": "true" }) : null,
       h("span", { role: "listitem", className: "poly-dk-node" + (DkNodeClass[n.kind] || "")
@@ -2002,6 +2007,8 @@ const STYLE = {
 const DkTabDefs = [["now", "Now"], ["overview", "Overview"], ["log", "Routing log"], ["models", "Models"],
                  ["freellmapi", "FreeLLMAPI"]];
 const DkTab = SDK.atom("overview");  // the page's view; palette commands set it before they open the page
+let DkSettingsPages = false;  // whether this Desktop has plugin settings pages, for the page's Settings button
+POLY.setup.push((ctx) => { DkSettingsPages = typeof ctx.registerSettingsPage === "function"; });
 
 function DkOpen(tab) {
   DkTab.set(tab);
@@ -2071,10 +2078,15 @@ function PolyPage() {
         h("div", null,
           h("h1", { style: STYLE.title }, "Polytropos"),
           h("p", { style: STYLE.lead }, "Sends each request to a local or a cloud model, and shows here where each one "
-            + "went. Settings, memory and skills are in the Polytropos tab of Hermes's web dashboard.")),
+            + "went. Its settings, Polymetis's among them, are under Settings, Plugins, Polytropos, and the memory graph "
+            + "opens as a pane. The rest is in the Polytropos tab of Hermes's web dashboard.")),
         h("div", { style: STYLE.actions },
           h(SDK.Button, { variant: "outline", size: "sm", onClick: () => refresh(true) }, "Refresh"),
-          h(SDK.Button, { variant: "outline", size: "sm", onClick: () => live && runDoctor(live) }, "Run doctor"))),
+          h(SDK.Button, { variant: "outline", size: "sm", onClick: () => live && runDoctor(live) }, "Run doctor"),
+          typeof SDK.host.revealPane === "function" ? h(SDK.Button, { variant: "outline", size: "sm",
+            onClick: () => SDK.host.revealPane(ID + ":" + MemPaneId) }, "Memory graph") : null,
+          DkSettingsPages ? h(SDK.Button, { variant: "outline", size: "sm",
+            onClick: () => SDK.host.navigate("/settings?tab=plugins&plugin=" + ID) }, "Settings") : null)),
       v.problem ? h("div", { role: "alert" }, h(SDK.ErrorState, { title: overall(v).text, description: v.problem.text })) : null,
       h(DkTabs),
       h("div", { id: "poly-dk-panel", role: "tabpanel", "aria-labelledby": "poly-dk-tab-" + tab, style: STYLE.panel },
@@ -2145,29 +2157,48 @@ function DkCommand(props) {
       onClick: async () => setSaid((await DkCopy(props.command)) ? "Copied" : "Select it to copy") }, said || "Copy"));
 }
 
-/** Open the web dashboard's Polytropos tab at a view; when the Desktop cannot open it, how to do it by hand. */
+/** Open the web dashboard's Polytropos tab at a view, on the `hermes dashboard` this Hermes runs, asked at the click:
+    Hermes's openExternal says true for a port where nothing listens. With no dashboard, on a connection to another
+    machine (its dashboard's address is that machine's loopback), or when the browser does not open: the way by hand. */
 function DkOpenDashboard(props) {
-  const [failed, setFailed] = useState(false);
-  const url = DkDashboardUrl(props.view);
+  const [failed, setFailed] = useState(null);  // null, or { url } of the last try; url null: no dashboard found
   const open = async () => {
-    let ok = false;
-    try { ok = !!(live && live.os && live.os.openExternal) && (await live.os.openExternal(url)) !== false; } catch (e) { ok = false; }
-    setFailed(!ok);
+    const ctx = live, conn = SDK.host.state.connectionId.get();
+    let url = null, ok = false;
+    try {
+      const at = ctx && (!conn || conn === "local") ? await ctx.rest("/desktop/dashboard") : null;
+      url = at && typeof at.url === "string" ? DkDashboardUrl(at.url, props.view) : null;
+      ok = !!(url && ctx.os && ctx.os.openExternal) && (await ctx.os.openExternal(url)) !== false;
+    } catch (e) { ok = false; }
+    setFailed(ok ? null : { url: url });
   };
+  const byHand = !failed ? null : failed.url
+    ? h("span", { role: "alert", style: STYLE.note }, "Open " + failed.url + " in your browser.")
+    : h("span", { role: "alert", style: STYLE.note }, "Start the web dashboard with ",
+        h(DkCommand, { command: "hermes dashboard" }), " on the machine that runs Hermes, then try again.");
   return h("span", { style: { display: "inline-grid", gap: 4, justifyItems: "end" } },
-    h(SDK.Button, { variant: "ghost", size: "sm", onClick: open, title: url }, props.label || "Open in dashboard"),
-    failed ? h("span", { role: "alert", style: STYLE.note }, "Start it with ", h(DkCommand, { command: "hermes dashboard" }),
-      " then open " + url) : null);
+    h(SDK.Button, { variant: "ghost", size: "sm", onClick: open }, props.label || "Open in dashboard"), byHand);
 }
 
-/** Run an action of GET /actions; a slow one runs as a job, polled until it ends. Its result, or an Error to show. */
+/** Run an action of GET /actions; a slow one runs as a job, polled until it ends. Its result, or an Error to show. The
+    polling stops when the plugin stops or the Desktop shows another profile or connection: ctx.rest asks the one shown,
+    which has no such job. */
 async function DkRunAction(id, args) {
   const ctx = live;
   if (!ctx) throw new Error("Polytropos is off");
+  const scope = scopeKey(), name = profileName();
+  const stillOurs = () => {
+    if (live !== ctx || scopeKey() !== scope) {
+      throw new Error("Stopped watching: the Desktop switched profile or Polytropos was turned off. The job runs on in "
+        + "profile " + name + "; the web dashboard's job list shows how it ends.");
+    }
+  };
   const started = await ctx.rest("/actions/" + encodeURIComponent(id), { method: "POST", body: { args: args || {} } });
   if (!started || !started.job) return started && started.result;
   for (let i = 0; i < 1200; i++) {  // shortcut: stops watching after 30 minutes; the job runs on
-    await new Promise((done) => setTimeout(done, 1500));
+    stillOurs();
+    await new Promise((done) => setTimeout(done, 1500));  // not ctx.setTimeout: its dispose would leave this pending
+    stillOurs();
     const job = await ctx.rest("/jobs/" + started.job);
     if (job && job.state === "failed") throw new Error(job.error || "The action failed");
     if (!job || job.state !== "running") return job && job.result;
@@ -2306,7 +2337,7 @@ function DkFreeView(props) {
         action: hl.fix ? h(DkFix, { fix: hl.fix, acts: acts }) : null })
         : props.status ? h(SDK.ListRow, { title: "Health", description: fixRow.line, action: h(ToneWord, { tone: fixRow.tone }) })
           : h("p", { role: "status", style: STYLE.note }, "Checking...")),
-    h(Section, { title: "Free quota", side: h(DkOpenDashboard, { view: "quota" }) },
+    h(Section, { title: "Free quota", side: h(DkOpenDashboard, { view: "freellmapi" }) },
       q.data && q.data.available === false ? h("p", { style: STYLE.note }, q.data.reason || "FreeLLMAPI does not say its quota now.")
         : pools ? (pools.length ? pools.slice(0, 12).map((p) => h(SDK.ListRow, { key: p.pool || p.name,
             title: p.name || p.platform, description: DkPoolText(p) + resets(p),
@@ -2774,7 +2805,7 @@ function DkPolymetisSettings(props) {
     DkApplyDefs.map(([word, label, description]) => h(DkSwitch, { key: word, id: "polymetis-" + word, label: label,
       description: description, checked: apply.indexOf(word) >= 0, disabled: !!busy,
       onChange: (on) => save("apply", apply.filter((x) => x !== word).concat(on ? [word] : [])) })),
-    h(DkSwitch, { id: "polymetis-log", label: "Log Polymetis's choices", description: "The Skills view of the web dashboard reads them.",
+    h(DkSwitch, { id: "polymetis-log", label: "Log Polymetis's choices", description: "The Polymetis view of the web dashboard reads them.",
                   checked: values.log === true, disabled: !!busy, onChange: (on) => save("log", on) }),
     h(DkNumberRow, { title: "Least match for a tip", description: "Below this score a turn gets no skill at all. From 0 to 1000.",
                      value: values.min_score, min: 0, max: 1000, step: 0.5, disabled: !!busy, onSave: (n) => save("min_score", n) }),

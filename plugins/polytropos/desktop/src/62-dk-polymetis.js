@@ -59,7 +59,7 @@ function DkPolymetisSettings(props) {
     DkApplyDefs.map(([word, label, description]) => h(DkSwitch, { key: word, id: "polymetis-" + word, label: label,
       description: description, checked: apply.indexOf(word) >= 0, disabled: !!busy,
       onChange: (on) => save("apply", apply.filter((x) => x !== word).concat(on ? [word] : [])) })),
-    h(DkSwitch, { id: "polymetis-log", label: "Log Polymetis's choices", description: "The Skills view of the web dashboard reads them.",
+    h(DkSwitch, { id: "polymetis-log", label: "Log Polymetis's choices", description: "The Polymetis view of the web dashboard reads them.",
                   checked: values.log === true, disabled: !!busy, onChange: (on) => save("log", on) }),
     h(DkNumberRow, { title: "Least match for a tip", description: "Below this score a turn gets no skill at all. From 0 to 1000.",
                      value: values.min_score, min: 0, max: 1000, step: 0.5, disabled: !!busy, onSave: (n) => save("min_score", n) }),

@@ -1,5 +1,5 @@
 """What the Hermes Desktop half asks beyond the dashboard's routes (docs/dev/desktop.md): where the router's models run,
-the models of each chat across its compactions, and a glance at the lowest free quota pools, which it also leaves in a
+where the web dashboard runs, the models of each chat across its compactions, and a glance at the lowest free quota pools, which it also leaves in a
 file for the TUI widget [180], as the router's turns do without the Desktop. Plain functions, so the tests need no
 Hermes."""
 
@@ -17,6 +17,7 @@ from ._shared import livefiles, paths
 MAX_SEGMENTS = 1000  # compactions followed per chat, as Hermes's own walk (_CHAIN_CAP) follows them
 GLANCE_KEEP = 3  # pools in the glance: the lowest ones
 GLANCE_EVERY = 300  # s: a turn refreshes the TUI widget's pools when its file is older than this
+_LOOPBACK = {"", "0.0.0.0", "::", "127.0.0.1", "::1", "localhost"}  # a dashboard bound here opens on 127.0.0.1
 
 # The session a compaction continued a chat in, as Hermes v0.23.3 finds it (_CHAIN_STEP_SQL in
 # persistence/sqlite/conversation/_store/compression.py): a child of the session, which ended by compression, that no
@@ -199,3 +200,18 @@ def install_widget(state, profile: str, home: Path) -> str:
         return "The TUI widget is up to date. Open it in hermes with /polytropos-glance."
     filechanges.change(state, profile, target, source)
     return f"Installed the TUI widget in {target}. Open it in hermes with /polytropos-glance."
+
+
+def dashboard_url(entries: list[dict], home_key: str | None = None) -> str | None:
+    """The address of a running `hermes dashboard` from Hermes's spawn ledger entries, or None. A `hermes serve` (the
+    Desktop's headless backend) has no web UI, and an --isolated dashboard serves only its own profile home."""
+    for entry in entries:
+        port = entry.get("port")
+        if entry.get("purpose") != "dashboard" or type(port) is not int or not 0 < port < 65536:
+            continue
+        if entry.get("isolated") and entry.get("hermes_home") != home_key:
+            continue
+        host = str(entry.get("host") or "")
+        host = "127.0.0.1" if host.lower() in _LOOPBACK else f"[{host}]" if ":" in host else host
+        return f"http://{host}:{port}"
+    return None

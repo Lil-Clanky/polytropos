@@ -4,7 +4,7 @@
 
 import { createElement as h, touch } from "./dk_react.mjs";
 
-export const calls = { navigate: [], notify: [], request: [] };
+export const calls = { navigate: [], notify: [], request: [], reveal: [] };
 
 /** Like a nanostores atom: listen() hears each change of value and returns its unbind. */
 export function atom(value) {
@@ -30,6 +30,7 @@ export const host = {
   state: { profile: atom("default"), connectionId: atom(null), focusedSessionId: atom(null),
            focusedStoredSessionId: atom(null), activeSessionId: atom(null), model: atom(""), gateway: atom("open") },
   navigate: (path) => { calls.navigate.push(path); },
+  revealPane: (id) => { calls.reveal.push(id); },
   notify: (note) => { calls.notify.push(note); return "note"; },
   answer: async () => ({}),  // the test sets what the gateway answers
   request: async (method, params) => { calls.request.push([method, params]); return host.answer(method, params); },
