@@ -1,87 +1,209 @@
-// --- Memory: the memory provider's facts, what is always in the prompt, and the notes folder
+// --- Memory (p2-memory-ui): Holographic's facts and names as a graph beside the notes folder, what Holographic asks,
+// its week, what is always in the prompt, and the notes folder. GET /memory (once per store) feeds the cards and
+// GET /memory/graph the graph; both refresh every minute while the page shows. A search filters what is loaded and asks
+// the server only when it is sent. Fact ids are per store, so whatever the page keeps about a fact it keys by store and
+// id. The graph and its list are in 59-memory-ui-graph.js, the details in 60, the answers in 61. docs/dev/memory-ui.md.
 
-function Memory() {
-  const [store, setStore] = useState("");  // a store by its name, never by its place in the list
-  const [query, setQuery] = useState("");
-  const [typed, setTyped] = useState("");
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
-  const [gone, setGone] = useState({});
-  const [asking, setAsking] = useState(null);
-  const [note, setNote] = useState(null);
-  const load = useCallback(function () {
-    return api("/memory?store=" + encodeURIComponent(store) + "&q=" + encodeURIComponent(query)).then(function (d) { setData(d); setError(null); },
-      function (e) { setError(message(e)); });
-  }, [store, query]);
-  useEffect(function () { load(); }, [load]);
-  useEffect(function () { const t = setTimeout(function () { setQuery(typed.trim()); }, 300); return function () { clearTimeout(t); }; }, [typed]);
-  useEffect(function () {  // while qmd indexes, look again now and then
-    if (!data || !data.reindexing) return;
-    const t = setTimeout(load, 3000);
-    return function () { clearTimeout(t); };
-  }, [data, load]);
-  function forget(fact) {
-    setAsking(null);
-    api("/memory/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ store: fact.store, id: fact.id }) }).then(function () {
-      setGone(function (g) { const n = Object.assign({}, g); n[fact.store + "\n" + fact.id] = true; return n; });  // ids are per store
-      setNote("Forgotten. Holographic will not recall it again; copies in earlier sessions stay where they are.");
-      setTimeout(load, 450);
-    }, function (e) { setNote(null); setError(message(e)); });
+const MemPollMs = 60000;
+
+function MemView(props) {
+  const [store, setStore] = useState("");  // a store by its name; "" is the server's first
+  const [limit, setLimit] = useState(300);
+  const [gone, setGone] = useState({});  // store + "\n" + fact id: forgotten here, hidden until the next answer
+  const [selected, setSelected] = useState(null);  // { store, id: a node id, focus }
+  const mem = usePoll("/memory?store=" + encodeURIComponent(store), MemPollMs);
+  const graph = usePoll("/memory/graph?store=" + encodeURIComponent(store) + "&limit=" + limit, MemPollMs);
+  const actions = usePoll("/actions", MemPollMs);
+  const last = useRef(null);  // the last answer of any store: while another loads, the page keeps its frame
+  if (mem.data) last.current = mem.data;
+  // The answer for the store picked. Right after a pick the poll still holds the old store's answer: that one waits.
+  // A store gone from the list is answered with the first store, as the server does.
+  const d = mem.data && (!store || mem.data.store === store || (mem.data.stores || []).indexOf(store) < 0) ? mem.data : null;
+  const page = d || last.current;
+  const shown = (d && d.store) || store || (graph.data && graph.data.store) || "";
+  function reload() { mem.reload(); graph.reload(); if (props.reload) props.reload(); }
+  function pick(name) { setStore(name); setSelected(null); }
+  function select(id, focus) { setSelected(id == null ? null : { store: shown, id: String(id), focus: !!focus }); }
+  function forgot(where, factId) {
+    setGone(function (g) { const n = Object.assign({}, g); n[where + "\n" + factId] = true; return n; });
+    setSelected(null);
+    reload();
   }
-  function reindex() {
-    post("/memory/reindex").then(load, function (e) { setError(message(e)); });
+  if (!page) {
+    if (mem.error) return h(ErrorState, { title: "Could not read the memory", error: mem.error, onRetry: mem.reload });
+    return h("div", { className: "poly-grid poly-grid-2" },
+      h(Card, { title: "Memory" }, h(Skeleton, { lines: 4, label: "Loading the memory" })),
+      h(Card, { title: "Always in the prompt" }, h(Skeleton, { lines: 3, label: "Loading MEMORY.md and USER.md" })));
   }
-  if (!data) return h(Card, { title: "Memory" }, error ? h(Problem, { text: error }) : h(Empty, null, "Loading…"));
-  const confirm = C_confirm();
-  return h("div", { className: "poly-stack" },
-    h(Problem, { text: error }),
-    h("div", { className: "poly-grid poly-grid-2" },
-      h(Card, { title: "Memory provider" },
-        data.provider ? h("div", { className: "poly-stats" },
-          h(Stat, { value: data.total == null ? "unknown" : data.total, label: "facts in " + (data.provider === "holographic" ? "Holographic" + (data.holographic ? " " + data.holographic : "") : data.provider) }),
-          h(Stat, { value: data.embeddings ? "on" : "off", label: data.embeddings ? "search by meaning, with " + (data.embedding_model || "a local model") : "search by meaning (by words only now)" }),
-          h(Stat, { value: data.budget ? tokens(data.budget) : "no limit", label: "recall per turn, tokens" }))
-          : h(Empty, null, "No memory provider: Hermes keeps only MEMORY.md and USER.md. Set up Holographic with hermes polytropos install --only memory."),
-        data.hidden ? h("p", { className: "poly-muted poly-small" }, data.hidden + " facts are not shown, because they look like a secret or an instruction to the model.") : null),
-      h(Card, { title: "Always in the prompt" },
-        h("p", { className: "poly-muted poly-small" }, "Hermes puts MEMORY.md and USER.md in every system prompt, so every model gets them, cloud models too. Keep secrets out."),
-        data.builtin.map(function (b) {
-          return h("details", { key: b.name, className: "poly-builtin" },
-            h("summary", null, h("strong", null, b.name), h("span", { className: "poly-muted" }, " " + b.entries.length + (b.entries.length === 1 ? " entry" : " entries") + (b.limit ? " · " + pct(b.chars, b.limit) + "% of " + num(b.limit) + " characters" : ""))),
-            b.limit ? h(Bar, { value: pct(b.chars, b.limit), className: b.chars > b.limit ? "poly-bar-bad" : b.chars > 0.85 * b.limit ? "poly-bar-warn" : "poly-bar-ok" }) : null,
-            b.entries.length ? h("ul", { className: "poly-entries" }, b.entries.map(function (e, i) { return h("li", { key: i }, e); })) : h(Empty, null, "Empty."));
-        }))),
-    data.provider === "holographic" ? h(Card, { title: "Facts", className: "poly-facts-card",
-      extra: h("div", { className: "poly-inline" },
-        data.stores.length > 1 ? h("select", { className: "poly-input", value: data.store, "aria-label": "Store", onChange: function (e) { setStore(e.target.value); } },
-          data.stores.map(function (s) { return h("option", { key: s, value: s }, s); })) : null,
-        h("input", { className: "poly-input", type: "search", placeholder: "Search facts", value: typed, "aria-label": "Search facts", onChange: function (e) { setTyped(e.target.value); } })) },
-      note ? h("p", { className: "poly-notes poly-notes-calm", role: "status" }, note) : null,
-      data.problem ? h(Problem, { text: data.problem }) : null,
-      !query && data.facts.length < data.total ? h("p", { className: "poly-muted poly-small" }, "The " + num(data.facts.length) + " newest of " + num(data.total) + " facts are listed. Search looks in " + (data.searched < data.total ? "the newest " + num(data.searched) + "." : "all of them.")) :
-        query && data.searched < data.total ? h("p", { className: "poly-muted poly-small" }, "Search looks in the newest " + num(data.searched) + " of " + num(data.total) + " facts.") : null,
-      data.facts.length ? h("ul", { className: "poly-facts" }, data.facts.map(function (f) {
-        return h("li", { key: f.id, className: "poly-fact" + (gone[data.store + "\n" + f.id] ? " poly-fact-gone" : "") },
-          h("div", { className: "poly-fact-text" }, f.text),
-          h("div", { className: "poly-fact-meta" },
-            h("span", { className: "poly-mono poly-muted" }, "#" + f.id),
-            f.cat ? h(Pill, { tone: "plain" }, f.cat) : null,
-            f.trust_level ? h(Pill, { tone: f.trust_level === "low" ? "warn" : "plain" }, "trust " + f.trust_level) : null,
-            (f.ents || []).slice(0, 4).map(function (e) { return h(Pill, { key: String(e), tone: "cloud" }, String(e)); }),
-            h("button", { type: "button", className: "poly-link poly-forget", "aria-label": "Forget fact #" + f.id, onClick: function () { setAsking(Object.assign({}, f, { store: data.store })); } }, "Forget")));  // the store it was listed from
-      })) : h(Empty, null, query ? "No fact matches." : "Holographic holds no facts yet. The agent stores them as you talk."),
-      confirm && asking ? h(confirm, { open: true, title: "Forget this fact?", description: "“" + asking.text + "” goes for good, with its history. Holographic will not recall it again.",
-        confirmLabel: "Forget", cancelLabel: "Keep", onConfirm: function () { forget(asking); }, onCancel: function () { setAsking(null); } }) : null,
-      !confirm && asking ? h("div", { className: "poly-ask", role: "alertdialog", "aria-label": "Forget this fact?" },
-        h("p", null, "Forget “" + asking.text + "” for good?"),
-        h("div", { className: "poly-save-row" }, h(Button, { onClick: function () { forget(asking); } }, "Forget"), h(Button, { className: "poly-ghost", onClick: function () { setAsking(null); } }, "Keep"))) : null) : null,
-    data.vault ? h(Card, { title: "Notes folder", extra: h(Button, { onClick: reindex, disabled: data.reindexing }, data.reindexing ? "Indexing…" : "Index again") },
-      h("div", { className: "poly-stats" },
-        h(Stat, { value: data.vault.notes, label: "notes in " + data.vault.path }),
-        h(Stat, { value: data.vault.indexed ? ago(data.vault.indexed) : "never", label: "last indexed by qmd" })),
-      data.vault.exists ? null : h(Problem, { text: "The folder is gone. Set it up again with hermes polytropos install --only memory --vault <folder>." }),
-      h("p", { className: "poly-muted poly-small" }, "The agent searches it with notes_search and reads a note with notes_read. Requests to cloud models leave out what those tools return; the reference lists the exceptions, such as a context compression.")) : null);
+  const holo = page.provider === "holographic";
+  const hasGraph = holo || !!(graph.data && graph.data.nodes && graph.data.nodes.length);
+  const cards = [];
+  if (!d) {  // another store loads: the graph card below stays, with its filters and the keyboard's place
+    cards.push(h(Card, { key: "status", title: "Memory" }, mem.error
+      ? h(ErrorState, { title: "Could not read the memory of " + shown, error: mem.error, onRetry: mem.reload })
+      : h(Skeleton, { lines: 4, label: "Loading the memory of " + shown })));
+  } else {
+    cards.push(h(MemStatusCard, { key: "status", data: d, status: props.status, store: shown, onChanged: reload }));
+    if (holo) cards.push(h(MemQuestionsCard, { key: "asks", data: d, store: shown, onShow: select, onChanged: reload }));
+    if (holo) cards.push(h(MemWeekCard, { key: "week", data: d, onShow: select }));
+    cards.push(h(MemBuiltinCard, { key: "builtin", data: d, onChanged: reload }));
+  }
+  return h("div", { className: "poly-stack poly-mem" },
+    d && mem.error ? h(Problem, { text: "Could not refresh the memory: " + mem.error }) : null,
+    h("div", { className: "poly-grid poly-grid-2" }, cards),
+    hasGraph ? h(MemGraphCard, { graph: graph, store: shown, stores: page.stores || [], onStore: pick, limit: limit, onLimit: setLimit,
+      selected: selected && selected.store === shown ? selected : null, onSelect: select, gone: gone, onChanged: reload,
+      onForgot: forgot }) : null,
+    page.vault ? h(MemNotesCard, { vault: page.vault, actions: actions, onDone: reload }) : null);
 }
-function C_confirm() { return SDK.components && SDK.components.ConfirmDialog; }
 
-POLY.views.push({ id: "memory", label: "Memory", order: 60, Component: Memory });
+/** A change posted to the server, one at a time: { busy: the key of the change on its way, error: {key, text}, run }.
+    run(key, path, body, done, failed) calls done(answer) or failed(error) once the server answered. */
+function MemUseChange() {
+  const [state, setState] = useState({ busy: null, error: null });
+  const alive = useRef(true);
+  useEffect(function () { alive.current = true; return function () { alive.current = false; }; }, []);
+  function run(key, path, body, done, failed) {
+    if (state.busy) return;
+    setState({ busy: key, error: null });
+    post(path, body).then(function (res) {
+      if (!alive.current) return;
+      setState({ busy: null, error: null });
+      if (done) done(res || {});
+    }, function (e) {
+      if (!alive.current) return;
+      setState({ busy: null, error: { key: key, text: problem(e) } });
+      if (failed) failed(e);
+    });
+  }
+  return { busy: state.busy, error: state.error, run: run };
+}
+
+/** A day of the export (YYYY-MM-DD) in the dashboard's locale. */
+function MemDay(day, long) {
+  const t = typeof day === "string" ? Date.parse(day.slice(0, 10) + "T00:00:00Z") : NaN;
+  if (!isFinite(t)) return day ? String(day) : "unknown";
+  return new Date(t).toLocaleDateString(undefined, long ? { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }
+    : { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+/** A trust score as two decimals in the dashboard's locale. */
+function MemTrust(t) {
+  return typeof t === "number" ? t.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "unknown";
+}
+
+const MemTrustTone = { weak: "warn", normal: "plain", strong: "ok" };
+const MemOrigins = { said: "your own words", confirmed: "confirmed by you", inferred: "inferred by the model", unknown: "origin unknown" };
+const MemHiddenWhy = { credential: "a secret", instruction: "an instruction", markup: "markup" };
+
+/** The provider, its facts, the recall budget, cloud models and search by meaning as they really are. */
+function MemStatusCard(props) {
+  const d = props.data, router = (props.status && props.status.router) || {}, holo = d.provider === "holographic";
+  const counts = d.counts || {};
+  const items = [
+    ["Provider", d.provider ? (holo ? "Holographic" + (d.holographic ? " " + d.holographic : "") : d.provider)
+      : "None. Hermes keeps only MEMORY.md and USER.md"],
+    holo ? ["Facts", typeof d.total === "number" ? plural(d.total, "fact") + (counts.ended ? ", " + num(counts.ended) + " of them ended" : "") : "unknown"] : null,
+    holo ? ["Recall per turn", d.budget ? "at most " + tokens(d.budget) + " tokens" : "no limit"] : null,
+    ["Cloud models", h(MemCloud, { mode: router.memory_mode })],
+    holo ? ["Search by meaning", h(MemMeaning, { meaning: d.meaning })] : null,
+  ].filter(Boolean);
+  return h(Card, { title: "Memory", className: "poly-mem-status" },
+    d.problem ? h(Problem, { text: d.problem }) : null,
+    h(KeyValue, { items: items }),
+    holo && d.hidden ? h(MemHidden, { data: d, store: props.store, onChanged: props.onChanged }) : null,
+    d.provider ? null : h(EmptyState, { action: h(CopyCommand, { command: "hermes polytropos install --only memory" }) },
+      "Holographic keeps facts from your chats, so the agent remembers them. This sets it up:"));
+}
+
+/** What the router lets cloud models have of recalled memory (memory_to_cloud), with the way to change it. */
+function MemCloud(props) {
+  const change = h(ViewLink, { view: "settings" }, "Change it in Settings");
+  if (props.mode === "strip") return h("span", null, h(StatusDot, { state: "ok" }), " The router keeps recalled memory away from them. ", change);
+  if (props.mode === "allow") return h("span", null, h(StatusDot, { state: "warn" }), " They get recalled memory with each turn. ", change);
+  return h("span", null, h(StatusDot, { state: "off" }), " Unknown: the router did not say.");
+}
+
+/** Search by meaning as it really is: off, failing, without its model, or on, and where the text of facts goes. */
+function MemMeaning(props) {
+  const m = props.meaning || {}, where = m.where ? " at " + m.where : "";
+  if (!m.on) return h("span", null, h(StatusDot, { state: "off" }), " Off. Holographic finds facts by their words only.");
+  if (m.last_error) {
+    return h("span", null, h(StatusDot, { state: "bad" }), " On, but it failed" + (m.last_error.when ? " at " + m.last_error.when : "") +
+      (m.last_error.why ? ": " + m.last_error.why : "") + ". Until it works, Holographic finds facts by their words only.");
+  }
+  if (m.answers === false) return h("span", null, h(StatusDot, { state: "bad" }), " On, but nothing answers" + where + ".");
+  if (m.has_model === false) {
+    return h("span", { className: "poly-mem-meaning" }, h(StatusDot, { state: "warn" }), " On, but " + m.model + " is not in Ollama" + where + ". This gets it:",
+      h(CopyCommand, { command: "ollama pull " + m.model }));
+  }
+  if (m.answers === true) return h("span", null, h(StatusDot, { state: "ok" }), " On, with " + m.model + where + ".");
+  return h("span", null, h(StatusDot, { state: "warn" }), " On, with " + m.model + where +
+    ". That is not on this machine or your network: the text of your facts goes there.");
+}
+
+/** The facts the view hides because they look like a secret or an instruction: how many, why, and Forget them. */
+function MemHidden(props) {
+  const d = props.data, why = d.hidden_why || {}, n = d.hidden;
+  const [asking, setAsking] = useState(false);
+  const change = MemUseChange();
+  const reasons = Object.keys(why).map(function (k) { return (MemHiddenWhy[k] || k) + ": " + num(why[k]); }).join(", ");
+  function forget() {
+    change.run("hidden", "/memory/forget-hidden", { store: props.store, count: n }, function (res) {
+      setAsking(false);
+      notify("Forgot " + plural(res.forgotten, "hidden fact") + ".");
+      props.onChanged();
+    }, function () { setAsking(false); });
+  }
+  return h("div", { className: "poly-mem-hidden" },
+    h("p", { className: "poly-muted poly-small" }, plural(n, "fact") + (n === 1 ? " is not shown because it looks" : " are not shown because they look") +
+      " like a secret or an instruction to the model" + (reasons ? " (" + reasons + ")" : "") + ". The page never shows " + (n === 1 ? "its" : "their") + " text."),
+    h(Button, { variant: "danger", disabled: !!change.busy, onClick: function () { setAsking(true); } }, n === 1 ? "Forget it" : "Forget these " + num(n)),
+    change.error ? h(Problem, { text: change.error.text }) : null,
+    h(ConfirmDialog, { open: asking, destructive: true, title: "Forget " + plural(n, "hidden fact") + "?",
+      description: "Holographic deletes " + (n === 1 ? "it" : "them") + " for good, with " + (n === 1 ? "its" : "their") +
+        " history. That stops future recall of " + (n === 1 ? "it" : "them") + "; copies in earlier chats stay where they are.",
+      confirmLabel: change.busy ? "Forgetting…" : "Forget", cancelLabel: "Keep", loading: !!change.busy,
+      onConfirm: function () { if (!change.busy) forget(); },
+      onCancel: function () { if (!change.busy) setAsking(false); } }));
+}
+
+/** The notes folder: how many notes, when qmd last indexed them, Index again (memory.reindex) with its log. */
+function MemNotesCard(props) {
+  const v = props.vault, byId = {};
+  ((props.actions.data && props.actions.data.actions) || []).forEach(function (a) { byId[a.id] = a; });
+  const reindex = byId["memory.reindex"], qmd = byId["install.qmd"];
+  return h(Card, { title: "Notes folder", className: "poly-mem-notes" },
+    v.exists === false ? h(Problem, { text: "The folder " + v.path + " is gone. Point the profile at it again with the command below." }) : null,
+    h(KeyValue, { items: [
+      ["Folder", v.path],
+      ["Notes", typeof v.notes === "number" ? num(v.notes) + (v.truncated ? " (only the first 20,000 are read)" : "") : "unknown"],
+      ["Indexed by qmd", v.indexed ? ago(v.indexed) : "never"],
+    ] }),
+    v.stale ? h("p", { className: "poly-muted poly-small" }, "Notes changed since the last index. notes_search updates the index in the background " +
+      "when it next searches; Index again does it now.") : null,
+    v.qmd === false ? h("div", { className: "poly-mem-row-gap" },
+      h("p", { className: "poly-small" }, "qmd is not installed, so the notes cannot be indexed or searched."),
+      qmd ? h(ActionButton, { action: qmd, variant: "outline", onDone: props.onDone }) : h(CopyCommand, { command: "hermes polytropos install --only qmd" })) : null,
+    reindex ? h(ActionButton, { action: reindex, variant: "outline", onDone: props.onDone })
+      : h(CopyCommand, { command: "qmd --index " + (v.index || "<index>") + " update", note: noEntry(props.actions) }),
+    h("p", { className: "poly-muted poly-small" }, "The agent searches the notes with notes_search and reads one with notes_read. To use another " +
+      "folder, run the command below and restart the gateway. It sets up the whole memory part again, so a recall budget changed in Settings goes back to 500 tokens."),
+    h(CopyCommand, { command: "hermes polytropos install --only memory --vault <folder>" }));
+}
+
+POLY.views.push({ id: "memory", label: "Memory", order: 60, Component: MemView });
+POLY.help.push(
+  { view: "memory", term: "Trust", text: "How much Holographic trusts a fact, from 0 to 1: weak below 0.45, strong from 0.65. Your own words start higher than what the model inferred, and each confirmation raises it a little." },
+  { view: "memory", term: "Weak trust", text: "A fact Holographic doubts: its trust is low, recall never brought it, the model inferred it and nobody confirmed it, it nearly repeats another fact, or its source is unknown. The fact's details say which." },
+  { view: "memory", term: "Ended", text: "A fact that no longer holds. It stays in its history, and recall leaves it out. The graph hides ended facts unless the filter shows them." },
+  { view: "memory", term: "Forget", text: "Holographic deletes the fact for good, with its history, and it stops coming back in recall. Copies in earlier chats stay where they are." },
+  { view: "memory", term: "Contradiction", text: "Two current facts that cannot both hold. Recall puts one of them first. Say which no longer holds, and Holographic ends it." },
+  { view: "memory", term: "Merge question", text: "Holographic thinks two facts say the same. Merging keeps the first; the second's history stays under its own number, and recall brings only the first." },
+  { view: "memory", term: "Merged copy", text: "A fact merged into another. Recall brings only the fact it became part of. The graph shows copies, faded with a line to that fact, when the filter Merged copies is on." },
+  { view: "memory", term: "Hub", text: "A name in more than 40 links, such as your own. Holographic's graph recall never goes through a hub, so one name does not pull in every fact." },
+  { view: "memory", term: "Missing note", text: "A [[link]] in a note that no note answers, as Obsidian shows it." },
+  { view: "memory", term: "Note about a name", text: "A note whose title or alias is a name Holographic knows: the bridge between your notes and your facts." },
+  { view: "memory", term: "Search by meaning", text: "Holographic also finds facts that mean what a question asks without its words, through an embedding model. Off, it finds facts by their words only." },
+  { view: "memory", term: "Hidden facts", text: "Facts that look like a secret or an instruction to the model. The page counts them and never shows their text." },
+  { view: "memory", term: "MEMORY.md and USER.md", text: "Hermes puts both files in every system prompt, so every model gets them, cloud models too. Keep secrets out of them." });

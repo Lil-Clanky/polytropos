@@ -27,6 +27,9 @@ TAIL = "export default plugin;\n"
 _MODULE_LINE = re.compile(r"^\s*(import|export)\b", re.M)
 # A declaration at the start of a line is a top-level one: the files indent everything nested (as build_dashboard.py).
 TOP = re.compile(r"^(?:async\s+)?(?:function\*?|class|const|let|var)\s+([A-Za-z_$][\w$]*)", re.M)
+# p2-memory-ui: the memory graph pane uses the dashboard's graph and memory model. A line of its own, apart from SHARED
+# above, so the packages that add to SHARED merge without a conflict.
+SHARED += ("20-graph.js", "58-memory-ui-model.js")
 
 
 class BuildError(ValueError):

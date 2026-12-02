@@ -1,15 +1,89 @@
-/* memory */
-.poly-builtin { border-top: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent); padding: 10px 0; }
-.poly-builtin summary { cursor: pointer; font-size: 0.88rem; margin-bottom: 8px; }
-.poly-entries { margin: 10px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 0.84rem; }
-.poly-entries li { white-space: pre-wrap; overflow-wrap: anywhere; }
-.poly-facts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.poly-fact {
-  padding: 10px 2px; border-bottom: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent); max-height: 400px; overflow: hidden;
-  transition: opacity 0.35s ease, max-height 0.4s var(--poly-ease), padding 0.4s var(--poly-ease);
+/* --- p2-memory-ui: the Memory view. Colours come only from the --poly-* tokens (10-base.css); 99-motion.css turns
+   motion off. The graph card is a container: beside a narrow card the details go under the graph. */
+
+/* the status card */
+.poly-mem-meaning { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.poly-mem-hidden { margin-top: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.poly-mem-row-gap { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 10px; }
+
+/* the graph card: tools, filters, the count, then the graph or list with the details beside it */
+.poly-mem-graph-card { container-type: inline-size; }
+.poly-mem-tools { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.poly-mem-tool { display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; }
+.poly-mem-search { display: flex; flex: 1 1 18rem; gap: 8px; align-items: center; min-width: 0; }
+.poly-mem-search input { flex: 1 1 auto; min-width: 0; }
+.poly-mem-filters { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 12px 0 0; padding: 0; border: 0; min-width: 0; }
+.poly-mem-check { display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; }
+.poly-mem-check label { cursor: pointer; }
+.poly-mem-count { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 10px 0; font-size: 0.84rem; }
+.poly-mem-count p { margin: 0; }
+.poly-mem-results { border: 1px solid var(--poly-line); padding: 10px 12px; margin-bottom: 12px; }
+.poly-mem-found { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 0.86rem; }
+.poly-mem-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 16px; align-items: start; }
+.poly-mem-main { min-width: 0; }
+.poly-mem-side { min-width: 0; max-height: 640px; overflow: auto; padding-left: 16px; border-left: 1px solid var(--poly-line); }
+@container (max-width: 760px) {
+  .poly-mem-body { grid-template-columns: minmax(0, 1fr); }
+  .poly-mem-side { max-height: none; padding: 12px 0 0; border-left: 0; border-top: 1px solid var(--poly-line); }
 }
-.poly-fact-gone { opacity: 0; max-height: 0; padding-top: 0; padding-bottom: 0; border-bottom-color: transparent; }
-.poly-fact-text { font-size: 0.9rem; overflow-wrap: anywhere; white-space: pre-wrap; }
-.poly-fact-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 6px; }
-.poly-forget { margin-left: auto; color: var(--poly-bad-text); text-decoration-color: color-mix(in srgb, var(--poly-bad) 50%, transparent); }
-.poly-facts-card .poly-input[type="search"] { width: 14rem; }
+
+/* the list: the graph's rows */
+.poly-mem-list { max-height: 560px; overflow: auto; }
+.poly-mem-list .poly-section:first-child { margin-top: 0; }
+.poly-mem-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.poly-mem-row {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; width: 100%;
+  padding: 7px 6px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent);
+  background: none; color: var(--poly-text); font: inherit; font-size: 0.86rem; text-align: left; cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.poly-mem-row:hover { background: color-mix(in srgb, var(--poly-sunk) 60%, transparent); }
+.poly-mem-row-on { background: var(--poly-sunk); box-shadow: inset 3px 0 0 var(--poly-strong); }
+.poly-mem-row-text { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+.poly-mem-row-meta { color: var(--poly-muted); font-size: 0.76rem; }
+
+/* the details */
+.poly-mem-detail { display: flex; flex-direction: column; gap: 8px; font-size: 0.86rem; }
+.poly-mem-detail .poly-section { margin-top: 4px; }
+.poly-mem-detail .poly-save-row { justify-content: flex-start; flex-wrap: wrap; }
+.poly-mem-h { margin: 0; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+.poly-mem-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.poly-mem-link { display: inline; font-size: inherit; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.poly-mem-links, .poly-mem-reasons { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.poly-mem-history summary { cursor: pointer; }
+.poly-mem-history ol { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.poly-mem-edit { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.poly-mem-edit .poly-save-row { justify-content: flex-start; margin-top: 0; }
+.poly-mem-textarea { width: 100%; resize: vertical; font: inherit; font-size: 0.86rem; }
+.poly-mem-note-text {
+  margin: 0; max-height: 320px; overflow: auto; padding: 8px; border: 1px solid var(--poly-line);
+  background: color-mix(in srgb, var(--poly-sunk) 50%, transparent); font-family: var(--poly-mono); font-size: 0.78rem;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+/* what Holographic asks */
+.poly-mem-asklist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.poly-mem-ask { padding: 10px 0; border-bottom: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent); }
+.poly-mem-ask:last-child { border-bottom: 0; }
+.poly-mem-q { margin: 0 0 6px; font-size: 0.88rem; font-weight: 500; }
+.poly-mem-pair { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.86rem; }
+.poly-mem-pair li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
+.poly-mem-label { font-weight: 600; color: var(--poly-muted); }
+.poly-mem-answers { margin-top: 8px; }
+.poly-mem-quote { margin: 4px 0 0; padding: 4px 10px; border-left: 3px solid var(--poly-line); font-size: 0.86rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* the week */
+.poly-mem-days { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.poly-mem-changes { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.86rem; overflow-wrap: anywhere; }
+
+/* MEMORY.md and USER.md */
+.poly-mem-lead { margin-top: 0; }
+.poly-mem-file .poly-section-title { text-transform: none; letter-spacing: 0; font-size: 0.84rem; color: var(--poly-text); }
+.poly-mem-use { display: flex; align-items: center; gap: 10px; }
+.poly-mem-use .poly-bar { flex: 1 1 auto; min-width: 4rem; }
+.poly-mem-use-text { margin: 0; white-space: nowrap; }
+.poly-mem-entries { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; }
+.poly-mem-entry { padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent); font-size: 0.86rem; }
+.poly-mem-entry .poly-small { margin-top: 2px; }
+.poly-mem-entries li:last-child .poly-mem-entry { border-bottom: 0; }
+.poly-mem-secret { margin: 6px 0 0; font-size: 0.8rem; color: var(--poly-warn-text); }

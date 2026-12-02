@@ -704,3 +704,41 @@ def session_titles(ids: str = Query("", max_length=13_000)):
         return _LiveJSON({"error": str(error)}, status_code=400)
     return live_ui.titles(_home(), wanted)
 # --- end p2-live-ui
+# --- p2-memory-ui: the Memory view's answers to Holographic's open questions. Shapes: docs/dev/memory-ui.md.
+memory_answers = importlib.import_module(_pkg.__name__ + ".memory_answers")
+
+
+@router.post("/memory/end")
+def memory_end(body: dict = Body(...)):
+    """A fact no longer holds: Holographic ends it. It leaves recall; its history stays."""
+    store, fact = body.get("store"), body.get("id")
+    if not isinstance(store, str) or not _number(fact):
+        raise HTTPException(status_code=400, detail="store must be a store's name and id a number")
+    home = _home()
+    result = _memory_call(lambda: memory_answers.end(home, board.config(home), store, fact))
+    board.forget(("status", str(home)))  # one current fact fewer
+    return result
+
+
+@router.post("/memory/merge")
+def memory_merge(body: dict = Body(...)):
+    """Holographic asked whether two facts say the same, and the person said yes: the copy becomes part of the kept."""
+    import re
+    store, question, keep, copy = (body.get(k) for k in ("store", "question", "keep", "copy"))
+    if (not isinstance(store, str) or not isinstance(question, str) or not re.fullmatch(r"D-\d{1,9}", question)
+            or not _number(keep) or not _number(copy) or keep == copy):
+        raise HTTPException(status_code=400, detail="store must be a store's name, question a merge question such as "
+                                                    "D-1, and keep and copy the numbers of two facts")
+    home = _home()
+    result = _memory_call(lambda: memory_answers.merge(home, board.config(home), store, question, keep, copy))
+    board.forget(("status", str(home)))  # one fact fewer
+    return result
+
+
+@router.get("/memory/merges")
+def memory_merges(response: Response, store: str = Query("", max_length=500)):
+    """The copies Holographic merged into its facts, for the graph's merged lines. From the cached export."""
+    response.headers["Cache-Control"] = "no-store"  # personal data: not for the browser's disk cache
+    home = _home()
+    return _memory_call(lambda: memory_answers.merges(home, board.config(home), store))
+# --- end p2-memory-ui
