@@ -313,6 +313,22 @@ def test_a_fact_is_confirmed_through_holographics_own_confirmation(tmp_path, mon
         recall.confirm(home, config, "memory_store.db", 5)
 
 
+def test_a_cannot_run_failure_ends_when_holographic_starts_without_it(tmp_path):
+    (tmp_path / "logs").mkdir()
+    started = "2026-12-02 {} INFO agent.memory_manager: Memory provider 'holographic' registered (2 tools)\n"
+    cannot = ("2026-12-02 {} WARNING _hermes_user_memory.holographic__source_1: holographic: search by meaning is on "
+              "but cannot run (numpy is not installed); words only\n")
+    endpoint = ("2026-12-02 {} WARNING x: holographic: embeddings endpoint failed (HTTP 500 from http://127.0.0.1:9); "
+                "words only for 60 s\n")
+    log = tmp_path / "logs" / "agent.log"
+    log.write_text(cannot.format("09:00:00,001") + started.format("09:00:00,002"))
+    assert recall._logged_failure(tmp_path) == {"when": "2026-12-02 09:00:00", "why": "numpy is not installed"}
+    log.write_text(log.read_text() + started.format("09:05:00,001"))  # numpy installed, the gateway restarted
+    assert recall._logged_failure(tmp_path) is None
+    log.write_text(endpoint.format("09:10:00,001") + started.format("09:15:00,001"))
+    assert recall._logged_failure(tmp_path)["when"] == "2026-12-02 09:10:00"  # an endpoint failure waits for its fix
+
+
 def test_search_by_meaning_reports_what_really_happens(tmp_path, monkeypatch):
     home = tmp_path / "home"
     (home / "logs").mkdir(parents=True)

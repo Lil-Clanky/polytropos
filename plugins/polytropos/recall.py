@@ -44,6 +44,8 @@ OPENAI = ("https://api.openai.com/v1", "text-embedding-3-small")  # Holographic'
 _ENTRY_KEY = os.urandom(16)  # names MEMORY.md entries in this process only: no hash of a secret leaves it
 _FAILURE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\S*\s.*?holographic: (?:embeddings endpoint failed \((.*)\);"
                       r"|search by meaning is on but cannot run \((.*)\);|(embeddings endpoint works again))")
+# Hermes logs this after Holographic started; Holographic logs "cannot run" just before it, at every start it cannot
+_STARTED = re.compile(r"^\d{4}-\d\d-\d\d \S+ INFO agent\.memory_manager: Memory provider 'holographic' registered")
 
 
 class Unavailable(Exception):
@@ -581,17 +583,23 @@ def _nearby(url: str) -> bool:
 
 def _logged_failure(home: Path) -> dict | None:
     """The last time Holographic logged that search by meaning failed, and why; None once it logged that the
-    endpoint works again, or when it logged nothing. Only the end of agent.log is read."""
+    endpoint works again, once it started without "cannot run" (numpy installed, say), or when it logged nothing. Only
+    the end of agent.log is read."""
     try:
         with open(home / "logs" / "agent.log", "rb") as handle:
             handle.seek(max(0, handle.seek(0, os.SEEK_END) - 256_000))
             tail = handle.read().decode("utf-8", errors="replace")
     except OSError:
         return None
-    last = None
+    last, at_start, warned = None, False, False  # warned: "cannot run" since Holographic last started
     for line in tail.splitlines():
-        if (found := _FAILURE.match(line)) is not None:
+        if _STARTED.match(line):
+            if at_start and not warned:
+                last = None
+            warned = False
+        elif (found := _FAILURE.match(line)) is not None:
             last = None if found.group(4) else {"when": found.group(1), "why": found.group(2) or found.group(3)}
+            at_start = warned = found.group(3) is not None
     if last is not None:
         redact = _redactor()
         last["why"] = (redact(last["why"]) if redact else last["why"])[:200]

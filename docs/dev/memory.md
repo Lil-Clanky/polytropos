@@ -50,7 +50,8 @@ Fields of the answer:
   `https://api.openai.com/v1` and `text-embedding-3-small` (OpenAI's cloud API, with the key in `OPENAI_API_KEY`).
   `answers` and `has_model` are null when nothing was checked: only an address on this machine or the local network is
   asked (Ollama's `/api/tags`, every 30 s at most). `last_error` is `{when, why}` from the last failure Holographic
-  logged in `logs/agent.log`, or null once it logged that the endpoint works again.
+  logged in `logs/agent.log`, or null once it logged that the endpoint works again. A "cannot run" failure, such as
+  numpy missing, is logged at every start of Holographic, so it is null once Holographic started without one.
 - `builtin`: MEMORY.md and USER.md, see below.
 - `vault`: the notes folder, or null without one.
   `{path, exists, notes, truncated, newest, index, indexed, age, stale, qmd}`. `stale` is true when a note changed
