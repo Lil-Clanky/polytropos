@@ -325,7 +325,7 @@ Polytropos's own tables below the block stay as they are:
 - `OFF_BY_DEFAULT`: kilo, aihorde, ovh.
 - `KEY_HELP`: how to get a key, with the trip-ups (such as Cloudflare's `account_id:api_token`).
 
-The block is from v0.16.57, the newest release, a step ahead of the pin while the pin is v0.16.36. A platform that the running FreeLLMAPI lists but the table lacks gets FreeLLMAPI's name and no signup link.
+The block is from v0.16.57, the pinned release. A platform that the running FreeLLMAPI lists but the table lacks gets FreeLLMAPI's name and no signup link.
 
 ## FreeLLMAPI routes Polytropos calls
 
