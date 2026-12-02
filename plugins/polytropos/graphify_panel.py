@@ -139,7 +139,7 @@ def _git_run(root: Path, *args: str) -> str | None:
         return None
     try:
         out = subprocess.run([git, "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8",
-                             errors="replace", timeout=5, stdin=subprocess.DEVNULL,
+                             errors="replace", timeout=5, stdin=subprocess.DEVNULL, env=programs.child_env(),
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired):
         return None

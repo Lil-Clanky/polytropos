@@ -52,6 +52,8 @@ Tests: `tests/test_p2_rtk_graphify_*.py` and `tests/smoke/rtk-graphify.js`.
   `idle` (no command to rewrite), `unknown` (no rtk, tracking off, no `state.db`, or fewer than 3), `off` (the plugin
   is not installed or not enabled in this profile). The check reads the agent's terminal calls from the profile's
   `state.db` (read-only), asks `rtk rewrite <command>` for at most 20 distinct commands, and is cached for 5 minutes.
+  A command that holds a key-like value (`freellmapi_service.mask` changes it) is not asked of rtk, so it never
+  reaches a process's command line, and counts as one rtk does not rewrite.
   A `stopped` text ends with its likely cause: no rtk on the gateway's PATH, or the plugin's 5 s limit for `rtk
   rewrite` (`RTK_HERMES_TIMEOUT`). Without the ledger another agent's records count too, so a stop can hide behind
   them; a `stopped` is never wrong that way. With the ledger on, the machine's file counts as well until the gateway
