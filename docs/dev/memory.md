@@ -57,6 +57,8 @@ Fields of the answer:
   after qmd last wrote its index. A note dated in the future (a zip from a time zone ahead, a device whose clock runs
   ahead) counts from when it arrived on this machine, so it cannot keep the index stale. `qmd` says whether qmd is
   installed, so the page can say so before a click.
+- `notes_folders`: a list of `{id, path, name}` for the vaults Obsidian lists in its own `obsidian.json`
+  (`vault.obsidian_vaults`), each an existing folder, possibly empty. `id` is what the action `memory.vault` takes.
 - `stores`, `store`: every store, and the one shown.
 - `problem`: a sentence when Holographic cannot list this store (see "When Holographic cannot answer"); `facts` is
   then empty and `total` comes from a quick count, or null.

@@ -645,14 +645,18 @@ def _ollama_has(root: str, model: str) -> bool:
     return model in names or (model.endswith(":latest") and model.removesuffix(":latest") in names)
 
 
+def _router_strips_memories(home: Path) -> bool:
+    router = board._plugin_folder(home, "polytropos-router")
+    version = board.plugin_version(router) if router else None
+    return bool(version) and doctor._version_tuple(version) >= (0, 4, 0)
+
+
 def _install_memory(args, home: Path, state: State, fx: Effects, lock: dict) -> bool:
     """The memory part: Holographic as the profile's memory provider, its embeddings from the local Ollama, and with
     --vault a folder of notes that the agent can search. Never part of --all-optional: it changes how the agent
     remembers."""
     profile = str(home)
-    router = board._plugin_folder(home, "polytropos-router")
-    version = board.plugin_version(router) if router else None
-    if not version or doctor._version_tuple(version) < (0, 4, 0):
+    if not _router_strips_memories(home):
         print("The memory part needs the Polytropos router 0.4.0 or later in this profile: it keeps stored memories "
               "away from cloud models. Install the pack's newest version first, then run this again.")
         return False
@@ -704,7 +708,8 @@ def _install_memory(args, home: Path, state: State, fx: Effects, lock: dict) -> 
     return True
 
 
-def _install_vault(folder: Path, home: Path, state: State, fx: Effects) -> bool:
+def _install_vault(folder: Path, home: Path, state: State, fx: Effects,
+                   again: str = "hermes polytropos install --only memory") -> bool:
     """Index a folder of Markdown notes with qmd, in this profile's own qmd index, for the notes tools."""
     folder = folder.expanduser().resolve()
     if not folder.is_dir():
@@ -734,8 +739,23 @@ def _install_vault(folder: Path, home: Path, state: State, fx: Effects) -> bool:
     if not any(item["ran"][:1] == ["qmd"] for item in items):
         items.append({"ran": add, "added": f"qmd:{index}:{vault.COLLECTION}"})
     return _write_config(home, state, [("plugins.entries.polytropos.settings.vault", str(folder)),
-                                       ("plugins.entries.polytropos.settings.vault_index", index)], fx,
-                         again="hermes polytropos install --only memory")
+                                       ("plugins.entries.polytropos.settings.vault_index", index)], fx, again=again)
+
+
+def _vault(args, fx: Effects) -> int:
+    """Point this profile's notes tools at a folder. Unlike install --only memory nothing else changes: not
+    Holographic, its recall budget or the embedding model."""
+    home = hermes_home()
+    if not _router_strips_memories(home):
+        print("The notes folder needs the Polytropos router 0.4.0 or later in this profile: it keeps notes away from "
+              "cloud models. Install the pack's newest version first, then run this again.")
+        return 1
+    state, again = load_state(), "hermes polytropos vault " + shlex.quote(args.folder)
+    if not _install_vault(Path(args.folder), home, state, fx, again=again):
+        return 1
+    save_state(state)
+    print("The agent searches these notes after a gateway restart: hermes gateway restart.")
+    return 0
 
 
 def _remove_embedding_model(entry: dict, fx: Effects, remove: bool = False) -> None:
@@ -1224,9 +1244,9 @@ def _service(args, fx: Effects) -> int:
 
 _COMMANDS = {"doctor": _doctor, "setup": _setup, "default": _default, "install": _install, "adopt": _adopt,
              "update": _update, "rollback": _rollback, "canary": _canary, "status": _status, "uninstall": _uninstall,
-             "purge": _purge, "service": _service}
+             "purge": _purge, "service": _service, "vault": _vault}
 # They change state.json, the programs or the FreeLLMAPI service, so they run one at a time on this machine.
-_LOCKED = {"setup", "default", "install", "adopt", "update", "rollback", "uninstall", "service"}
+_LOCKED = {"setup", "default", "install", "adopt", "update", "rollback", "uninstall", "service", "vault"}
 
 
 def _locked(work: Callable):
@@ -1273,6 +1293,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                    help="also delete the embedding model that the memory part pulled into Ollama, without asking")
     sub.add_parser("purge", help="delete this profile's routing log, daily tally, job logs and doctor results, after "
                                  "you type yes")
+    p = sub.add_parser("vault", help="let the agent search a folder of Markdown notes, such as an Obsidian vault")
+    p.add_argument("folder", metavar="FOLDER")
     for p in sub.choices.values():  # every command takes it, so the dashboard can run any of them
         p.add_argument("--yes", action="store_true",
                        help="answer yes to the questions that are safe to answer so; a large download, a system "

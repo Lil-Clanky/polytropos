@@ -148,6 +148,7 @@ The actions today:
 | `update.freellmapi` | `update freellmapi`, when Polytropos runs FreeLLMAPI |
 | `rollback.freellmapi` | `rollback freellmapi --discard-changes`, when Polytropos runs FreeLLMAPI; its `confirm` is the question that flag answers |
 | `canary.run` | `canary run`, when stack-canary is installed |
+| `memory.vault` | `vault <folder>`, when qmd is on the `PATH`. Its argument `folder` is the `id` of an entry of `notes_folders` in `GET /memory` (12 hex characters), never a path: the job looks the folder up in the vaults Obsidian lists |
 | `doctor.run` | `doctor`, then returns the saved run as `doctor --json` prints it, with `exit_code` |
 | `updates.check` | One request to GitHub for the newest Polytropos release, and one for the newest release of each part whose pin `scripts/check_updates.py` moves, to GitHub, PyPI or npm, all with the user agent `polytropos-check` |
 

@@ -84,6 +84,37 @@ def index_name(home: Path) -> str:
     return "polytropos-" + hashlib.sha256(str(home).encode()).hexdigest()[:10]
 
 
+def folder_id(folder) -> str:
+    return hashlib.sha256(str(folder).encode("utf-8")).hexdigest()[:12]
+
+
+def obsidian_vaults(environ=os.environ) -> list[dict]:
+    """The vaults Obsidian lists in its own obsidian.json, each an existing folder, once: the notes folders the page may
+    offer. Obsidian keeps that file in its config folder on macOS, Windows, Linux and in its Flatpak."""
+    home = Path.home()
+    places = (home / "Library" / "Application Support" / "obsidian",
+              Path(environ.get("APPDATA") or home / "AppData" / "Roaming") / "obsidian",
+              Path(environ.get("XDG_CONFIG_HOME") or home / ".config") / "obsidian",
+              home / ".var" / "app" / "md.obsidian.Obsidian" / "config" / "obsidian")
+    found: dict[str, dict] = {}
+    for place in places:
+        try:
+            listed = json.loads((place / "obsidian.json").read_text(encoding="utf-8")).get("vaults")
+        except (OSError, ValueError, AttributeError):
+            continue
+        for entry in listed.values() if isinstance(listed, dict) else ():
+            path = entry.get("path") if isinstance(entry, dict) else None
+            try:  # a vault on a drive that is gone, or a path no folder can have, is left out
+                folder = Path(path).expanduser() if isinstance(path, str) and path else None
+                if folder is None or not folder.is_absolute() or not folder.is_dir():
+                    continue
+                folder = folder.resolve()
+            except (OSError, ValueError, RuntimeError):
+                continue
+            found.setdefault(str(folder), {"id": folder_id(folder), "path": str(folder), "name": folder.name})
+    return sorted(found.values(), key=lambda f: f["name"].lower())
+
+
 def qmd(args: list[str], timeout: float = 30) -> subprocess.CompletedProcess:
     found = shutil.which("qmd")
     if not found:

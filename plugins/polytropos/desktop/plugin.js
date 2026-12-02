@@ -2609,9 +2609,10 @@ function MemPaneDetail(props) {
 
 POLY.panes.push({ id: MemPaneId, title: "Memory graph",
   render: function () {
-    return h(Guard, { fallback: h("p", { style: { padding: 12 } }, "The memory graph hit a problem. Close the pane and open it again.") }, h(MemPane));
+    return h(Guard, { fallback: h("p", { style: { padding: 12 } }, "The memory graph hit a problem. Choose Reload in its tab menu to load it again.") }, h(MemPane));
   },
-  data: { placement: "main", dock: { pane: "workspace", pos: "right" }, defaultCollapsed: true, width: "420px" } });
+  // hideOnly: this is the plugin's only pane, and Hermes turns a one-pane plugin off when its pane is closed. Show and hide (Cmd+K, the tab menu) replace Close.
+  data: { placement: "main", dock: { pane: "workspace", pos: "right" }, defaultCollapsed: true, width: "420px", hideOnly: true } });
 
 // --- desktop/src/60-settings.js
 

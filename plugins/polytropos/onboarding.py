@@ -239,8 +239,11 @@ def memory_step(status: dict) -> dict:
         return _unknown("memory", title, "the memory provider")
     provider = memory.get("provider")
     if provider:
-        return _step("memory", title, "ok", f"{'Holographic' if provider == 'holographic' else provider} keeps facts "
-                                            "in this profile.")
+        done = f"{'Holographic' if provider == 'holographic' else provider} keeps facts in this profile."
+        if memory.get("vault"):
+            return _step("memory", title, "ok", done)
+        return _step("memory", title, "ok", done + " The agent has no notes folder to search yet.",
+                     link={"view": "memory", "label": "Choose your notes folder in Memory"})
     return _step("memory", title, "todo", "Hermes keeps only MEMORY.md and USER.md, and both go to every model. "
                                           "Holographic keeps facts in this profile and finds them by meaning with a "
                                           "local embedding model of about 274 MB.",

@@ -77,7 +77,7 @@ const pane = panes[0];
 assert.equal(pane.id, "memory-graph");
 assert.equal(pane.title, "Memory graph");
 assert.deepEqual(pane.data, { placement: "main", dock: { pane: "workspace", pos: "right" }, defaultCollapsed: true,
-                              width: "420px" });
+                              width: "420px", hideOnly: true });
 const graphAsks = () => ctx.asked.filter((line) => line.includes("/memory/"));
 
 /** Render the pane and run its effects as React would after a render; unmount() runs their cleanups. */

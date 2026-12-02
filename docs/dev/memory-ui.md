@@ -75,6 +75,14 @@ profile's settings) or `"qmd is not installed"`. The card then shows the reason,
 `install.qmd` action or the install command. Without the action (an older server), the card shows the qmd command to
 copy. The older `POST /memory/reindex` route stays for older pages; this page no longer calls it.
 
+## Action: memory.vault
+
+"Use this notes folder" in the Notes folder card. Part `qmd`, slow, `alone`. Its one argument, `folder`, is the `id` of
+an entry of `notes_folders` (12 hex characters); the job looks the folder up in `vault.obsidian_vaults()` again, so the
+page never sends a path, and fails with `"That folder is not a vault Obsidian lists on this machine"` for any other id.
+It runs `hermes polytropos vault <folder>` (`job.cli`), which indexes the folder with qmd and sets only `vault` and
+`vault_index`. Result: `{"folder": "/Users/me/Obsidian/Life"}`. Not available without qmd (`"qmd is not installed"`).
+
 ## The web view
 
 `POLY.views` entry `memory` (order 60). Cards, top to bottom:
@@ -83,7 +91,9 @@ copy. The older `POST /memory/reindex` route stays for older pages; this page no
   (the router's `memory_mode` from `/status`), search by meaning as `meaning` reports it (off, failing with the logged
   reason, nothing answers, model missing with `ollama pull <model>` to copy, on locally, or on at an address off this
   machine with a warning), and the hidden facts with "Forget these" (`POST /memory/forget-hidden`, after a destructive
-  confirmation).
+  confirmation). Without a provider, `install.memory` from `GET /actions` as a button (Set up memory, with its
+  confirmation), else `hermes polytropos install --only memory` to copy. Dates (`MemDay`) and trust (`MemTrust`) follow
+  Hermes's language (`locale()`), as every view does.
 - **Needs your answer** (`61`): `conflicts` with which side recall puts first (`relies.on`, `relies.why`) and an end
   button per side, confirmed; `questions` by kind: `merge` (Merge them, confirmed, `POST /memory/merge`), `memory_conflict`
   (remove the entry, confirmed, `POST /memory/builtin`; or end the fact, confirmed), `relevant` (remove the entry, confirmed),
@@ -119,9 +129,9 @@ copy. The older `POST /memory/reindex` route stays for older pages; this page no
   1,000 of each" and "Search all facts for “name”" (the search box takes the name and the results the focus). A note
   lists its names, links, backlinks and, on request, its text from `GET /memory/note`; a missing note who links to it;
   a tag its notes; a merged copy its text, the fact it became part of and the day.
-- **Notes folder**: count, last index, stale note, `memory.reindex`, and the command to point the profile at another
-  folder, with what it also does: it sets up the memory part again, so a recall budget changed in Settings goes back to
-  500 tokens (`cli._install_memory`).
+- **Notes folder**, also without a folder: count, last index, stale note, `memory.reindex`; a `Select` of
+  `notes_folders` (the folder in use left out) with `memory.vault` for the one picked; and `hermes polytropos vault
+  <folder>` to copy for any other folder. Without qmd, `install.qmd` or its command.
 
 What it asks: `GET /memory?store=` and `GET /memory/graph?store=&limit=` every minute while the page shows, and after
 each change; `GET /actions` with them; `GET /memory/merges?store=` every minute while "Merged copies" is on;
@@ -135,7 +145,13 @@ Settings: the Memory section adds "Recall along shared names", Holographic's `gr
 
 `desktop/src/55-memory-pane.js` registers one `panes` part: id `memory-graph` (the host calls it
 `polytropos:memory-graph`), title "Memory graph", `data: {placement: "main", dock: {pane: "workspace", pos: "right"},
-defaultCollapsed: true, width: "420px"}`, so it waits folded at the right edge beside the chat.
+defaultCollapsed: true, width: "420px", hideOnly: true}`, so it waits folded at the right edge beside the chat.
+
+`hideOnly`, because Hermes turns a plugin that owns a single pane off when that pane is closed. The tab has no close
+button and no Close in its menu, and Close others, Close all and Close to the right pass it by. Hermes adds the command
+palette row "Toggle Memory graph tab" and Show and Hide rows in the tab menu, which bring it back. Cmd+W over the
+graph's zone still closes it in Hermes 0.23.x, which turns Polytropos off; turning it back on in Settings, Plugins
+restores the pane where it was.
 
 - It asks `GET /memory/graph?limit=300` through `ctx.rest` when it shows and every 10 s after, and nothing while it is
   folded, behind another tab (`host.paneVisibility`, when the Desktop has it) or in a hidden window. An answer for
@@ -159,11 +175,6 @@ defaultCollapsed: true, width: "420px"}`, so it waits folded at the right edge b
   last correction), with no check in the same transaction that the newest change is still this end. The page asks
   before it ends a fact instead.
 - Merging keywords (`tags=`) and the version check (`expect=`) of `merge_facts`: see the shortcut above.
-- Choosing or changing the notes folder from the page. Actions take only the values they list (`actions.check_args`),
-  so a folder typed on the page needs a path argument there, and the only command, `install --only memory --vault`,
-  sets up the whole memory part again (the recall budget back to 500, the embedding model pulled when missing). The
-  base it needs is a command that sets only the folder (`cli._install_vault`) and an action argument that takes a
-  folder; both files belong to other packages. The card shows the command and what it also does.
 - A lock shared by the older `POST /memory/reindex` route and `memory.reindex`: only a page from before this version
   calls the old route.
 - Pulling the embedding model from the page: `ollama.pull` belongs to another package, and `GET /actions` does not
