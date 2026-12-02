@@ -12,14 +12,37 @@ const SRC = fileURLToPath(new URL("../../plugins/polytropos/dashboard/src/20-gra
 const HEAD = `"use strict";
 const React = { createElement: function (type, props) { return { type: type, props: props || {}, children: [].slice.call(arguments, 2) }; } };
 const h = React.createElement;
-const useState = function (v) { return [typeof v === "function" ? v() : v, function () {}]; };
-const useRef = function (v) { return { current: v === undefined ? null : v }; };
-const useMemo = function (f) { return f(); };
-const useCallback = function (f) { return f; };
-const useEffect = function () {}, useLayoutEffect = function () {};
+const useState = hooks.useState, useRef = hooks.useRef, useMemo = hooks.useMemo, useCallback = hooks.useCallback;
+const useEffect = hooks.useEffect, useLayoutEffect = hooks.useLayoutEffect;
 `;
+
+// A small hook runtime, enough for one mounted PolyGraph: state that renders again, memos and effects that follow
+// their deps, cleanups on unmount, and refs filled with fake DOM nodes before the effects run, as React does.
+const R = { cells: [], at: 0, layout: [], passive: [], dirty: false };
+const same = (a, b) => !!a && !!b && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+function effect(list, f, deps) {
+  const i = R.at++, old = R.cells[i];
+  if (old && same(old.deps, deps)) return;
+  const cell = R.cells[i] = { deps, cleanup: old ? old.cleanup : null };
+  list.push(() => { if (cell.cleanup) cell.cleanup(); cell.cleanup = f() || null; });
+}
+const hooks = {
+  useState(v) {
+    const i = R.at++;
+    if (!(i in R.cells)) R.cells[i] = typeof v === "function" ? v() : v;
+    return [R.cells[i], (x) => { const next = typeof x === "function" ? x(R.cells[i]) : x; if (!Object.is(next, R.cells[i])) { R.cells[i] = next; R.dirty = true; } }];
+  },
+  useRef(v) { const i = R.at++; if (!(i in R.cells)) R.cells[i] = { current: v === undefined ? null : v }; return R.cells[i]; },
+  useMemo(f, deps) { const i = R.at++, old = R.cells[i]; if (old && same(old.deps, deps)) return old.value; R.cells[i] = { deps, value: f() }; return R.cells[i].value; },
+  useCallback(f) { return f; },
+  useEffect(f, deps) { effect(R.passive, f, deps); },
+  useLayoutEffect(f, deps) { effect(R.layout, f, deps); },
+};
+
 const queue = new Map();
 let frameId = 0, reduced = false;
+const doc = { hidden: false, documentElement: {}, on: {},
+  addEventListener(type, f) { this.on[type] = f; }, removeEventListener(type, f) { if (this.on[type] === f) delete this.on[type]; } };
 const DOM = {
   requestAnimationFrame: function (f) { queue.set(++frameId, f); return frameId; },
   cancelAnimationFrame: function (id) { queue.delete(id); },
@@ -28,9 +51,11 @@ const DOM = {
   },
   matchMedia: function () { return { matches: reduced }; },
   devicePixelRatio: 2,
+  hooks: hooks, document: doc, window: { addEventListener() {}, removeEventListener() {} },
 };
 const G = vm.runInThisContext("(function (" + Object.keys(DOM).join(", ") + ") {" + HEAD + readFileSync(SRC, "utf8") +
-  "\nreturn { PolyGraphLayout, PolyGraph, polyGraphView, polyGraphLook, polyGraphColor, polyGraphMatch }; })", { filename: SRC })(...Object.values(DOM));
+  "\nreturn { PolyGraphLayout, PolyGraph, polyGraphView, polyGraphLook, polyGraphColor, polyGraphMatch, polyGraphLinks, polyGraphSwatch, POLY_GRAPH }; })",
+  { filename: SRC })(...Object.values(DOM));
 const L = G.PolyGraphLayout;
 
 function rng(seed) {  // mulberry32: the same graphs on every run
@@ -104,7 +129,7 @@ function separation(t, groupOf, k) {
 }
 
 const KINDS = {
-  person: { style: "circle", label: "Person" }, fact: { style: "dot", label: "Fact" },
+  person: { style: "circle", label: "Person" }, fact: { style: "ring", label: "Fact" },
   mentions: { style: "line", label: "Names" }, co_occurs: { style: "faint", label: "Named together" },
 };
 
@@ -225,6 +250,32 @@ test("search ranks an exact label first, then a start, then a word, then anywher
   assert.deepEqual(G.polyGraphMatch(t, look, "", into), { count: 0, best: -1 });
 });
 
+test("a group never takes the colour of a kind shown without one, and a grouped kind's swatch shows its shape only", () => {
+  const P = G.POLY_GRAPH, kinds = { name: { style: "diamond", label: "Name" }, fact: { style: "circle", label: "Fact" } };
+  const nodes = [{ id: "name:me", kind: "name" }], cats = ["general", "tool", "project", "preference", "person", "place"];
+  for (let i = 0; i < 120; i++) nodes.push({ id: "fact:" + i, kind: "fact", group: cats[i % 6] + (i % 5 ? i % 5 : "") });
+  const t = L.create(nodes, [], {}), look = G.polyGraphLook(t, kinds), used = new Set(look.color.slice(1));
+  assert.equal(look.color[0], P.NODES.diamond[1], "a name keeps its kind's colour");
+  assert.ok(!used.has(P.NODES.diamond[1]), "no group of facts looks like a name");
+  assert.ok(used.size >= 6, "the groups still spread over " + used.size + " colours");
+  const fact = look.legend.find((it) => it.kind === "fact"), name = look.legend.find((it) => it.kind === "name");
+  assert.deepEqual([fact.grouped, name.grouped], [true, false]);
+  assert.match(G.polyGraphSwatch(fact).props.className, / poly-graph-c-fg$/);
+  assert.match(G.polyGraphSwatch(name).props.className, / poly-graph-c-warning$/);
+  assert.equal(new Set(Object.values(P.NODES).map((s) => s[0])).size, Object.keys(P.NODES).length, "every node style has its own shape");
+});
+
+test("the neighbours are named, the biggest first, with their kinds of link when there are several", () => {
+  const nodes = [{ id: "a", label: "A" }, { id: "b", label: "B", size: 50 }, { id: "c", label: "C" }];
+  const edges = [{ source: "a", target: "b", kind: "mentions" }, { source: "b", target: "a", kind: "co_occurs" }, { source: "c", target: "a", kind: "mentions" }];
+  for (let i = 0; i < 6; i++) { nodes.push({ id: "x" + i, label: "X" + i }); edges.push({ source: "a", target: "x" + i, kind: "mentions" }); }
+  const t = L.create(nodes, edges, {}), look = G.polyGraphLook(t, KINDS);
+  assert.equal(G.polyGraphLinks(t, look, 0), "B (Names, Named together), C (Names), X0 (Names), X1 (Names), X2 (Names) and 3 more");
+  const one = L.create(nodes.slice(0, 3), edges.filter((e) => e.kind === "mentions"), {}), plain = G.polyGraphLook(one, KINDS);
+  assert.equal(G.polyGraphLinks(one, plain, 0), "B and C", "one kind of link: no kinds named");
+  assert.equal(G.polyGraphLinks(one, plain, 2), "A");
+});
+
 function fakeCanvas() {
   const calls = { fill: 0, stroke: 0, text: 0 }, on = {};
   const ctx = new Proxy({}, {
@@ -238,7 +289,7 @@ function fakeCanvas() {
     set(target, key, value) { target[key] = value; return true; },
   });
   return {
-    width: 0, height: 0, style: {}, calls, on,
+    width: 0, height: 0, clientWidth: 800, clientHeight: 480, style: {}, calls, on,
     getContext: () => ctx,
     getBoundingClientRect: () => ({ left: 0, top: 0 }),
     addEventListener: (type, fn) => { on[type] = fn; },
@@ -316,6 +367,65 @@ test("the view settles, draws, and answers the pointer", () => {
   queue.clear();
 });
 
+function quiet(hover, pins) { return { select() {}, open() {}, hover: hover || (() => {}), pins: pins || (() => {}) }; }
+
+test("a node drag that turns into a pinch ends: the layout rests again and the pin is counted", () => {
+  queue.clear();
+  const g = random(40, 60, 10), t = L.create(g.nodes, g.edges, {}), canvas = fakeCanvas(), pins = [];
+  const v = G.polyGraphView(canvas, { style: { color: "" } }, quiet(null, (c) => pins.push(c)));
+  v.resize(800, 500); v.setLayout(t, G.polyGraphLook(t, KINDS));
+  frames(5000);
+  const [x, y] = where(v, 0), one = { pointerType: "touch" }, two = { pointerType: "touch", pointerId: 2 };
+  canvas.fire("pointerdown", x, y, one);
+  canvas.fire("pointermove", x + 40, y + 20, one);  // the first finger drags the node
+  canvas.fire("pointerdown", x + 200, y, two);  // a second finger: now a pinch
+  canvas.fire("pointermove", x + 260, y, two);
+  canvas.fire("pointerup", x + 260, y, two);
+  canvas.fire("pointerup", x + 40, y + 20, one);
+  assert.equal(t.pinned[0], 1, "the dragged node stays pinned");
+  assert.deepEqual(pins, [1], "and is counted");
+  assert.equal(t.alphaTarget, 0, "the layout cools again");
+  frames(5000);
+  assert.ok(t.done && queue.size === 0, "it comes to rest and the frames stop");
+  v.destroy();
+});
+
+test("new data keeps the hovered node by id, and says when it is gone", () => {
+  queue.clear();
+  const g = random(60, 90, 7), t = L.create(g.nodes, g.edges, {}), canvas = fakeCanvas(), hovers = [];
+  const v = G.polyGraphView(canvas, { style: { color: "" } }, quiet((i) => hovers.push(i)));
+  v.resize(800, 500); v.setLayout(t, G.polyGraphLook(t, {}));
+  frames(5000);
+  const [x, y] = where(v, 3);
+  canvas.fire("pointermove", x, y);
+  const nodes = [{ id: "first" }].concat(g.nodes), t2 = L.create(nodes, g.edges, {}, t);  // a poll: fresh arrays
+  v.setLayout(t2, G.polyGraphLook(t2, {}));
+  const t3 = L.create(nodes.filter((d) => d.id !== "n3"), g.edges, {}, t2);
+  v.setLayout(t3, G.polyGraphLook(t3, {}));
+  canvas.fire("pointerleave", 5, 5);
+  assert.deepEqual(hovers, [3, 4, -1], "the hover follows its node to index 4, then clears once it is gone");
+  assert.equal(v.state.hover, -1);
+  v.destroy();
+  queue.clear();
+});
+
+test("a search lights its matches even while a node is selected", () => {
+  queue.clear();
+  const nodes = [], edges = [];
+  for (let i = 0; i < 30; i++) { nodes.push({ id: "n" + i, label: (i % 10 === 7 ? "Lisbon " : "Item ") + i }); if (i) edges.push({ source: "n" + i, target: "n" + (i - 1) }); }
+  const t = L.create(nodes, edges, {}), v = G.polyGraphView(fakeCanvas(), { style: { color: "" } }, quiet());
+  v.resize(800, 500); v.setLayout(t, G.polyGraphLook(t, {}));
+  v.setSelected("n0");
+  assert.deepEqual([v.state.mark[1], v.state.mark[7]], [2, 1], "the selection lights its neighbours");
+  v.setSearch("lisbon");
+  assert.deepEqual([7, 17, 27].map((i) => v.state.mark[i]), [2, 2, 2], "a search wins over the selection");
+  assert.equal(v.state.sel, 0, "which stays selected");
+  v.setSearch("");
+  assert.equal(v.state.mark[1], 2, "without the search the selection lights up again");
+  v.destroy();
+  queue.clear();
+});
+
 test("with reduced motion the layout rests before anything is drawn, and then stays still", () => {
   queue.clear();
   reduced = true;
@@ -343,10 +453,43 @@ function walk(node, visit) {
   walk(node.children, visit);
 }
 
+/** Mounts PolyGraph as React would: refs filled first, layout effects before the others, and again while state changes. */
+function mount(props) {
+  R.cells = []; R.layout = []; R.passive = [];
+  const hosts = new Map();
+  const m = {
+    props, tree: null, canvas: null,
+    render(next) {
+      if (next) m.props = next;
+      for (let pass = 0; pass < 10; pass++) {
+        R.at = 0; R.dirty = false;
+        m.tree = G.PolyGraph(m.props);
+        walk(m.tree, (el) => {
+          const ref = el.props.ref;
+          if (!ref) return;
+          if (!hosts.has(ref)) hosts.set(ref, el.type === "canvas" ? (m.canvas = fakeCanvas()) : { style: { color: "" } });
+          ref.current = hosts.get(ref);
+        });
+        const run = R.layout.concat(R.passive);
+        R.layout = []; R.passive = [];
+        run.forEach((f) => f());
+        if (!R.dirty) return m;
+      }
+      throw new Error("PolyGraph keeps rendering");
+    },
+    unmount() { R.cells.forEach((c) => { if (c && c.cleanup) c.cleanup(); }); },
+    find(match) { let found = null; walk(m.tree, (el) => { if (!found && match(el)) found = el; }); return found; },
+    view() { const ref = R.cells.find((c) => c && c.current && c.current.state); return ref && ref.current; },
+  };
+  return m.render();
+}
+
 test("PolyGraph renders a canvas, a toolbar, a legend and a listbox of every node", () => {
+  queue.clear();
   const g = random(30, 40, 9);
   const found = { canvas: null, list: null, options: 0, buttons: [], legend: 0 };
-  walk(G.PolyGraph({ nodes: g.nodes, edges: g.edges, kinds: KINDS, selected: "n3", search: "" }), (el) => {
+  let m = mount({ nodes: g.nodes, edges: g.edges, kinds: KINDS, selected: "n3", search: "" });
+  walk(m.tree, (el) => {
     if (el.type === "canvas") found.canvas = el;
     if (el.props.role === "listbox") found.list = el;
     if (el.props.role === "option") found.options++;
@@ -357,12 +500,81 @@ test("PolyGraph renders a canvas, a toolbar, a legend and a listbox of every nod
   assert.match(found.canvas.props["aria-label"], /30 items and 40 links/);
   assert.equal(found.list.props.tabIndex, 0);
   assert.equal(found.options, 30);
-  assert.deepEqual(found.buttons, ["Zoom in", "Zoom out", "Fit to view", "Freeze layout"]);
+  assert.deepEqual(found.buttons, ["Zoom in", "Zoom out", "Fit to view", "Freeze layout", "Unpin all"]);
   assert.equal(found.legend, 4, "persons, facts, and both kinds of link");
+  assert.equal(m.canvas.width, 1600, "the effects made the view, at devicePixelRatio");
+  m.unmount();
+  assert.deepEqual([Object.keys(m.canvas.on), Object.keys(doc.on)], [[], []], "unmounting removes every listener");
   const texts = [];
-  walk(G.PolyGraph({ nodes: [], edges: [], emptyText: "No facts yet." }), (el) => { el.children.forEach((c) => { if (typeof c === "string") texts.push(c); }); });
+  walk(mount({ nodes: [], edges: [], emptyText: "No facts yet." }).tree, (el) => { el.children.forEach((c) => { if (typeof c === "string") texts.push(c); }); });
   assert.deepEqual(texts, ["No facts yet."]);
   const said = [];
-  walk(G.PolyGraph({ nodes: [{ id: "a", label: "Alpha", group: 3 }], edges: [] }), (el) => { if (el.props.role === "option") said.push(el.children[0]); });
-  assert.deepEqual(said, ["Alpha, group 3, 0 neighbours"], "the list names the group the canvas shows by colour");
+  m = mount({ nodes: [{ id: "a", label: "Alpha", group: 3, dim: true }], edges: [] });
+  walk(m.tree, (el) => { if (el.props.role === "option") said.push(el.children[0]); });
+  assert.deepEqual(said, ["Alpha, group 3, 0 neighbours, faded"], "the list says what the canvas shows by colour and opacity");
+  m.unmount();
+  queue.clear();
+});
+
+test("PolyGraph answers the keyboard, says what is selected and found, and keeps its places on new data", () => {
+  queue.clear();
+  const g = random(30, 40, 9), seen = { select: [], open: [] };
+  const props = { nodes: g.nodes, edges: g.edges, kinds: KINDS, label: "Memory",
+    onSelect: (n) => seen.select.push(n), onOpen: (n) => seen.open.push(n) };
+  const m = mount(props);
+  const list = () => m.find((el) => el.props.role === "listbox");
+  const option = (id) => m.find((el) => el.props.role === "option" && el.props.key === id);
+  const active = () => { const at = list().props["aria-activedescendant"]; const o = at && m.find((el) => el.props.id === at); return o ? o.props.key : null; };
+  const said = () => m.find((el) => el.props["aria-live"] === "polite").children[0];
+  const status = () => m.find((el) => el.props.className === "poly-graph-status").children[0];
+  const unpin = () => m.find((el) => el.props["aria-label"] === "Unpin all");
+  const press = (key) => { list().props.onKeyDown({ key, preventDefault() {} }); m.render(); };
+
+  list().props.onFocus(); m.render();
+  assert.equal(active(), "n0", "focus starts at the first item, alphabetically");
+  press("ArrowDown"); press("ArrowDown");
+  assert.equal(active(), "n10", "node 0, node 1, node 10");
+  press("End"); assert.equal(active(), "n9");
+  press("Home"); assert.equal(active(), "n0");
+  for (const ch of "node 25") press(ch);
+  assert.equal(active(), "n25", "typing jumps to a label");
+
+  press("Enter");
+  assert.equal(seen.select.at(-1), g.nodes[25], "Enter selects");
+  m.render(Object.assign({}, props, { selected: "n25" }));
+  assert.match(said(), /^Node 25, Fact, \d+ neighbours?\. Linked to .+\. Selected\.$/, "the live region names it and its links");
+  press("Enter");
+  assert.equal(seen.open.at(-1), g.nodes[25], "Enter on the selected item opens it");
+  press("Escape");
+  assert.equal(seen.select.at(-1), null, "Escape clears the selection");
+
+  m.render(Object.assign({}, props, { selected: "n25", search: "node 2" }));
+  assert.equal(said(), "11 matches for “node 2”, showing Node 2.");
+  assert.match(option("n21").children[0], /, matches the search/);
+  assert.doesNotMatch(option("n3").children[0], /matches the search/);
+  list().props.onBlur(); m.render();
+  assert.equal(list().props["aria-activedescendant"], undefined, "no active item without focus");
+
+  const v = m.view();
+  frames(5000);
+  const at = (id) => { const s = v.state, i = s.t.index.get(id); return [s.t.x[i] * s.view.k + s.view.x, s.t.y[i] * s.view.k + s.view.y]; };
+  let [x, y] = at("n5");
+  m.canvas.fire("pointermove", x, y); m.render();
+  assert.match(status(), /^Node 5, .*\. Linked to /, "the line under the graph names the hovered item and its links");
+  assert.equal(unpin().props["aria-disabled"], true, "Unpin all is there, and off, with nothing pinned");
+  [x, y] = at("n0");
+  m.canvas.fire("pointerdown", x, y); m.canvas.fire("pointermove", x + 50, y + 30); m.canvas.fire("pointerup", x + 50, y + 30); m.render();
+  assert.equal(unpin().props["aria-disabled"], false);
+  assert.match(option("n0").children[0], /, pinned/);
+  unpin().props.onClick(); m.render();
+  assert.equal(unpin().props["aria-disabled"], true, "unpinning leaves the button, and the focus on it, in place");
+  assert.doesNotMatch(option("n0").children[0], /pinned/);
+
+  const before = v.state.t;
+  m.render(Object.assign({}, props, { selected: "n25", nodes: g.nodes.concat([{ id: "new", label: "New" }]), edges: g.edges.slice() }));
+  const after = v.state.t;
+  assert.ok(after !== before && after.n === 31);
+  assert.ok(g.nodes.every((d) => after.x[after.index.get(d.id)] === before.x[before.index.get(d.id)]), "a warm start keeps every place");
+  m.unmount();
+  queue.clear();
 });

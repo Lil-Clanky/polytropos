@@ -20,7 +20,7 @@ Nothing in the dashboard uses the component yet. The memory graph and the code g
 | `selected` | none | The selected node, by id or as the node itself. It gets a ring, and the view brings it into sight |
 | `onSelect(node)` | none | A click on a node, or Enter in the list. `null` for a click on the background or Escape |
 | `onOpen(node)` | none | A double click on a node that is not pinned, or Enter on the selected node |
-| `search` | `""` | Marks the nodes whose label or id holds this text and centres the best match |
+| `search` | `""` | Lights the nodes whose label or id holds this text, even with a node selected, and centres the best match |
 | `height` | `480` | Pixels, or any CSS length |
 | `emptyText` | `"Nothing to show yet."` | Shown instead of the graph when there are no nodes |
 | `hubDegree` | `40` | A node with more links than this is a hub |
@@ -38,9 +38,9 @@ A node is `{id, label, kind, size, group, badge, dim}`:
 | `label` | The text on the canvas and in the list, cut at 48 characters. Defaults to the id |
 | `kind` | A key of `kinds`: picks the shape and colour |
 | `size` | A number from 0. The radius grows with its square root. Defaults to the number of links |
-| `group` | Colours the node with one of eight theme colours instead of its kind's colour, the same colour for the same group every time. The list and the status line name the group, so it is never told by colour alone |
+| `group` | Colours the node with a theme colour in place of its kind's colour, the same colour for the same group as long as the same kinds go without a group. Its kind then shows by shape alone, see [Kinds](#kinds). The list and the status line name the group, so it is never told by colour alone |
 | `badge` | A short text, up to 12 characters, drawn at the node and read out with it |
-| `dim` | Draws the node faint. Say why in its label or badge too, because only the canvas shows it |
+| `dim` | Draws the node faint, and the list and the status line say "faded". Say why in its label or badge |
 
 An edge is `{source, target, kind, weight}`. `source` and `target` are node ids. A link to an unknown id or to the node itself is left out. A `weight` above 1 draws the line twice as thick and pulls a little harder.
 
@@ -54,8 +54,8 @@ An edge is `{source, target, kind, weight}`. `source` and `target` are node ids.
 | `square` | Filled square | `--pg-success` |
 | `diamond` | Filled diamond | `--pg-warning` |
 | `triangle` | Filled triangle | `--pg-danger` |
-| `dot` | Filled circle | `--pg-muted` |
 | `ring` | Hollow circle | `--pg-muted` |
+| `box` | Hollow square | `--pg-muted` |
 
 | Edge style | Looks like | Colour token |
 |---|---|---|
@@ -65,7 +65,7 @@ An edge is `{source, target, kind, weight}`. `source` and `target` are node ids.
 | `dashed` | 1 px, dashed | `--pg-muted` |
 | `alert` | 1.5 px, long dashes | `--pg-danger` |
 
-`circle` and `dot` differ only in colour on the canvas. The list and the status line name every node's kind, so a kind is never told by colour alone.
+Every node style has its own shape. A node's `group` replaces its kind's colour, so where nodes have groups, the shape is what tells kinds apart: give each kind a different style. The legend then draws a grouped kind in the foreground colour, its shape only. The group colours leave out the colour of every kind shown without a group, so a group never looks like such a kind. The list and the status line name every node's kind, so a kind is never told by colour or shape alone.
 
 ## Hubs
 
@@ -77,16 +77,18 @@ A node with more than `hubDegree` links is a hub. It is drawn a little larger wi
 |---|---|---|
 | Zoom | Wheel, pinch, or the + and − buttons | The buttons |
 | Pan | Drag the background | |
-| Pin a node in place | Drag it. A small square marks it, and "Unpin all" appears | |
+| Pin a node in place | Drag it. A small square marks it, and the list says "pinned" | |
 | Free a pinned node | Double click it | "Unpin all" |
 | Select | Click a node. A click on the background clears it | Enter in the list. Escape clears it |
 | Open | Double click a node | Enter on the selected node |
 | Show everything | "Fit" | "Fit" |
 | Stop the layout | "Freeze layout", a toggle | "Freeze layout" |
 
-The list is visually hidden but reachable with Tab, right after the toolbar. Arrows, Home, End, Page Up and Page Down move through the nodes in alphabetical order, and typing jumps to a label. The active node gets a dashed ring, the graph gets a focus outline, and the view brings the node into sight.
+The list is visually hidden but reachable with Tab, right after the toolbar. Arrows, Home, End, Page Up and Page Down move through the nodes in alphabetical order, and typing jumps to a label. The active node gets a dashed ring, the graph gets a focus outline, and the view brings the node into sight. "Unpin all" stays in the toolbar, turned off (`aria-disabled`) while nothing is pinned, so pressing it never drops the keyboard's focus.
 
-The hovered node, else the list's active node, else the selected node lights up with its neighbours, and the rest fade. A search lights its matches with a ring in the warning colour and centres the best one: an exact label first, then a label that starts with the text, then a word that does, then anywhere, the bigger node winning a tie. A polite live region says how many matched and which one is shown, and names the selected node with its number of neighbours. The line under the graph names the hovered, active or selected node.
+The hovered node, else the list's active node, lights up with its neighbours, and the rest fade. Else a search lights its matches, each with a ring in the warning colour, and centres the best one: an exact label first, then a label that starts with the text, then a word that does, then anywhere, the bigger node winning a tie. Else the selected node lights up with its neighbours. The selected node keeps its ring in every case.
+
+What the canvas shows by colour, opacity, rings or lines is also said in words. In the list, a node names its kind and group, and says when it is a hub, pinned, faded or matches the search. The line under the graph names the hovered, active or selected node and up to five of its neighbours, the biggest first, with their kinds of link when the graph has more than one ("Linked to Lisbon (Inferred), Porto and 9 more"). A polite live region says how many nodes matched a search and which one is shown, and names the selected node the same way.
 
 Labels go by importance: the lit-up node and the selected node always, then their neighbours or the search matches, then the biggest nodes as zooming in makes them large enough. Faded nodes get none, and a label that would overlap one already placed is skipped, up to 150 at a time.
 
@@ -101,14 +103,17 @@ A canvas cannot read CSS variables, so `20-graph.css` sets `--pg-*` tokens on `.
 | `--pg-bg` | `--color-card`, `--color-background`, `--dt-card`, `--background-base` |
 | `--pg-line` | `--color-border`, `--dt-border` |
 | `--pg-ring` | `--color-ring`, `--dt-ring` |
-| `--pg-primary`, `--pg-success`, `--pg-warning`, `--pg-danger` | `--color-primary`, `--color-success`, `--color-warning`, `--color-destructive`, and the `--dt-*` names |
+| `--pg-primary` | `--color-primary`, `--dt-primary` |
+| `--pg-success`, `--pg-warning`, `--pg-danger` | `--color-success`, `--color-warning`, `--color-destructive` and the `--dt-*` names, mixed 40% toward `--pg-ink` |
+| `--pg-ink` | A grey of the canvas's opposite lightness: `oklch(from var(--pg-bg) calc(1 - l) 0 0)` |
 | `--pg-mix1` to `--pg-mix4` | `color-mix()` of two neighbouring colours above |
 
 What the Hermes sources showed:
 
 - The v0.23.3 dashboard build has no `--color-foreground` or `--color-background` at run time (Tailwind leaves out the theme variables nothing uses), so the chains fall back to `--color-card-foreground`, `--midground-base` and `--background-base`.
-- Themes define only two series colours, and `--color-secondary` is a surface colour, not a hue. The eight group colours are therefore primary, success, warning and destructive and the four mixes between them.
+- Themes define only two series colours, and `--color-secondary` is a surface colour, not a hue. The eight group colours are therefore primary, success, warning and destructive and the four mixes between them, less the colour of any kind shown without a group.
 - The Desktop app uses `--dt-*` names and has no `--dt-warning`, so there the warning colour is the fixed fallback the rest of the pack uses.
+- Hermes keeps success, warning and destructive the same on every theme (`#4ade80`, `#ffbd38`, `#fb2c36`). On Nous Blue's canvas (`#DFECFD`) the pure green and amber reach about 1.4:1, under the 3:1 that shapes need. Mixing toward `--pg-fg` does not help there, because Nous Blue's foreground is its blue accent: it muddies their hue and reaches only about 2.3:1. Mixed 40% toward `--pg-ink`, they reach 3.8:1 and 3.7:1 there and on a white Desktop card 4.2:1 and 4.1:1, and every group colour at least 3.6:1. On the dark themes they stay at 4.6:1 or more. These figures are worked out from the theme colours, not measured on a screen. A browser without relative colours (before Chrome 119 or Firefox 128) keeps the pure hues.
 - `color-mix()` computes to `color(srgb ...)`, which the view turns into `rgba()` for the canvas.
 
 ## Motion and work
@@ -125,8 +130,8 @@ The Memory view already gets Holographic's newest facts from `recall.view()`, ea
 
 ```js
 const MEMORY_KINDS = {
-  name: { style: "circle", label: "Name" },
-  fact: { style: "dot", label: "Fact" },
+  name: { style: "diamond", label: "Name" },  // a fact has a group, so the two kinds differ in shape
+  fact: { style: "circle", label: "Fact" },
   names: { style: "line", label: "Named in a fact" },
 };
 
@@ -152,7 +157,7 @@ function MemoryGraph(props) {
 }
 ```
 
-The user's own name is in most facts, so it becomes a hub: its facts gather around it without pulling the other names in. The graph shows personal data, so it stays on the page. Give it no share or export button.
+Names are diamonds in the warning colour and facts are circles in their category's colour; the category colours leave out the names' colour, so a fact never looks like a name, also when zoomed out too far to see shapes. The user's own name is in most facts, so it becomes a hub: its facts gather around it without pulling the other names in. The graph shows personal data, so it stays on the page. Give it no share or export button.
 
 ## Example: a code graph
 
@@ -163,7 +168,7 @@ const CODE_KINDS = {
   code: { style: "circle", label: "Code" },
   document: { style: "square", label: "Document" },
   paper: { style: "triangle", label: "Paper" },
-  image: { style: "dot", label: "Image" },
+  image: { style: "box", label: "Image" },
   rationale: { style: "diamond", label: "Rationale" },
   concept: { style: "ring", label: "Concept" },
   EXTRACTED: { style: "line", label: "Found in the source" },
@@ -195,7 +200,7 @@ function codeGraph(json, limit) {
 //   onOpen: function (node) { showFile(node.file); } })
 ```
 
-The communities colour the nodes, and the list names each node's group.
+The communities colour the nodes, so the six file types differ by shape, one style each; the list names each node's group.
 
 ## Performance
 
@@ -216,7 +221,7 @@ Not measured: drawing, which needs a browser, and none ran for this work. Drawin
 
 ## Tests
 
-`tests/js/graph_layout.test.mjs` runs with `node tests/js/graph_layout.test.mjs`, and `tests/test_graph_js.py` runs it under pytest when node is on the PATH, skipping it otherwise. It loads `20-graph.js` the way the build scopes it, inside one function with a stub `00-head.js` and stub DOM globals, and checks that:
+`tests/js/graph_layout.test.mjs` runs with `node tests/js/graph_layout.test.mjs`, and `tests/test_graph_js.py` runs it under pytest when node is on the PATH, skipping it otherwise. It loads `20-graph.js` the way the build scopes it, inside one function with a stub `00-head.js` and stub DOM globals. The stub head carries a small hook runtime (state that renders again, memos and effects with their deps, refs filled before the effects), so `PolyGraph` runs mounted, with its view. It checks that:
 
 - the layout comes to rest with every position a number, also from nodes that all start on one spot;
 - hubs do not pull everything in, and a node linked only to a hub stays near it;
@@ -224,6 +229,10 @@ Not measured: drawing, which needs a browser, and none ran for this work. Drawin
 - 1,500 nodes with 4,000 links tick in under 16 ms (it prints the numbers);
 - a warm start keeps places and pins;
 - computed colours become `rgba()`, and search ranks its matches;
+- a group never takes the colour of a kind shown without one, every node style has its own shape, and the neighbours are named with their kinds of link;
 - the view stops its frames at rest and while hidden, draws, selects, pins, frees, opens, zooms and centres a search, and removes its listeners;
+- a node drag that turns into a pinch ends, so the layout rests again and the pin is counted;
+- new data keeps the hovered node by id; a search lights its matches over the selection;
 - with reduced motion nothing is drawn before the layout rests;
-- `PolyGraph` renders the canvas, the toolbar, the legend and a list naming every node and its group.
+- `PolyGraph` renders the canvas, the toolbar, the legend and a list naming every node, its group and whether it is faded;
+- mounted, `PolyGraph` answers arrows, Home, End, type-ahead, Enter (select, then open) and Escape, announces the selection with its links and the search result, marks matches and pins in the list, keeps "Unpin all" in place, and keeps every place on new data.

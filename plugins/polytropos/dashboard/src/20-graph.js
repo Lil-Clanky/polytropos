@@ -9,8 +9,9 @@
     TOKENS: ["fg", "muted", "bg", "line", "edge", "ring", "primary", "success", "warning", "danger", "mix1", "mix2", "mix3", "mix4"],
     FG: 0, BG: 2, RING: 5, WARNING: 8,
     GROUPS: [6, 7, 8, 9, 10, 11, 12, 13],
-    // node styles: [shape, colour]; shapes 0 circle, 1 square, 2 diamond, 3 triangle, 4 ring (hollow)
-    NODES: { circle: [0, 6], square: [1, 7], diamond: [2, 8], triangle: [3, 9], dot: [0, 1], ring: [4, 1] },
+    // node styles: [shape, colour], every one its own shape, since a group takes the colour's place; shapes 0 circle,
+    // 1 square, 2 diamond, 3 triangle, 4 ring (a hollow circle), 5 box (a hollow square)
+    NODES: { circle: [0, 6], square: [1, 7], diamond: [2, 8], triangle: [3, 9], ring: [4, 1], box: [5, 1] },
     // edge styles: [name, colour, width in px, opacity, dash in px]
     EDGES: [["line", 4, 1, 0.8, null], ["faint", 3, 0.8, 0.6, null], ["strong", 6, 1.4, 0.9, null],
       ["dashed", 1, 1, 0.8, [4, 3]], ["alert", 9, 1.5, 0.95, [6, 3]]],
@@ -262,21 +263,23 @@
   function polyGraphLook(t, kinds) {
     const P = POLY_GRAPH, k = kinds || {}, n = t.n, m = t.m;
     const look = { shape: new Uint8Array(n), color: new Uint8Array(n), dim: new Uint8Array(n), near: new Int32Array(n),
-      label: new Array(n), lower: new Array(n), badge: new Array(n), badged: [], ekey: new Uint8Array(m), colors: [], ekeys: [],
-      legend: [], groups: 0, hubs: 0, order: null };
-    const count = new Map(), groups = new Set(), seen = new Int32Array(n);
-    function tally(kind, edge, style) {
-      const key = (edge ? "e:" : "n:") + kind, c = count.get(key);
-      if (c) c.count++;
-      else count.set(key, { kind: kind, edge: edge, style: style, label: (k[kind] && k[kind].label) || kind || "Other", count: 1 });
+      label: new Array(n), lower: new Array(n), badge: new Array(n), badged: [], ekey: new Uint8Array(m), elabel: new Array(m),
+      colors: [], ekeys: [], ekinds: 0, legend: [], groups: 0, hubs: 0, order: null };
+    const count = new Map(), groups = new Set(), seen = new Int32Array(n), group = new Array(n), claimed = new Uint8Array(P.TOKENS.length);
+    function tally(kind, edge, style, grouped) {
+      const key = (edge ? "e:" : "n:") + kind;
+      let c = count.get(key);
+      if (!c) count.set(key, c = { kind: kind, edge: edge, style: style, label: (k[kind] && k[kind].label) || kind || "Other", count: 0, grouped: false });
+      c.count++;
+      if (grouped) c.grouped = true;
+      return c.label;
     }
     for (let i = 0; i < n; i++) {
       const d = t.nodes[i], kind = d.kind == null ? "" : String(d.kind), name = k[kind] && k[kind].style;
       const style = P.NODES[name] ? name : "circle", s = P.NODES[style];
-      const group = d.group == null || d.group === "" ? null : String(d.group);
-      look.shape[i] = s[0];
-      look.color[i] = group === null ? s[1] : P.GROUPS[polyGraphHash(group) % P.GROUPS.length];
-      if (group !== null) groups.add(group);
+      group[i] = d.group == null || d.group === "" ? null : String(d.group);
+      look.shape[i] = s[0]; look.color[i] = s[1];
+      if (group[i] === null) claimed[s[1]] = 1; else groups.add(group[i]);
       const text = String(d.label != null && d.label !== "" ? d.label : d.id);
       look.label[i] = text.length > 48 ? text.slice(0, 47) + "…" : text;
       look.lower[i] = text.toLowerCase();
@@ -285,13 +288,17 @@
       look.dim[i] = d.dim ? 1 : 0;
       if (t.hub[i]) look.hubs++;
       for (let p = t.adj0[i]; p < t.adj0[i + 1]; p++) if (seen[t.adj[p]] !== i + 1) { seen[t.adj[p]] = i + 1; look.near[i]++; }
-      tally(kind, false, style);
+      tally(kind, false, style, group[i] !== null);
     }
+    // A group's colour takes the place of its kind's colour. The palette leaves out the colours of the kinds shown
+    // without a group, so a group never looks like one of them; no kind owns a mix, so the palette is never empty.
+    const palette = P.GROUPS.filter(function (c) { return !claimed[c]; });
+    for (let i = 0; i < n; i++) if (group[i] !== null) look.color[i] = palette[polyGraphHash(group[i]) % palette.length];
     for (let e = 0; e < m; e++) {
       const d = t.links[t.edge[e]], kind = d.kind == null ? "" : String(d.kind), name = k[kind] && k[kind].style;
       const s = Math.max(0, P.EDGES.findIndex(function (x) { return x[0] === name; }));
       look.ekey[e] = 2 * s + (d.weight > 1 ? 1 : 0);
-      tally(kind, true, P.EDGES[s][0]);
+      look.elabel[e] = tally(kind, true, P.EDGES[s][0], false);
     }
     look.colors = Array.from(new Set(look.color));
     look.ekeys = Array.from(new Set(look.ekey));
@@ -301,6 +308,7 @@
       const ia = known.indexOf(a.kind), ib = known.indexOf(b.kind);
       return (a.edge - b.edge) || ((ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib));
     });
+    look.ekinds = look.legend.filter(function (it) { return it.edge; }).length;
     look.order = Int32Array.from(t.ids.keys()).sort(function (a, b) { return (t.r[b] - t.r[a]) || (t.deg[b] - t.deg[a]); });
     return look;
   }
@@ -342,8 +350,25 @@
     return { count: count, best: best };
   }
 
+  /** Up to five neighbours of node i, the biggest first, each with its kinds of link when the graph has more than
+   *  one: "Lisbon (Inferred), Porto and 9 more". The canvas shows links only as lines, so the text names them. */
+  function polyGraphLinks(t, look, i) {
+    const near = new Map();
+    for (let e = 0; e < t.m; e++) {
+      const j = t.src[e] === i ? t.dst[e] : t.dst[e] === i ? t.src[e] : -1;
+      if (j < 0) continue;
+      const kinds = near.get(j) || [];
+      if (kinds.indexOf(look.elabel[e]) < 0) kinds.push(look.elabel[e]);
+      near.set(j, kinds);
+    }
+    const names = Array.from(near.keys()).sort(function (a, b) { return (t.r[b] - t.r[a]) || (t.deg[b] - t.deg[a]); }).slice(0, 5)
+      .map(function (j) { return look.label[j] + (look.ekinds > 1 ? " (" + near.get(j).join(", ") + ")" : ""); });
+    if (near.size > names.length) names.push((near.size - names.length) + " more");
+    return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names.join("");
+  }
+
   function polyGraphShape(ctx, shape, x, y, r) {
-    if (shape === 1) { ctx.rect(x - 0.88 * r, y - 0.88 * r, 1.76 * r, 1.76 * r); return; }
+    if (shape === 1 || shape === 5) { ctx.rect(x - 0.88 * r, y - 0.88 * r, 1.76 * r, 1.76 * r); return; }
     if (shape === 2) { ctx.moveTo(x, y - 1.25 * r); ctx.lineTo(x + 1.25 * r, y); ctx.lineTo(x, y + 1.25 * r); ctx.lineTo(x - 1.25 * r, y); ctx.closePath(); return; }
     if (shape === 3) { ctx.moveTo(x, y - 1.2 * r); ctx.lineTo(x + 1.1 * r, y + 0.85 * r); ctx.lineTo(x - 1.1 * r, y + 0.85 * r); ctx.closePath(); return; }
     ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, 2 * Math.PI);
@@ -466,10 +491,10 @@
             ctx.beginPath();
             let any = false;
             for (let i = 0; i < t.n; i++) {
-              if (L.color[i] !== color || (L.shape[i] === 4 ? 1 : 0) !== hollow || (M[i] === 1 ? 0 : L.dim[i] ? 1 : 2) !== pass) continue;
+              if (L.color[i] !== color || (L.shape[i] >= 4 ? 1 : 0) !== hollow || (M[i] === 1 ? 0 : L.dim[i] ? 1 : 2) !== pass) continue;
               const ri = r[i] > rmin ? r[i] : rmin, xi = x[i], yi = y[i];
               if (xi + ri < box[0] || xi - ri > box[2] || yi + ri < box[1] || yi - ri > box[3]) continue;
-              polyGraphShape(ctx, hollow ? 0 : L.shape[i], xi, yi, ri);
+              polyGraphShape(ctx, L.shape[i], xi, yi, ri);
               any = true;
             }
             if (any) { if (hollow) ctx.stroke(); else ctx.fill(); }
@@ -566,12 +591,12 @@
 
     // --- highlight
 
-    /** Lit: the focused node (hover, then the keyboard, then the selection) and its neighbours, or else the
-     *  search matches; the rest fade. 0 plain, 1 faded, 2 lit. */
+    /** Lit: the focused node (hover, then the keyboard, then the selection unless a search is on) and its
+     *  neighbours, or else the search matches; the rest fade. The selection keeps its ring. 0 plain, 1 faded, 2 lit. */
     function remark() {
       const t = E.t, M = E.mark;
       if (!t) return;
-      const f = E.hover >= 0 ? E.hover : E.active >= 0 ? E.active : E.sel;
+      const f = E.hover >= 0 ? E.hover : E.active >= 0 ? E.active : E.matches ? -1 : E.sel;
       E.focus = f;
       if (f >= 0) {
         M.fill(1); M[f] = 2;
@@ -631,14 +656,24 @@
       E.pointers.set(e.pointerId, p);
       try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* the pointer is already gone */ }
       E.tween = null;
-      if (E.pointers.size === 2) {  // two fingers: pinch to zoom and pan
+      if (E.pointers.size === 2) {  // two fingers: pinch to zoom and pan; a drag the first finger began ends here
         const q = Array.from(E.pointers.values()), v = E.view;
         E.pinch = { d: Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]) || 1, k: v.k, x: v.x, y: v.y,
           mx: (q[0][0] + q[1][0]) / 2, my: (q[0][1] + q[1][1]) / 2 };
-        E.drag = null;
+        release();
         return;
       }
       E.drag = { i: hit(p[0], p[1]), x: p[0], y: p[1], vx: E.view.x, vy: E.view.y, moved: false };
+    }
+
+    /** Ends a drag: the layout cools again, and a node that was moved stays pinned and is counted. */
+    function release() {
+      const d = E.drag;
+      E.drag = null;
+      if (!d || !E.t) return null;
+      E.t.alphaTarget = 0;
+      if (d.moved && d.i >= 0) cb.pins(pins());
+      return d;
     }
 
     function over(e) {
@@ -672,15 +707,11 @@
 
     function up(e) {
       E.pointers.delete(e.pointerId);
-      if (E.pinch) { if (E.pointers.size < 2) E.pinch = null; E.drag = null; return; }
-      const d = E.drag;
-      E.drag = null;
-      if (!d || !E.t) return;
-      E.t.alphaTarget = 0;
+      if (E.pinch) { if (E.pointers.size < 2) E.pinch = null; return; }
+      const d = release();
+      if (!d) return;
       canvas.style.cursor = E.hover >= 0 ? "pointer" : "";
-      if (e.type === "pointercancel") return;
-      if (!d.moved) cb.select(d.i >= 0 ? E.t.nodes[d.i] : null);  // a click: the node, or nothing on the background
-      else if (d.i >= 0) cb.pins(pins());
+      if (!d.moved && e.type !== "pointercancel") cb.select(d.i >= 0 ? E.t.nodes[d.i] : null);  // a click: the node, or nothing on the background
     }
 
     function leave() { if (!E.drag) hoverOn(-1); }
@@ -710,10 +741,12 @@
       setLayout: function (t, look) {
         if (t === E.t && look === E.look) return;
         if (t !== E.t) {
-          const first = !E.t;
+          const first = !E.t, hoverId = E.hover >= 0 ? E.t.ids[E.hover] : null;
           E.t = t; E.mark = new Uint8Array(t.n); E.match = new Uint8Array(t.n);
-          E.hover = E.active = -1; E.drag = null;
+          E.active = -1; E.drag = null;
           E.sel = E.selId !== null && t.index.has(E.selId) ? t.index.get(E.selId) : -1;
+          const hover = hoverId !== null && t.index.has(hoverId) ? t.index.get(hoverId) : -1;  // kept by id, as the selection is
+          if (hover !== E.hover) { E.hover = hover; canvas.style.cursor = hover >= 0 ? "pointer" : ""; cb.hover(hover); }
           if (first) { E.born = performance.now(); G.fit(t, E.w, E.h, 24, E.view); }
         }
         E.look = look;
@@ -810,13 +843,15 @@
       return h("svg", { className: "poly-graph-sw poly-graph-c-" + P.TOKENS[st[1]], viewBox: "0 0 16 16", "aria-hidden": "true" },
         h("line", { x1: 1, y1: 8, x2: 15, y2: 8, stroke: "currentColor", strokeWidth: Math.max(1.4, st[2] * 1.5), strokeDasharray: st[4] ? st[4].join(" ") : undefined }));
     }
-    const s = P.NODES[item.style] || P.NODES.circle;
+    const s = P.NODES[item.style] || P.NODES.circle, hollow = { fill: "none", stroke: "currentColor", strokeWidth: 1.6 };
     const shape = s[0] === 1 ? h("rect", { x: 3, y: 3, width: 10, height: 10, fill: "currentColor" }) :
       s[0] === 2 ? h("polygon", { points: "8,1.5 14.5,8 8,14.5 1.5,8", fill: "currentColor" }) :
       s[0] === 3 ? h("polygon", { points: "8,2 14,13 2,13", fill: "currentColor" }) :
-      s[0] === 4 ? h("circle", { cx: 8, cy: 8, r: 5, fill: "none", stroke: "currentColor", strokeWidth: 1.6 }) :
-      h("circle", { cx: 8, cy: 8, r: item.style === "dot" ? 3.5 : 5, fill: "currentColor" });
-    return h("svg", { className: "poly-graph-sw poly-graph-c-" + P.TOKENS[s[1]], viewBox: "0 0 16 16", "aria-hidden": "true" }, shape);
+      s[0] === 4 ? h("circle", Object.assign({ cx: 8, cy: 8, r: 5 }, hollow)) :
+      s[0] === 5 ? h("rect", Object.assign({ x: 3.5, y: 3.5, width: 9, height: 9 }, hollow)) :
+      h("circle", { cx: 8, cy: 8, r: 5, fill: "currentColor" });
+    const token = item.grouped ? "fg" : P.TOKENS[s[1]];  // a grouped kind takes its colour from the group: show the shape only
+    return h("svg", { className: "poly-graph-sw poly-graph-c-" + token, viewBox: "0 0 16 16", "aria-hidden": "true" }, shape);
   }
 
   /** A graph on a canvas. Props: nodes [{id, label, kind, size, group, badge, dim}], edges [{source, target, kind,
@@ -844,16 +879,19 @@
       return Array.from(layout.ids.keys()).sort(function (a, b) { return look.lower[a] < look.lower[b] ? -1 : look.lower[a] > look.lower[b] ? 1 : 0; });
     }, [layout, look]);
     const position = useMemo(function () { const p = new Int32Array(layout.n); order.forEach(function (i, at) { p[i] = at; }); return p; }, [order]);
+    const matched = useMemo(function () { const into = new Uint8Array(layout.n); polyGraphMatch(layout, look, props.search, into); return into; }, [layout, look, props.search]);
     const has = layout.n > 0;
     const activeIndex = activeId !== null && layout.index.has(activeId) ? layout.index.get(activeId) : -1;
     const selIndex = selected !== null && layout.index.has(selected) ? layout.index.get(selected) : -1;
 
-    function describe(i) {
+    /** Says in words what the canvas shows only by colour, opacity, rings and lines; `links` adds the neighbours. */
+    function describe(i, links) {
       const d = layout.nodes[i], kind = d.kind, near = look.near[i];
       const name = kinds && kinds[kind] && kinds[kind].label ? kinds[kind].label : kind;
-      const group = d.group == null || d.group === "" ? "" : "group " + d.group;  // the canvas shows a group only by colour
-      return [look.label[i], name, group, near + (near === 1 ? " neighbour" : " neighbours"), layout.hub[i] ? "hub" : "",
-        layout.pinned[i] ? "pinned" : "", look.badge[i]].filter(Boolean).join(", ");
+      const group = d.group == null || d.group === "" ? "" : "group " + d.group;
+      const text = [look.label[i], name, group, near + (near === 1 ? " neighbour" : " neighbours"), layout.hub[i] ? "hub" : "",
+        layout.pinned[i] ? "pinned" : "", look.dim[i] ? "faded" : "", matched[i] ? "matches the search" : "", look.badge[i]].filter(Boolean).join(", ");
+      return links && near ? text + ". Linked to " + polyGraphLinks(layout, look, i) : text;
     }
 
     useLayoutEffect(function () {
@@ -897,7 +935,7 @@
       const s = seen.current;
       if (selected !== s.selected) {
         s.selected = selected;
-        if (selIndex >= 0) setSay(describe(selIndex) + ". Selected.");
+        if (selIndex >= 0) setSay(describe(selIndex, true) + ". Selected.");
       }
       if (layout !== s.layout) { s.layout = layout; setPinned(Array.prototype.reduce.call(layout.pinned, function (a, b) { return a + b; }, 0)); }
     });
@@ -906,7 +944,7 @@
       return order.map(function (i) {
         return h("li", { key: layout.ids[i], id: idRef.current + "-" + i, role: "option", "aria-selected": i === selIndex }, describe(i));
       });
-    }, [order, look, selIndex, pinned]);
+    }, [order, look, selIndex, pinned, matched]);
 
     const legend = useMemo(function () {
       const items = look.legend.map(function (it) {
@@ -981,13 +1019,14 @@
           tool("Zoom out", "−", call("zoomBy", 1 / 1.5)),
           tool("Fit to view", "Fit", call("fit")),
           tool("Freeze layout", "Freeze layout", function () { setFrozen(!frozen); }, { "aria-pressed": frozen }),
-          pinned ? tool("Unpin all", "Unpin all", call("unpinAll")) : null)),
+          // always there, so pressing it does not drop the keyboard's focus with the button
+          tool("Unpin all", "Unpin all", function () { if (pinned) call("unpinAll")(); }, { "aria-disabled": !pinned }))),
       h("ul", { className: "poly-graph-list", role: "listbox", tabIndex: 0, "aria-label": (props.label || "Graph") + ", every item",
         "aria-activedescendant": focused && activeIndex >= 0 ? idRef.current + "-" + activeIndex : undefined,
         onKeyDown: onKey, onFocus: onFocus, onBlur: onBlur }, options),
       h("div", { className: "poly-graph-foot" },
         legend.length ? h("ul", { className: "poly-graph-legend", "aria-label": "Legend" }, legend) : null,
-        h("p", { className: "poly-graph-status" }, shown >= 0 ? describe(shown) :
+        h("p", { className: "poly-graph-status" }, shown >= 0 ? describe(shown, true) :
           "Scroll or pinch to zoom, drag to pan. Drag an item to pin it; double click frees it again.")),
       h("p", { className: "poly-graph-hidden", "aria-live": "polite" }, say));
   }

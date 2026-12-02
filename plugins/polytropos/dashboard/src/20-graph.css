@@ -10,14 +10,28 @@
   --pg-edge: color-mix(in srgb, var(--pg-muted) 55%, transparent);
   --pg-ring: var(--color-ring, var(--dt-ring, var(--pg-fg)));
   --pg-primary: var(--color-primary, var(--dt-primary, var(--pg-fg)));
-  --pg-success: var(--color-success, var(--dt-success, #4ade80));
-  --pg-warning: var(--color-warning, var(--dt-warning, #ffbd38));
-  --pg-danger: var(--color-destructive, var(--dt-destructive, #fb2c36));
+  --pg-success-hue: var(--color-success, var(--dt-success, #4ade80));
+  --pg-warning-hue: var(--color-warning, var(--dt-warning, #ffbd38));
+  --pg-danger-hue: var(--color-destructive, var(--dt-destructive, #fb2c36));
+  --pg-success: var(--pg-success-hue);
+  --pg-warning: var(--pg-warning-hue);
+  --pg-danger: var(--pg-danger-hue);
   --pg-mix1: color-mix(in srgb, var(--pg-primary) 50%, var(--pg-success));
   --pg-mix2: color-mix(in srgb, var(--pg-success) 50%, var(--pg-warning));
   --pg-mix3: color-mix(in srgb, var(--pg-warning) 50%, var(--pg-danger));
   --pg-mix4: color-mix(in srgb, var(--pg-danger) 50%, var(--pg-primary));
   position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; color: var(--pg-fg);
+}
+/* Hermes keeps success, warning and destructive the same on every theme, about 1.4:1 on a light canvas (Nous Blue,
+   the Desktop's light mode). Mixed 40% toward a grey of the canvas's opposite lightness, they keep 3.6:1 there and
+   4.6:1 on the dark themes. Not toward --pg-fg: on Nous Blue that is a saturated blue, which muddies them (2.3:1). */
+@supports (color: oklch(from red calc(1 - l) 0 0)) {
+  .poly-graph {
+    --pg-ink: oklch(from var(--pg-bg) calc(1 - l) 0 0);
+    --pg-success: color-mix(in srgb, var(--pg-success-hue) 60%, var(--pg-ink));
+    --pg-warning: color-mix(in srgb, var(--pg-warning-hue) 60%, var(--pg-ink));
+    --pg-danger: color-mix(in srgb, var(--pg-danger-hue) 60%, var(--pg-ink));
+  }
 }
 .poly-graph-stage { position: relative; overflow: hidden; background: var(--pg-bg); border: 1px solid var(--pg-line); border-radius: var(--radius, 0.5rem); }
 .poly-graph-focus .poly-graph-stage { outline: 2px solid var(--pg-ring); outline-offset: 2px; }
@@ -28,7 +42,8 @@
   color: var(--pg-fg); background: var(--pg-sunk); border: 1px solid var(--pg-line); border-radius: var(--radius, 0.5rem);
   transition: border-color 0.15s, background 0.15s;
 }
-.poly-graph-btn:hover { border-color: var(--pg-muted); }
+.poly-graph-btn:hover:not([aria-disabled="true"]) { border-color: var(--pg-muted); }
+.poly-graph-btn[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 .poly-graph-btn:focus-visible { outline: 2px solid var(--pg-ring); outline-offset: 2px; }
 .poly-graph-btn[aria-pressed="true"] { border-color: var(--pg-fg); background: color-mix(in srgb, var(--pg-fg) 16%, var(--pg-sunk)); }
 .poly-graph-foot { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 18px; color: var(--pg-muted); font-size: 0.8rem; }
