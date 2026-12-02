@@ -10,6 +10,7 @@ import importlib
 import json
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -20,13 +21,14 @@ from typing import Any, Callable
 from urllib.parse import quote, urlsplit
 
 from . import board, settings, state
-from ._shared import canary, guard, paths
+from ._shared import canary, guard, hermes_runtime, paths
 
 GB = 1024**3
 RESERVE = 4 * GB  # what guard.fits keeps for the system
 OLLAMA = "http://127.0.0.1:11434"
 WINDOWS = (8192, 16384, 32768, 65536, 131072)  # the window presets the actions take
 WINDOW = 32768
+SMALL = "llama3.2:3b"  # a small chat model that passes every tool check of the public matrix [124]
 FLOOR = 64_000  # Hermes refuses a model with a smaller window (the router's config.FLOOR)
 ROUTERS = ("auto", "auto:fast", "auto:smart", "fusion")  # FreeLLMAPI picks the model for these per request
 ALIASES = ("claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5")  # FreeLLMAPI's Claude-shaped slots
@@ -81,7 +83,8 @@ def local_root(url: str) -> str | None:
 
 
 def _gb(value: int | None) -> str:
-    return "unknown" if value is None else f"{value / GB:.1f} GB"
+    """Decimal gigabytes, as the page writes them, so one sentence never holds two sizes of the same file."""
+    return "unknown" if value is None else f"{value / 1e9:.1f} GB"
 
 
 # --- this machine's memory
@@ -126,19 +129,21 @@ def ram(*, platform: str = sys.platform, run=subprocess.run, read_text=guard._re
 
 
 def advice(size: int | None, kv: int | None, *, total: int | None, available: int | None, loaded: int = 0,
-           platform: str = sys.platform, limits: guard.Limits | None = None) -> dict:
-    """Whether a model fits this machine: "fits", "tight", "no" or "unknown", with a sentence. kv is None before a
-    download, while its context memory is not known. On Windows the guard's limit counts, a share of RAM in use."""
+           platform: str = sys.platform, limits: guard.Limits | None = None, window: int | None = None) -> dict:
+    """Whether a model fits this machine: "fits", "tight", "no" or "unknown", with a sentence. kv is its context
+    memory at `window`, None when its layer numbers are not known. On Windows the guard's limit counts, a share of
+    RAM in use."""
     if size is None or total is None:
         return {"verdict": "unknown", "need": None,
                 "text": "Polytropos cannot tell whether it fits: it does not know " +
                         ("the model's size." if size is None else "this machine's RAM.")}
     need = size + (kv or 0)
-    needs = f"It needs about {_gb(need)}" + (" with its context" if kv else "")
+    context = (f" with its context at {window:,} tokens" if window else " with its context") if kv else ""
+    needs = f"It needs about {_gb(need)}{context}"
     later = "" if kv else " Its context memory adds to that; Polytropos knows how much after the download."
     if need + RESERVE > total:
-        verdict, text = "no", (f"{needs}, and this machine has {_gb(total)} in all, of which Polytropos keeps 4 GB for "
-                               "the system: it will not fit.")
+        verdict, text = "no", (f"{needs}, and this machine has {_gb(total)} in all, of which Polytropos keeps "
+                               f"{_gb(RESERVE)} for the system: it will not fit.")
     elif need + loaded + RESERVE > total:
         verdict, text = "tight", (f"{needs}. It fits only once the models loaded now ({_gb(loaded)}) are unloaded; "
                                   "Ollama unloads an idle model after 5 minutes.")
@@ -150,6 +155,8 @@ def advice(size: int | None, kv: int | None, *, total: int | None, available: in
         verdict, text = "tight", (f"{needs}. Loaded, it takes RAM use to about {use}%, and from "
                                   f"{limits.load_warning_pct}% the memory guard pauses local turns. The limit is under "
                                   "Settings, This machine.")
+    elif available is None:
+        verdict, text = "fits", f"{needs}, and this machine has {_gb(total)} in all: it fits."
     else:
         verdict, text = "fits", f"{needs}, and {_gb(available)} is free: it fits."
     return {"verdict": verdict, "need": need, "text": text + later}
@@ -246,26 +253,59 @@ def best(rows: list[dict]) -> dict | None:
                                       r["size"] or 0), default=None)
 
 
+def suggest(rows: list[dict], version: str | None, matrix) -> dict | None:
+    """A small chat model to download while the running Ollama holds none [124]: SMALL, unless the public matrix says
+    it fails its tool check on this Ollama version."""
+    if version is None or any(not r["cloud"] and not r["embedding"] for r in rows):
+        return None
+    tools, source = tool_check(None, version, SMALL, matrix, {})
+    return None if tools == "fail" else {"model": SMALL, "tools": tools, "tools_source": source}
+
+
+def _same(a: Any, b: Any) -> bool:
+    """One Ollama model: Ollama reads a name in any case, and without a tag as :latest."""
+    return board._tag(a) == board._tag(b)
+
+
+def placed(cfg: Any, name: str) -> list[str]:
+    """The places the routes hold an Ollama model at, as "<route> #<place>", on any Ollama upstream."""
+    ups = {up.name for up in board._ollama_upstreams(cfg)}
+    return sorted({p for slot, found in board._routes_of(cfg).items() for p in found
+                   if slot.partition("/")[0] in ups and _same(slot.partition("/")[2], name)})
+
+
+def held_by(cfg: Any, config: dict | None, name: str) -> list[str]:
+    """Besides the routes, what uses an Ollama model, which its deletion would quietly switch off: "classifier" when
+    the router classifies with it, "memory" when memory recall searches by meaning with it."""
+    out, classifier = [], cfg.classifier if cfg else None
+    if classifier and classifier.upstream in {up.name for up in board._ollama_upstreams(cfg)} and \
+            _same(classifier.model, name):
+        out.append("classifier")
+    store = board.dig(config or {}, "plugins.hermes-memory-store", {})
+    if isinstance(store, dict) and str(store.get("embeddings", "off")).strip().lower() in ("on", "true", "yes", "1") \
+            and _same(store.get("embedding_model"), name):
+        out.append("memory")
+    return out
+
+
 # --- Hermes's own llama.cpp server
 
-def _managed() -> tuple[str, str] | None:
+def _planned_windows() -> dict[str, int]:
+    """The window Hermes's server gives each model when it loads it, from the presets file Hermes starts it with
+    (0.23 and later). A model Hermes refuses has none."""
     try:
-        from hermes_cli.local_runtime.endpoint import managed_root  # Hermes 0.23 and later
+        from hermes_cli.local_runtime.presets import read_preset_decisions
+        return {name: entry.window for name, entry in read_preset_decisions().items()
+                if isinstance(entry.window, int) and not isinstance(entry.window, bool) and entry.window > 0}
     except Exception:  # an older Hermes, or outside Hermes
-        return None
-    return managed_root()
+        return {}
 
 
-def managed_key() -> str | None:
-    """The key of Hermes's own llama.cpp server, for a request from this process."""
-    found = _managed()
-    return (found[1] or None) if found else None
-
-
-def hermes_server(*, managed: Callable[[], tuple[str, str] | None] = _managed, get: board.Get = board.http_get) -> \
-        dict | None:
-    """Hermes's own llama.cpp server while it runs: {"url", "answers", "models": [{"id", "state", "window"}]}."""
-    found = managed()
+def hermes_server(*, managed: Callable[[], tuple[str, str] | None] | None = None, get: board.Get = board.http_get,
+                  planned: Callable[[], dict[str, int]] = _planned_windows) -> dict | None:
+    """Hermes's own llama.cpp server while it runs: {"url", "answers", "models": [{"id", "state", "window"}]}. The
+    window is the one the server granted a loaded model, else the one Hermes plans to give it, else None."""
+    found = (managed or hermes_runtime.managed)()
     if not found:
         return None
     base, key = found
@@ -275,12 +315,14 @@ def hermes_server(*, managed: Callable[[], tuple[str, str] | None] = _managed, g
         if isinstance(m, dict) and isinstance(m.get("id"), str):
             st = m.get("status") if isinstance(m.get("status"), dict) else {}
             out["models"].append({"id": m["id"], "state": str(st.get("value") or "unknown")})
+    plans = planned() if out["models"] else {}
     for m in out["models"]:
+        n_ctx = None
         if m["state"] in ("loaded", "ready"):  # the window it granted; autoload=false keeps an idle model unloaded
             _, props = get(f"{base}/props?model={quote(m['id'])}&autoload=false", key or None, 2.0)
             n_ctx = ((props or {}).get("default_generation_settings") or {}).get("n_ctx") \
                 if isinstance(props, dict) else None
-            m["window"] = n_ctx if isinstance(n_ctx, int) and n_ctx > 0 else None
+        m["window"] = n_ctx if isinstance(n_ctx, int) and n_ctx > 0 else plans.get(m["id"])
     return out
 
 
@@ -311,11 +353,12 @@ def window_zero(cfg: Any) -> list[dict]:
     return out
 
 
-def local_board(cfg: Any, *, get: board.Get = board.http_get, post=board.http_post, memory: Callable[[], dict] = ram,
-                server: Callable[[], dict | None] = hermes_server, matrix: Callable[[], Any] = cached_matrix,
-                results: Callable[[], dict] = canary.load_local_results, which=shutil.which,
-                platform: str = sys.platform) -> dict:
-    """The runtimes on this machine and their models, with what the router does with them."""
+def local_board(cfg: Any, *, config: dict | None = None, get: board.Get = board.http_get, post=board.http_post,
+                memory: Callable[[], dict] = ram, server: Callable[[], dict | None] = hermes_server,
+                matrix: Callable[[], Any] = cached_matrix, results: Callable[[], dict] = canary.load_local_results,
+                which=shutil.which, platform: str = sys.platform) -> dict:
+    """The runtimes on this machine and their models, with what the router and memory recall do with them. config
+    is the profile's config.yaml, for memory recall's model."""
     places, facts, verdicts, tested = board._routes_of(cfg), memory(), matrix(), results()
     runtimes, models = [], []
     ups = board._ollama_upstreams(cfg)
@@ -336,9 +379,14 @@ def local_board(cfg: Any, *, get: board.Get = board.http_get, post=board.http_po
                          "loaded": [m["id"] for m in (found or {}).get("models", []) if m["state"] in ("loaded", "ready")],
                          "installed": True})
         models += _llamacpp_rows(found, llama, places, tested)
+    for row in models:
+        row["held_by"] = held_by(cfg, config, row["name"]) if row["runtime"] == "ollama" else []
+    running = next((rt for rt in runtimes if rt["kind"] == "ollama" and rt["running"]), None)
     return {"router": cfg is not None, "routes": list(cfg.routes) if cfg else [], "runtimes": runtimes,
             "models": models, "problems": window_zero(cfg), "ram": facts, "platform": platform,
-            "install": _install_command(platform)}
+            "install": _install_command(platform),
+            "suggest": suggest([m for m in models if m["runtime"] == "ollama"], running["version"], verdicts)
+            if running else None}
 
 
 def _install_command(platform: str) -> str:
@@ -366,9 +414,10 @@ def cloud_board(cfg: Any, key: str | None, *, everything: bool = False, get: boa
         if not isinstance(m, dict) or not isinstance(m.get("id"), str):
             continue
         name, window = str(m.get("name") or ""), _ints(m, "context_window") or _ints(m, "context_length")
-        kind = _kind(m["id"], name)
-        status_word = m.get("execution_status") or ("ready" if m.get("available") else
-                                                    m.get("unavailable_reason") or "unavailable")
+        kind, reason = _kind(m["id"], name), m.get("unavailable_reason")
+        # FreeLLMAPI says needsKey of a model it has turned off too: only its reason tells them apart
+        status_word = "disabled" if reason == "disabled" else m.get("execution_status") or (
+            "ready" if m.get("available") else reason or "unavailable")
         params = m.get("supported_parameters")
         slot = f"freellmapi/{m['id']}"
         rows.append({"id": m["id"], "slot": slot, "name": name, "owner": m.get("owned_by"), "kind": kind,
@@ -498,9 +547,30 @@ def save_router(home: Path, section: dict) -> list[str]:
 
 
 def forget(home: Path) -> None:
-    """Drop the cached boards a change of models or settings makes stale."""
+    """Drop the cached boards a change of models makes stale."""
     board.forget(("lm-local", str(home)), ("lm-cloud", str(home), False), ("lm-cloud", str(home), True),
                  ("lm-machine", str(home)), ("models", str(home)), ("status", str(home)))
+
+
+_seen: dict[tuple, tuple[int, int] | None] = {}
+
+
+def _stamp(home: Path) -> tuple[int, int] | None:
+    try:
+        found = (home / "config.yaml").stat()
+    except OSError:
+        return None
+    return found.st_mtime_ns, found.st_size
+
+
+def cached(home: Path, key: tuple, make: Callable[[], Any], ttl: float) -> Any:
+    """board.cached, made anew once the profile's config.yaml changes: a route, a window or a limit saved in
+    Settings shows in the Models view at once."""
+    stamp = _stamp(home)
+    if _seen.get(key, stamp) != stamp:
+        board.forget(key)
+    _seen[key] = stamp
+    return board.cached(key, make, ttl=ttl)
 
 
 # --- download and delete
@@ -511,19 +581,79 @@ def _fetch_json(url: str) -> Any:
         return json.loads(response.read())
 
 
-def registry_size(name: str, *, fetch: Callable[[str], Any] = _fetch_json) -> int | None:
-    """A model's download size from ollama.com's registry, read before the download. None for a model from another
-    registry, such as hf.co, or when the registry does not say."""
-    model, _, tag = name.partition(":")
-    first = model.split("/")[0]
-    if "/" in model and "." in first:
-        return None
-    url = f"https://registry.ollama.ai/v2/{model if '/' in model else 'library/' + model}/manifests/{tag or 'latest'}"
+REGISTRY = "https://registry.ollama.ai/v2"
+WEIGHTS = "application/vnd.ollama.image.model"
+HEAD = 1 << 19  # a GGUF file's layer numbers sit in its first few kB, before the tokenizer's long lists
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_GGUF_NUMBERS = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
+
+
+def gguf_metadata(head: bytes) -> dict:
+    """The metadata at the head of a GGUF file (version 2 or later), as far as `head` reaches: its numbers, flags and
+    strings by key, the keys Ollama's /api/show calls model_info. Arrays, such as the tokenizer's, are skipped."""
+    if head[:4] != b"GGUF" or len(head) < 24 or struct.unpack_from("<I", head, 4)[0] < 2:
+        return {}
+    out, at = {}, 24
+
+    def take(fmt: str):
+        nonlocal at
+        value = struct.unpack_from(fmt, head, at)[0]  # struct.error once the head ends
+        at += struct.calcsize(fmt)
+        return value
+
+    def text() -> str:
+        nonlocal at
+        size = take("<Q")
+        if at + size > len(head):
+            raise struct.error("the head ends in this string")
+        at += size
+        return head[at - size:at].decode("utf-8", "replace")
+
     try:
-        layers = fetch(url)["layers"]
-        return sum(layer["size"] for layer in layers if isinstance(layer.get("size"), int)) or None
+        for _ in range(struct.unpack_from("<Q", head, 16)[0]):
+            key, kind = text(), take("<I")
+            if kind != 9:
+                out[key] = text() if kind == 8 else take(_GGUF_NUMBERS[kind])
+                continue
+            item, count = take("<I"), take("<Q")  # an array: the type of its items, their number, the items
+            if item == 8:
+                for _ in range(count):
+                    text()
+            else:  # an array of arrays is a KeyError: nothing after it is read
+                at += count * struct.calcsize(_GGUF_NUMBERS[item])
+    except (struct.error, KeyError):
+        pass  # the head ends here, or holds a type this does not read
+    return out
+
+
+def _read_head(url: str) -> bytes:
+    request = urllib.request.Request(url, headers={"Range": f"bytes=0-{HEAD - 1}"})
+    with urllib.request.urlopen(request, timeout=10) as response:  # the registry redirects to its file store
+        return response.read(HEAD)
+
+
+def registry_model(name: str, *, fetch: Callable[[str], Any] = _fetch_json,
+                   read: Callable[[str], bytes] = _read_head) -> dict:
+    """What ollama.com's registry tells of a model before its download: {"size", "info"}. size is the download, info
+    the metadata at the head of its weights, whose layer numbers give the memory its context takes. None and {} for
+    a model from another registry, such as hf.co, or when the registry does not say."""
+    model, _, tag = name.partition(":")
+    if "/" in model and "." in model.split("/")[0]:
+        return {"size": None, "info": {}}
+    repo = model if "/" in model else f"library/{model}"
+    try:
+        layers = [layer for layer in fetch(f"{REGISTRY}/{repo}/manifests/{tag or 'latest'}")["layers"]
+                  if isinstance(layer, dict)]
     except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):
-        return None
+        return {"size": None, "info": {}}
+    size = sum(layer["size"] for layer in layers if isinstance(layer.get("size"), int)) or None
+    weights = next((layer["digest"] for layer in layers if layer.get("mediaType") == WEIGHTS
+                    and _DIGEST.fullmatch(str(layer.get("digest")))), None)
+    try:
+        info = gguf_metadata(read(f"{REGISTRY}/{repo}/blobs/{weights}")) if weights else {}
+    except (OSError, ValueError, http.client.HTTPException):
+        info = {}
+    return {"size": size, "info": info}
 
 
 def ollama_root(cfg: Any) -> str:
@@ -532,16 +662,29 @@ def ollama_root(cfg: Any) -> str:
     return guard.ollama_root(up.base_url) if up else OLLAMA
 
 
-def download_advice(home: Path, model: str, *, root: str = OLLAMA, size_of: Callable[[str], int | None] = None,
-                    memory: Callable[[], dict] = ram, loaded: Callable[[str], list] = guard.ollama_loaded,
-                    platform: str = sys.platform) -> dict:
-    """Before a download: the model's size from the registry against this machine's RAM, what is loaded and, on
-    Windows, the guard's limit."""
-    size, facts = (size_of or registry_size)(model), memory()
-    busy = sum(m["size"] for m in loaded(root) if isinstance(m.get("size"), int))
+def ollama_window(cfg: Any) -> int:
+    """The window the router gives Ollama's models, else the one ollama.add_local writes."""
+    up = next(iter(board._ollama_upstreams(cfg)), None)
+    return (up.context_window if up else 0) or WINDOW
+
+
+def download_advice(home: Path, model: str, *, root: str = OLLAMA, window: int = WINDOW,
+                    lookup: Callable[[str], dict] | None = None, memory: Callable[[], dict] | None = None,
+                    loaded: Callable[[str], list] | None = None, platform: str = sys.platform) -> dict:
+    """Before a download: the model's size and its context memory at `window`, from ollama.com's registry, against
+    this machine's RAM, what is loaded and, on Windows, the guard's limit. When it will not fit at `window`, the
+    largest window preset at which it does. The lookups default to this module's own, found when it runs."""
+    found, facts = (lookup or registry_model)(model), (memory or ram)()
+    size, per_token = found["size"], guard.kv_cache_bytes(found["info"], 1)
+    kv = per_token * window if per_token else None
+    busy = sum(m["size"] for m in (loaded or guard.ollama_loaded)(root) if isinstance(m.get("size"), int))
     limits = guard.configured_limits(home) if platform == "win32" else None
-    return {"model": model, "size": size, "loaded": busy, **advice(
-        size, None, total=facts["total"], available=facts["available"], loaded=busy, platform=platform, limits=limits)}
+    out = advice(size, kv, total=facts["total"], available=facts["available"], loaded=busy, platform=platform,
+                 limits=limits, window=window)
+    smaller = max_window(size, per_token, facts["total"]) if out["verdict"] == "no" else None
+    if smaller:
+        out["text"] += f" With a window of {smaller:,} tokens it fits."
+    return {"model": model, "size": size, "kv": kv, "window": window, "loaded": busy, "max_window": smaller, **out}
 
 
 STAGES = {"pulling manifest": "Reading the model's manifest", "verifying sha256 digest": "Checking the download",

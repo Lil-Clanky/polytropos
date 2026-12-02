@@ -148,15 +148,11 @@ def _label(slot: Slot) -> str:
 
 def _runtime_key(up: Any) -> str | None:
     """p2-local-models [174]: Hermes's own llama.cpp server takes the key Hermes keeps for it, so config.yaml holds
-    no key for it; Hermes's resolver hands it to this process."""
+    no key for it; Hermes's resolver hands it to this process, for that server's address only."""
     if up.runtime != "llamacpp" or up.api_key_env:
         return None
-    try:
-        from hermes_cli.local_runtime.endpoint import managed_root
-        found = managed_root()
-    except Exception:  # an older Hermes, or outside Hermes
-        return None
-    return (found[1] or None) if found else None
+    from ._shared import hermes_runtime
+    return hermes_runtime.key_for(up.base_url)
 
 
 def _identity(kwargs: dict) -> TurnInfo | None:

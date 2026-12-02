@@ -133,7 +133,12 @@ def add_llamacpp(args: dict, job) -> dict:
     cfg, raw = board.router_config(job.home), _raw_router(job.home)
     name = next((u.name for u in (cfg.upstreams.values() if cfg else []) if u.local and u.runtime == "llamacpp"),
                 "llamacpp")
-    window = (pick or {}).get("window") or args.get("window") or lm.WINDOW  # never more than the server granted
+    known = [m["window"] for m in ([pick] if pick else models) if m.get("window")]
+    if not known and not args.get("window"):
+        raise JobError("Polytropos cannot tell which window Hermes gives its local model. Load the model in Hermes, "
+                       "then try again.")
+    # never more than Hermes gives a model: a longer prompt would be refused by its server
+    window = min(known + ([args["window"]] if args.get("window") else []))
     slot = f"{name}/{pick['id']}" if pick else None
     try:
         section = lm.plan(raw, name=name, entry={"base_url": f"{found['url']}/v1", "local": True,
@@ -148,36 +153,40 @@ def add_llamacpp(args: dict, job) -> dict:
 
 @actions.action("ollama.pull", "Download the model", "ollama",
                 "This downloads the model into Ollama, often several GB. It stops first when the model will not fit "
-                "this machine.", args={"model": MODEL, "url": URL, "force": ("yes",)}, available=_ollama_here)
+                "this machine.", args={"model": MODEL, "url": URL, "window": lm.WINDOWS, "force": ("yes",)},
+                available=_ollama_here)
 def pull(args: dict, job) -> dict:
+    """The fit at the window asked, else the router's window for Ollama, before and after the download."""
     name = args.get("model")
     if not name:
         raise JobError("Name the model to download, such as qwen3:8b")
     root = _root(job.home, args.get("url"))
     _version(root)
-    before = lm.download_advice(job.home, name, root=root)
+    up = next(iter(board._ollama_upstreams(board.router_config(job.home))), None)
+    window = args.get("window") or (up.context_window if up else 0) or lm.WINDOW
+    before = lm.download_advice(job.home, name, root=root, window=window)
     size, loaded, facts = before["size"], before["loaded"], lm.ram()
     limits = guard.configured_limits(job.home) if sys.platform == "win32" else None
     job.say(f"{name} is {lm._gb(size)} to download." if size else
             f"Polytropos could not read the size of {name} before the download.")
     job.say(before["text"])
     if before["verdict"] == "no" and args.get("force") != "yes":
-        raise JobError(f"{name} will not fit this machine, so nothing was downloaded.")
+        raise JobError(f"{name} will not fit this machine at a {window:,}-token window, so nothing was downloaded.")
     try:
         lm.pull(root, name, job.say)
     except RuntimeError as error:
         raise JobError(f"Ollama could not download {name}: {error}") from None
     lm.forget(job.home)
-    up = next(iter(board._ollama_upstreams(board.router_config(job.home))), None)
-    window = (up.context_window if up else 0) or lm.WINDOW
+    if up and up.context_window and up.context_window != window:
+        job.say(f"The router gives Ollama's models a {up.context_window:,}-token window. Settings, Router changes it.")
     _, rows = lm.ollama(None, root, window, get=board.http_get, post=board.http_post, total=facts["total"], places={},
                         matrix=None, results={})
-    row = next((r for r in rows if name in (r["name"], r["name"].removesuffix(":latest"))), None)
-    if row is None:
+    row = next((r for r in rows if lm._same(r["name"], name)), None)
+    if row is None or row["kv"] is None:  # Ollama tells no more than the registry did
         return {"model": name, "size": size, "verdict": before["verdict"], "window": window}
     after = lm.advice(row["size"], row["kv"], total=facts["total"], available=facts["available"], loaded=loaded,
-                      limits=limits)
-    job.say(f"At a {window:,}-token window: {after['text']}")
+                      limits=limits, window=window)
+    job.say(after["text"])
     if after["verdict"] != "fits" and row["max_window"]:
         job.say(f"A {row['max_window']:,}-token window fits next to what is loaded now.")
     return {"model": name, "size": row["size"], "verdict": after["verdict"], "window": window,
@@ -188,15 +197,21 @@ def pull(args: dict, job) -> dict:
                 "This deletes the model from Ollama. Downloading it again takes as long as the first time.",
                 args={"model": MODEL, "url": URL}, available=_ollama_here)
 def delete(args: dict, job) -> dict:
+    """Refused for a model the routes, the classifier or memory recall use: its deletion would switch them off."""
     name = args.get("model")
     if not name:
         raise JobError("Name the model to delete")
     cfg = board.router_config(job.home)
-    places = board._routes_of(cfg)
-    held = sorted({p for up in board._ollama_upstreams(cfg) for n in (name, name.removesuffix(":latest"))
-                   for p in places.get(f"{up.name}/{n}", [])})
-    if held:
+    if held := lm.placed(cfg, name):
         raise JobError(f"{name} is on the routes ({', '.join(held)}). Take it off them under Settings, Routes first.")
+    users = lm.held_by(cfg, board.config(job.home), name)
+    if "classifier" in users:
+        raise JobError(f"The router's classifier runs on {name}. Pick another classifier under Settings, Routes "
+                       "first.")
+    if "memory" in users:
+        raise JobError(f"Memory recall searches by meaning with {name}; without it, it finds facts by their words "
+                       "only. To delete it anyway, first run: hermes config set "
+                       "plugins.hermes-memory-store.embeddings false")
     try:
         if not lm.delete(_root(job.home, args.get("url")), name):
             raise JobError(f"Ollama has no model {name}")

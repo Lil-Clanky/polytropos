@@ -21,10 +21,12 @@ def check(ctx) -> list[CheckResult]:
 
 
 def _output(ctx, argv: list[str]) -> str | None:
+    """The command's output. powercfg writes in the OEM code page, and the labels of a German or French Windows hold
+    letters that UTF-8 refuses: they become replacement marks, since only the hexadecimal values count."""
     hidden = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if ctx.platform == "win32" else {}
     try:
-        done = ctx.run(argv, capture_output=True, text=True, check=False, timeout=5, **hidden)
-    except (OSError, subprocess.SubprocessError):
+        done = ctx.run(argv, capture_output=True, text=True, errors="replace", check=False, timeout=5, **hidden)
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
     return done.stdout or ""
 

@@ -59,7 +59,11 @@ function LmUsable(r, local, cloud) {
   });
   const fl = (r.upstreams || []).some(function (u) { return u.name === "freellmapi"; });
   const routers = (fl ? LmPseudo.map(function (id) { const s = "freellmapi/" + id; return [s, s + (info[s] ? ", " + info[s] : "")]; }) : []).concat(others);
-  return { groups: [["On this machine", here], ["FreeLLMAPI's routers", routers], ["Cloud models", away]], info: info,
+  // an upstream neither board covers, such as one written by hand: its models stay offered, unjudged
+  const covered = { freellmapi: true }, rest = [];
+  (ld.runtimes || []).forEach(function (rt) { if (rt.upstream) covered[rt.upstream] = true; });
+  (r.slots || []).forEach(function (s) { if (!covered[upstreamOf(s)]) rest.push([s, s]); });
+  return { groups: [["On this machine", here], ["FreeLLMAPI's routers", routers], ["Cloud models", away], ["Other upstreams", rest]], info: info,
     note: cd.available ? null : "FreeLLMAPI does not answer (" + cd.reason + "), so only its routers are offered from it." };
 }
 

@@ -16,6 +16,12 @@
 .poly-lm-download { display: flex; flex-direction: column; gap: 4px; }
 .poly-lm-advice { margin-top: 6px; padding: 10px 12px; border: 1px solid var(--poly-line); background: var(--poly-sunk); animation: poly-rise 0.25s var(--poly-ease); }
 .poly-lm-advice p { margin: 0; font-size: 0.86rem; }
+.poly-lm-advice .poly-lm-fix { margin-top: 6px; }
+.poly-lm-window { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.poly-lm-small { flex-basis: 100%; color: var(--poly-muted); font-size: 0.8rem; }
+.poly-lm-suggest { margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--poly-line); border-left: 3px solid var(--poly-local); background: var(--poly-sunk); }
+.poly-lm-suggest p { margin: 0; font-size: 0.86rem; }
+.poly-lm-suggest .poly-action { margin-top: 8px; }
 .poly-lm-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
 .poly-lm-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 0.86rem; cursor: pointer; }
 .poly-lm-list { list-style: none; margin: 0; padding: 0; }

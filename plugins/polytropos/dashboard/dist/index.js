@@ -2474,9 +2474,11 @@ const LmWindows = [8192, 16384, 32768, 65536, 131072];  // the window presets of
 const LmRuntimeName = { ollama: "Ollama", llamacpp: "Hermes's llama.cpp" };
 const LmToolSource = { here: "tested here", matrix: "from the public matrix", "not in matrix": "not in the public matrix",
   "no matrix": "no matrix downloaded yet", down: "Ollama does not answer", "not tested": "not tested" };
-// FreeLLMAPI's word for a model: its execution_status, else its unavailable_reason
+// FreeLLMAPI's word for a model: disabled when it turned the model off, else its execution_status or unavailable_reason
 const LmStatus = { ready: ["ok", "ready"], needsKey: ["warn", "needs a key"], no_key: ["warn", "needs a key"],
-  exhausted: ["bad", "exhausted"], disabled: ["plain", "turned off"], no_models: ["plain", "no model ready"] };
+  exhausted: ["bad", "exhausted"], disabled: ["plain", "turned off in FreeLLMAPI"], no_models: ["plain", "no model ready"] };
+// why a model on no route still stays: what else uses it (localmodels.held_by)
+const LmHeld = { classifier: "The classifier uses it, so it stays.", memory: "Memory recall uses it, so it stays." };
 const LmRouterText = {
   auto: "Tries the models of FreeLLMAPI's active fallback chain in order; the first ready one answers.",
   "auto:fast": "Ranks every enabled model by measured speed: throughput and time to the first token.",
@@ -2546,7 +2548,7 @@ function LmLocal(props) {
     h(Section, { title: "Models", extra: tests ? h("span", { className: "poly-muted poly-lm-note" }, "Tool checks: " + tests) : null },
       h(LmLocalTable, { models: d.models || [], routes: d.routes || [], roots: roots, ctx: ctx,
         empty: ollama ? "No model is downloaded yet. Download one below." : "No local runtime answers, so there are no models to list." })),
-    ollama ? h(Section, { title: "Download a model" }, h(LmDownload, { root: ollama.url, ctx: ctx })) : null);
+    ollama ? h(Section, { title: "Download a model" }, h(LmDownload, { root: ollama.url, window: ollama.window, suggest: d.suggest, ctx: ctx })) : null);
 }
 
 /** A local upstream that a route uses, with a window of 0: the router sends it nothing. The fix sets a window. */
@@ -2606,8 +2608,17 @@ function LmRuntimeFix(props) {
 function LmAddOllama(props) {
   const [win, setWin] = useState("32768");
   return h("div", { className: "poly-lm-fix" },
-    h(Select, { value: win, label: "Context window for Ollama's models", options: LmWindows.map(function (w) { return [String(w), num(w) + " tokens"]; }), onChange: setWin }),
+    h(LmWindowSelect, { id: "poly-lm-add-window", value: win, label: "Context window for Ollama's models", onChange: setWin }),
     h(LmAction, { id: "ollama.add_local", label: "Use local Ollama models", args: { url: props.url, window: Number(win) }, ctx: props.ctx }));
+}
+
+/** A window preset, and what an 8k window cannot do [124]. */
+function LmWindowSelect(props) {
+  const note = props.id + "-note", small = props.value === "8192";
+  return h("span", { className: "poly-lm-window" },
+    h(Select, { id: props.id, value: props.value, label: props.label, "aria-describedby": small ? note : undefined,
+      options: LmWindows.map(function (w) { return [String(w), num(w) + " tokens"]; }), onChange: props.onChange }),
+    small ? h("span", { id: note, className: "poly-lm-small" }, "An 8k window serves short requests without tools only.") : null);
 }
 
 function LmLocalTable(props) {
@@ -2656,10 +2667,11 @@ function LmToolCheck(props) {
 
 function LmRowActions(props) {
   const m = props.model, ctx = props.ctx, chat = !m.embedding;
+  const held = m.routes.length ? "On a route, so it stays." : LmHeld[(m.held_by || [])[0]];
   return h("div", { className: "poly-lm-actions" },
     m.slot && chat && m.fits !== false && !m.routes.length && props.routes.length ? h(LmAddToRoute, { slot: m.slot, routes: props.routes, onDone: ctx.reload }) : null,
     m.slot && chat && props.can.test ? h(LmAction, { id: "canary.run", label: "Test tool calling", args: { model: m.slot }, variant: "outline", ctx: ctx }) : null,
-    m.runtime !== "ollama" ? null : m.routes.length ? h("span", { className: "poly-muted poly-lm-detail" }, "On a route, so it stays.")
+    m.runtime !== "ollama" ? null : held ? h("span", { className: "poly-muted poly-lm-detail" }, held)
       : props.can.del ? h(LmAction, { id: "ollama.delete", label: "Delete", args: { model: m.name, url: props.root }, variant: "danger", ctx: ctx }) : null);
 }
 
@@ -2688,35 +2700,55 @@ function LmAddToRoute(props) {
     run.error ? h("p", { className: "poly-action-error", role: "alert" }, run.error) : null);
 }
 
-/** A model to download: first whether it fits this machine, from its size in Ollama's registry, then the download. */
+/** A model to download: first whether it and its context at the window fit this machine, from Ollama's registry,
+    then the download. The window starts at the one the router gives Ollama's models. */
 function LmDownload(props) {
   const [name, setName] = useState("");
-  const [check, setCheck] = useState({ phase: "idle", model: null, advice: null, error: null });
+  const [win, setWin] = useState(String(props.window || 32768));
+  const [check, setCheck] = useState({ phase: "idle", model: null, window: null, advice: null, error: null });
   const model = name.trim();
-  function ask() {
+  function ask(at) {
+    at = at || win;
     if (!model || check.phase === "busy") return;
-    setCheck({ phase: "busy", model: model, advice: null, error: null });
-    api("/ollama/advice?model=" + encodeURIComponent(model)).then(function (a) {
-      setCheck({ phase: "done", model: model, advice: a, error: null });
-    }, function (e) { setCheck({ phase: "failed", model: model, advice: null, error: problem(e) }); });
+    setCheck({ phase: "busy", model: model, window: at, advice: null, error: null });
+    api("/ollama/advice?model=" + encodeURIComponent(model) + "&window=" + at).then(function (a) {
+      setCheck({ phase: "done", model: model, window: at, advice: a, error: null });
+    }, function (e) { setCheck({ phase: "failed", model: model, window: at, advice: null, error: problem(e) }); });
   }
+  function retry(at) { setWin(at); ask(at); }
   return h("div", { className: "poly-lm-download" },
+    props.suggest ? h(LmSuggest, { suggest: props.suggest, root: props.root, window: Number(win), ctx: props.ctx }) : null,
     h("div", { className: "poly-lm-fix" },
       h(Input, { id: "poly-lm-pull", className: "poly-lm-name", value: name, placeholder: "qwen3:8b", "aria-label": "Model to download",
         "aria-describedby": "poly-lm-pull-help", onChange: function (e) { setName(e.target.value); },
         onKeyDown: function (e) { if (e.key === "Enter") { e.preventDefault(); ask(); } } }),
-      h(Button, { disabled: !model || check.phase === "busy", onClick: ask }, check.phase === "busy" ? "Checking…" : "Check the fit")),
-    h("p", { id: "poly-lm-pull-help", className: "poly-muted poly-lm-note" }, "A name from ollama.com/library, such as qwen3:8b. Polytropos checks its size against this machine's RAM before anything downloads."),
+      h(LmWindowSelect, { id: "poly-lm-pull-window", value: win, label: "Context window to check the fit at", onChange: setWin }),
+      h(Button, { disabled: !model || check.phase === "busy", onClick: function () { ask(); } }, check.phase === "busy" ? "Checking…" : "Check the fit")),
+    h("p", { id: "poly-lm-pull-help", className: "poly-muted poly-lm-note" }, "A name from ollama.com/library, such as qwen3:8b. Polytropos checks its size and its context at the window against this machine's RAM before anything downloads."),
+    props.window && Number(win) !== props.window ? h("p", { className: "poly-muted poly-lm-note" }, "The router gives Ollama's models a " + num(props.window) + "-token window. Settings, Router changes it.") : null,
     check.error ? h("p", { className: "poly-action-error", role: "alert" }, check.error) : null,
-    check.advice && check.model === model ? h(LmAdvice, { key: check.model, advice: check.advice, root: props.root, ctx: props.ctx }) : null);
+    check.advice && check.model === model && check.window === win
+      ? h(LmAdvice, { key: check.model + " " + check.window, advice: check.advice, root: props.root, window: Number(win), onWindow: retry, ctx: props.ctx }) : null);
+}
+
+/** A small chat model to download while Ollama holds none [124], in one click: the download checks the fit first. */
+function LmSuggest(props) {
+  const s = props.suggest;
+  const tools = s.tools === "pass" ? " It passes the tool check of the public matrix on this Ollama version."
+    : " Its tool check is not known yet: " + (LmToolSource[s.tools_source] || "not tested") + ".";
+  return h("div", { className: "poly-lm-suggest" },
+    h("p", null, "Ollama holds no chat model yet. " + s.model + " is a small one." + tools),
+    h(LmAction, { id: "ollama.pull", label: "Download " + s.model, args: { model: s.model, url: props.root, window: props.window }, ctx: props.ctx }));
 }
 
 function LmAdvice(props) {
   const a = props.advice, v = LmVerdict[a.verdict] || LmVerdict.unknown;
   return h("div", { className: "poly-lm-advice", role: "status" },
     h("p", null, h(Badge, { tone: v[0] }, v[1]), a.model + (a.size ? ", " + bytes(a.size) + " to download. " : ". "), a.text),
-    a.verdict === "no" ? h(CopyCommand, { command: "ollama pull " + a.model, note: "Polytropos does not download it. To try anyway, run this yourself." })
-      : h(LmAction, { id: "ollama.pull", label: "Download " + a.model, args: { model: a.model, url: props.root }, ctx: props.ctx }));
+    a.verdict !== "no" ? h(LmAction, { id: "ollama.pull", label: "Download " + a.model, args: { model: a.model, url: props.root, window: props.window }, ctx: props.ctx })
+      : h("div", { className: "poly-lm-fix" },
+        a.max_window ? h(Button, { onClick: function () { props.onWindow(String(a.max_window)); } }, "Check at " + num(a.max_window) + " tokens") : null,
+        h(CopyCommand, { command: "ollama pull " + a.model, note: "Polytropos does not download it. To try anyway, run this yourself." })));
 }
 
 // --- in the cloud
@@ -2809,11 +2841,11 @@ function LmCloudRow(props) {
 }
 
 POLY.views.push({ id: "models", label: "Models", order: 30, Component: LmModels });
-POLY.help.push({ view: "models", term: "Fits", text: "Whether the model and its context memory fit next to what is loaded now, with 4 GB kept for the system. A model that does not fit may still fit with a smaller window." });
+POLY.help.push({ view: "models", term: "Fits", text: "Whether the model and its context memory fit next to what is loaded now, with 4.3 GB kept for the system. A model that does not fit may still fit with a smaller window." });
 POLY.help.push({ view: "models", term: "Context memory", text: "What the model's context (its KV cache) takes at the upstream's window. It grows with the window." });
 POLY.help.push({ view: "models", term: "Tool check", text: "Whether the model makes tool calls Hermes can use: tested here with Test tool calling, from the public stack-canary matrix, or not known yet. The router tries a model that failed it last." });
 POLY.help.push({ view: "models", term: "Window 0", text: "A local upstream whose context window is 0 gets no requests: the router passes it over." });
-POLY.help.push({ view: "models", term: "Ready, needs a key, exhausted", text: "FreeLLMAPI's word for each cloud model. Ready: a request works now. Needs a key: no key of yours serves it. Exhausted: every key that serves it is at its limit until a reset." });
+POLY.help.push({ view: "models", term: "Ready, needs a key, exhausted", text: "FreeLLMAPI's word for each cloud model. Ready: a request works now. Needs a key: no key of yours serves it. Exhausted: every key that serves it is at its limit until a reset. Turned off: switched off in FreeLLMAPI's own settings." });
 POLY.help.push({ view: "models", term: "Under 64k", text: "A window under 64,000 tokens, the least Hermes works with." });
 POLY.help.push({ view: "models", term: "Routers and aliases", text: "auto, auto:fast, auto:smart and fusion are not models: FreeLLMAPI picks a ready model per request. claude-opus-4-5 and its kin are its names for a free model, for apps that ask for Claude." });
 
@@ -3250,7 +3282,11 @@ function LmUsable(r, local, cloud) {
   });
   const fl = (r.upstreams || []).some(function (u) { return u.name === "freellmapi"; });
   const routers = (fl ? LmPseudo.map(function (id) { const s = "freellmapi/" + id; return [s, s + (info[s] ? ", " + info[s] : "")]; }) : []).concat(others);
-  return { groups: [["On this machine", here], ["FreeLLMAPI's routers", routers], ["Cloud models", away]], info: info,
+  // an upstream neither board covers, such as one written by hand: its models stay offered, unjudged
+  const covered = { freellmapi: true }, rest = [];
+  (ld.runtimes || []).forEach(function (rt) { if (rt.upstream) covered[rt.upstream] = true; });
+  (r.slots || []).forEach(function (s) { if (!covered[upstreamOf(s)]) rest.push([s, s]); });
+  return { groups: [["On this machine", here], ["FreeLLMAPI's routers", routers], ["Cloud models", away], ["Other upstreams", rest]], info: info,
     note: cd.available ? null : "FreeLLMAPI does not answer (" + cd.reason + "), so only its routers are offered from it." };
 }
 
@@ -3468,7 +3504,7 @@ function LmTally(props) {
     h(Split, { local: t.local || 0, cloud: t.cloud || 0 }),
     by.length ? h(Section, { title: "Answered by" },
       h("ol", { className: "poly-lm-answered" }, by.slice(0, LmTop).map(function (x) {
-        return h("li", { key: x[0] }, h("span", { className: "poly-mono poly-lm-who" }, x[0]), h(Bar, { value: pct(x[1], answered) }),
+        return h("li", { key: x[0] }, h("span", { className: "poly-mono poly-lm-who", title: x[0] }, x[0]), h(Bar, { value: pct(x[1], answered) }),
           h("span", { className: "poly-lm-count" }, num(x[1]) + " (" + pct(x[1], answered) + "%)"));
       })),
       rest > 0 ? h("p", { className: "poly-muted poly-small" }, "And " + plural(rest, "other model") + ".") : null) : null,

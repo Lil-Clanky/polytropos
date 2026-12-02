@@ -574,9 +574,11 @@ def _ollama_next(p: programs.Program, fx: Effects) -> None:
               + (f"in PowerShell with: {programs.WINDOWS_OLLAMA}" if sys.platform == "win32"
                  else f"with: {programs.LINUX_OLLAMA}"))
         return
-    print(f"Ollama {found} is installed. To give the router a local model, pull one, such as ollama pull "
-          "llama3.2:3b, and add Ollama as an upstream with that model in the routes, as the example under Router in "
-          "Polytropos's reference shows (docs/reference.md#router).")
+    # p2-local-models [124]: the Models view adds Ollama and downloads a model in a click
+    print(f"Ollama {found} is installed. To give the router a local model, open Models in the Polytropos tab and "
+          "click Use local Ollama models; it offers a small model to download when Ollama has none. By hand: pull "
+          "one, such as ollama pull llama3.2:3b, and add Ollama as an upstream with that model in the routes, as the "
+          "example under Router in Polytropos's reference shows (docs/reference.md#router).")
 
 
 MEMORY_STORE = "plugins.hermes-memory-store."
@@ -1060,8 +1062,8 @@ def run_canary(cfg: "RouterConfig", *, run=programs.run_command, models: list[st
             summary = Path(tmp) / "summary.json"
             argv = ["canary", "run", "--openai-endpoint", up.base_url]
             argv += ["--api-key-env", up.api_key_env] if up.api_key_env else []  # stack-canary reads the key itself
-            # p2-local-models: Hermes's own llama.cpp server takes the key Hermes keeps for it
-            own = None if up.api_key_env or up.runtime != "llamacpp" else _runtime_key()
+            # p2-local-models: Hermes's own llama.cpp server takes the key Hermes keeps for it, at its address only
+            own = None if up.api_key_env or up.runtime != "llamacpp" else _runtime_key(up.base_url)
             argv += ["--api-key-env", "POLYTROPOS_RUNTIME_KEY"] if own else []
             for name in names:
                 argv += ["--model", name]
@@ -1094,9 +1096,9 @@ def run_canary(cfg: "RouterConfig", *, run=programs.run_command, models: list[st
     return results
 
 
-def _runtime_key() -> str | None:
-    from .localmodels import managed_key  # p2-local-models
-    return managed_key()
+def _runtime_key(base_url: str) -> str | None:
+    from ._shared import hermes_runtime  # p2-local-models
+    return hermes_runtime.key_for(base_url)
 
 
 def _canary(args, fx: Effects) -> int:

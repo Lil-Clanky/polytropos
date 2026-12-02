@@ -125,26 +125,66 @@ def test_add_llamacpp_uses_hermes_server_and_writes_no_key(hermes, monkeypatch):
         alm.add_llamacpp({}, Job(hermes))
 
 
+def test_add_llamacpp_never_gives_more_window_than_hermes_does(hermes, monkeypatch):
+    server = {"url": "http://127.0.0.1:18434", "answers": True,
+              "models": [{"id": "qwen3-4b", "state": "unloaded", "window": 8192},  # from Hermes's presets
+                         {"id": "gemma-3-1b", "state": "unloaded", "window": None}]}
+    monkeypatch.setattr(lm, "hermes_server", lambda: server)
+    assert alm.add_llamacpp({"window": 32768}, Job(hermes))["window"] == 8192  # a longer prompt would be refused
+    assert alm.add_llamacpp({"model": "qwen3-4b", "window": 8192}, Job(hermes))["window"] == 8192
+    with pytest.raises(JobError, match="cannot tell which window Hermes gives"):
+        alm.add_llamacpp({"model": "gemma-3-1b"}, Job(hermes))
+    assert alm.add_llamacpp({"model": "gemma-3-1b", "window": 16384}, Job(hermes))["window"] == 16384  # as asked
+
+
 def test_pull_stops_before_a_download_that_will_not_fit(hermes, monkeypatch):
     pulled = []
-    monkeypatch.setattr(lm, "registry_size", lambda name: 40 * GB)
+    monkeypatch.setattr(lm, "registry_model", lambda name: {"size": 40 * GB, "info": {}})
     monkeypatch.setattr(lm, "pull", lambda root, name, say: pulled.append(name))
     monkeypatch.setattr(alm.guard, "ollama_loaded", lambda root: [])
     job = Job(hermes)
-    with pytest.raises(JobError, match="will not fit this machine, so nothing was downloaded"):
+    with pytest.raises(JobError, match="will not fit this machine at a 32,768-token window, so nothing was"):
         alm.pull({"model": "llama3.3:70b"}, job)
-    assert pulled == [] and "40.0 GB to download" in job.lines[0]
-    monkeypatch.setattr(lm, "registry_size", lambda name: 2 * GB)
+    assert pulled == [] and "42.9 GB to download" in job.lines[0]
+    monkeypatch.setattr(lm, "registry_model", lambda name: {"size": 2 * GB, "info": INFO})
     done = alm.pull({"model": "llama3.2:3b"}, Job(hermes))
     assert pulled == ["llama3.2:3b"] and done["verdict"] == "fits" and done["window"] == 32768
 
 
-def test_delete_refuses_a_model_on_a_route(hermes, monkeypatch):
+def test_pull_counts_the_context_at_the_window_before_the_download(hermes, monkeypatch):
+    """The weights fit, their context at the window does not: refused before a byte comes down, with a window that
+    fits named, and downloaded at that window [p2-local-models]."""
+    pulled = []
+    monkeypatch.setattr(lm, "registry_model", lambda name: {"size": 20 * GB, "info": INFO})
+    monkeypatch.setattr(lm, "pull", lambda root, name, say: pulled.append(name))
+    monkeypatch.setattr(alm.guard, "ollama_loaded", lambda root: [])
+    job = Job(hermes)
+    with pytest.raises(JobError, match="at a 131,072-token window"):
+        alm.pull({"model": "qwen3:32b", "window": 131072}, job)
+    assert pulled == [] and "With a window of 65,536 tokens it fits." in job.lines[1]
+    done = alm.pull({"model": "qwen3:32b", "window": 65536}, Job(hermes))
+    assert pulled == ["qwen3:32b"] and (done["verdict"], done["window"]) == ("tight", 65536)
+    with pytest.raises(actions.BadArgs):
+        actions.check_args(actions.REGISTRY["ollama.pull"], {"model": "qwen3:32b", "window": 1000})
+
+
+def test_delete_refuses_a_model_the_routes_the_classifier_or_memory_recall_use(hermes, monkeypatch):
     alm.add_ollama({}, Job(hermes))
     deleted = []
     monkeypatch.setattr(lm, "delete", lambda root, name: deleted.append(name) or True)
     with pytest.raises(JobError, match="simple #1"):
         alm.delete({"model": "llama3.2:3b"}, Job(hermes))
+    config = yaml.safe_load((hermes / "config.yaml").read_text())
+    config["plugins"]["hermes-memory-store"] = {"embeddings": "on", "embedding_model": "nomic-embed-text"}
+    config["plugins"]["entries"]["polytropos-router"]["classifier"] = "ollama/qwen3:8b"
+    (hermes / "config.yaml").write_text(yaml.safe_dump(config))
+    with pytest.raises(JobError, match="Memory recall searches by meaning with nomic-embed-text:latest"):
+        alm.delete({"model": "nomic-embed-text:latest"}, Job(hermes))
+    with pytest.raises(JobError, match="classifier runs on qwen3:8b"):
+        alm.delete({"model": "qwen3:8b"}, Job(hermes))
+    assert deleted == []
+    config["plugins"]["hermes-memory-store"]["embeddings"] = "off"  # recall finds facts by their words only
+    (hermes / "config.yaml").write_text(yaml.safe_dump(config))
     alm.delete({"model": "nomic-embed-text:latest"}, Job(hermes))
     assert deleted == ["nomic-embed-text:latest"]
 
@@ -162,13 +202,17 @@ def test_canary_run_tests_a_local_model_not_in_any_route(fake_canary):  # noqa: 
 
 
 def test_canary_run_gives_hermes_llamacpp_server_its_key_through_the_environment(fake_canary, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(cli, "_runtime_key", lambda: "sk-runtime-test-value")
+    from polytropos._shared import hermes_runtime
+    monkeypatch.setattr(hermes_runtime, "managed", lambda: ("http://127.0.0.1:43003", "sk-runtime-test-value"))
     cfg = parse_config({**ROUTER, "upstreams": {**ROUTER["upstreams"], "llamacpp": {
-        "base_url": "http://127.0.0.1:43003/v1", "local": True, "runtime": "llamacpp"}}})
-    assert cli.run_canary(cfg, slots=["llamacpp/qwen3-4b"]) == {"llamacpp/qwen3-4b": "pass"}
-    argv = fake_canary()[0]["argv"]
-    assert argv[argv.index("--api-key-env") + 1] == "POLYTROPOS_RUNTIME_KEY"
-    assert "sk-runtime-test-value" not in " ".join(argv)
+        "base_url": "http://127.0.0.1:43003/v1", "local": True, "runtime": "llamacpp"}, "other": {
+        "base_url": "http://127.0.0.1:43004/v1", "local": True, "runtime": "llamacpp"}}})
+    assert cli.run_canary(cfg, slots=["llamacpp/qwen3-4b", "other/qwen3-4b"]) == {"llamacpp/qwen3-4b": "pass",
+                                                                                 "other/qwen3-4b": "pass"}
+    own, other = (call["argv"] for call in fake_canary())
+    assert own[own.index("--api-key-env") + 1] == "POLYTROPOS_RUNTIME_KEY"
+    assert "--api-key-env" not in other  # another llama.cpp server on this machine never gets Hermes's key
+    assert "sk-runtime-test-value" not in " ".join(own + other)
 
 
 def test_the_canary_action_passes_the_model(tmp_home, monkeypatch):
@@ -201,9 +245,14 @@ def test_the_router_asks_hermes_for_its_llamacpp_servers_key(monkeypatch):
     for name in ("hermes_cli", "hermes_cli.local_runtime"):
         monkeypatch.setitem(sys.modules, name, type(sys)(name))
     monkeypatch.setitem(sys.modules, "hermes_cli.local_runtime.endpoint", endpoint)
-    assert _runtime_key(Upstream("llamacpp", "http://127.0.0.1:18434/v1", local=True, runtime="llamacpp")) == \
-        "sk-managed-test"
+    for here in ("http://127.0.0.1:18434/v1", "http://127.0.0.1:18434/", "HTTP://127.0.0.1:18434/v1/"):
+        assert _runtime_key(Upstream("llamacpp", here, local=True, runtime="llamacpp")) == "sk-managed-test", here
+    for elsewhere in ("http://127.0.0.1:18435/v1", "http://192.168.1.9:18434/v1", "https://127.0.0.1:18434/v1",
+                      "http://127.0.0.1:18434/v2"):  # any other server, here or on the network, gets none
+        assert _runtime_key(Upstream("other", elsewhere, local=True, runtime="llamacpp")) is None, elsewhere
     assert _runtime_key(Upstream("x", "http://127.0.0.1:1/v1", api_key_env="K", runtime="llamacpp")) is None
+    endpoint.managed_root = lambda: None  # Hermes runs no local model now
+    assert _runtime_key(Upstream("llamacpp", "http://127.0.0.1:18434/v1", local=True, runtime="llamacpp")) is None
 
 
 # --- the routes
@@ -227,32 +276,30 @@ def api(tmp_home, monkeypatch):
 
 def test_routes_answer_from_the_boards_and_check_the_model_name(api, monkeypatch):
     lmod = api.api.localmodels
-    monkeypatch.setattr(lmod, "local_board", lambda cfg: {"runtimes": [], "models": [], "problems": []})
+    monkeypatch.setattr(lmod, "local_board", lambda cfg, config: {"runtimes": [], "models": [], "problems": []})
     monkeypatch.setattr(lmod, "cloud_board", lambda cfg, key, everything, get: {"available": True, "all": everything})
     monkeypatch.setattr(lmod, "machine", lambda home: {"platform": "linux", "home": str(home)})
-    monkeypatch.setattr(lmod, "download_advice", lambda home, model, root: {"model": model, "verdict": "fits"})
+    monkeypatch.setattr(lmod, "download_advice", lambda home, model, root, window: {"model": model, "window": window})
     assert api.client.get("/api/local-models").json() == {"runtimes": [], "models": [], "problems": []}
     assert api.client.get("/api/cloud-models?all=true").json() == {"available": True, "all": True}
     assert api.client.get("/api/machine").json()["home"] == str(api.home)
-    assert api.client.get("/api/ollama/advice?model=qwen3:8b").json() == {"model": "qwen3:8b", "verdict": "fits"}
+    # without a window, the one the router gives Ollama's models; without an Ollama upstream, the one it would get
+    assert api.client.get("/api/ollama/advice?model=qwen3:8b").json() == {"model": "qwen3:8b", "window": 32768}
+    assert api.client.get("/api/ollama/advice?model=qwen3:8b&window=8192").json()["window"] == 8192
     bad = api.client.get("/api/ollama/advice?model=--rm")
     assert bad.status_code == 400 and "model" in bad.json()["detail"]
+    odd = api.client.get("/api/ollama/advice?model=qwen3:8b&window=1000")
+    assert odd.status_code == 400 and "window" in odd.json()["detail"]
 
 
-def test_a_settings_save_forgets_the_model_boards(api, monkeypatch):
-    """A route or a window changed in Settings, or from the Models view, shows there at once, not after the cache."""
-    import yaml
+def test_the_model_boards_start_again_once_config_yaml_changes(api, monkeypatch):
+    """A route, a window or memory recall's model saved in Settings, from the Models view or by hand shows at once,
+    not after the cache."""
+    made = []
+    monkeypatch.setattr(api.api.localmodels, "local_board", lambda cfg, config: made.append(config) or len(made))
     (api.home / "config.yaml").write_text(yaml.safe_dump({"model": {"provider": "custom"}}))
-    hc = type(sys)("hermes_cli.config")  # stand-ins for Hermes's config functions
-    hc.load_config = lambda: yaml.safe_load((api.home / "config.yaml").read_text())
-    hc.save_config = lambda config: None
-    hc.is_managed = lambda: False
-    hc.format_managed_message = lambda action="": action
-    monkeypatch.setitem(sys.modules, "hermes_cli", type(sys)("hermes_cli"))
-    monkeypatch.setitem(sys.modules, "hermes_cli.config", hc)
-    monkeypatch.setattr(api.api.board, "router_config", lambda h: None)
-    monkeypatch.setattr(api.api, "models_view", lambda h: {"local": [], "cloud": {}})
-    board, key = api.api.board, ("lm-local", str(api.home))
-    board.cached(key, lambda: "before", ttl=3600)
-    assert api.client.put("/api/settings/router", json={"show_steps": False}).status_code == 200
-    assert board.cached(key, lambda: "after", ttl=3600) == "after"
+    assert [api.client.get("/api/local-models").json() for _ in range(2)] == [1, 1]  # the second from the cache
+    (api.home / "config.yaml").write_text(yaml.safe_dump({"model": {"provider": "custom"}, "plugins": {
+        "hermes-memory-store": {"embeddings": "on", "embedding_model": "nomic-embed-text"}}}))
+    assert api.client.get("/api/local-models").json() == 2
+    assert made[1]["plugins"]["hermes-memory-store"]["embedding_model"] == "nomic-embed-text"

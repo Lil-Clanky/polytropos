@@ -33,7 +33,7 @@ function LmTally(props) {
     h(Split, { local: t.local || 0, cloud: t.cloud || 0 }),
     by.length ? h(Section, { title: "Answered by" },
       h("ol", { className: "poly-lm-answered" }, by.slice(0, LmTop).map(function (x) {
-        return h("li", { key: x[0] }, h("span", { className: "poly-mono poly-lm-who" }, x[0]), h(Bar, { value: pct(x[1], answered) }),
+        return h("li", { key: x[0] }, h("span", { className: "poly-mono poly-lm-who", title: x[0] }, x[0]), h(Bar, { value: pct(x[1], answered) }),
           h("span", { className: "poly-lm-count" }, num(x[1]) + " (" + pct(x[1], answered) + "%)"));
       })),
       rest > 0 ? h("p", { className: "poly-muted poly-small" }, "And " + plural(rest, "other model") + ".") : null) : null,
