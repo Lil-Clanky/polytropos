@@ -8,7 +8,8 @@ function state(NOW, over) {
     platform_levels: { telegram: "lean" }, ablation: { share: 0.25, until: day(NOW, 7) } };
   return Object.assign({
     time: NOW, installed: true,
-    install: { command: "hermes plugins install Lil-Clanky/polymetis --enable", enable: "hermes plugins enable polymetis", disable: "hermes plugins disable polymetis" },
+    install: { command: "hermes plugins install Lil-Clanky/polymetis --enable", enable: "hermes plugins enable polymetis", disable: "hermes plugins disable polymetis",
+      reinstall: "hermes plugins install Lil-Clanky/polymetis --force", update: { command: "hermes plugins update polymetis", note: "" } },
     platforms: [{ name: "cli", label: "CLI" }, { name: "telegram", label: "Telegram" }, { name: "subagent", label: "subagent" }, { name: "desktop", label: "Desktop" }],
     levels: ["none", "lean", "full"],
     defaults: { apply: [], log: true, min_score: 1, max_tips: 1, pin: [], block: [], local_tools: ["terminal", "read_file", "write_file"], platform_levels: {}, ablation: { share: 0, until: null } },
@@ -308,6 +309,14 @@ module.exports = {
     v = await view(H, { "GET /polymetis/report": function (rest) { return report(NOW, 30, { source: "polytropos" }); } });
     has(H, v.tree, "This Polymetis has no report of its own", "an older Polymetis");
     H.clean(v.root, v.tree, "polymetis older");
+    // from a pack install, which pins it: the pack's command, since Hermes's update leaves a pinned plugin as it is
+    const pack = { command: "hermes plugins pack install --force hermes-pack.yaml", note: "The pack install pins Polymetis." };
+    v = await view(H, { "GET /polymetis/state": state(NOW, { install: Object.assign({}, state(NOW).install, { update: pack }) }),
+      "GET /polymetis/report": function (rest) { return report(NOW, 30, { source: "polytropos" }); } });
+    has(H, v.tree, pack.command, "a pinned Polymetis's update");
+    has(H, v.tree, pack.note, "why the pack's command");
+    H.assert(H.textOf(v.tree).indexOf("hermes plugins update polymetis") < 0, "no update that Hermes refuses for a pin");
+    H.clean(v.root, v.tree, "polymetis older, pinned");
     H.ok("polymetis: an older Polymetis says what it lacks");
 
     // settings: not dirty, the help says what each does, an empty tool list is refused with its reason, and Pin and

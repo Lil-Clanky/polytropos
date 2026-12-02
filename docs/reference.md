@@ -690,6 +690,13 @@ which asks first and cannot be undone.
 
 Not installed, the view offers Install Polymetis, which runs `hermes plugins install Lil-Clanky/polymetis --enable`.
 
+An older Polymetis lacks the experiment's comparison, the report of its own and the turn ids that match the routing
+log, and the view says how to update it. After a pack install, a newer Polymetis comes with the pack of a newer
+Polytropos release (`hermes plugins pack install --force`), as for the other plugins of the pack, because the pack
+pins it and `hermes plugins update` leaves a pinned plugin as it is. After `hermes plugins install`, it is
+`hermes plugins update polymetis`. When Polytropos cannot read Polymetis's code, the view and the doctor offer
+`hermes plugins install Lil-Clanky/polymetis --force`, which installs the same commit again.
+
 ### Settings, Polymetis
 
 Settings, Polymetis holds the same settings with what each changes and from when. A level per platform lists the

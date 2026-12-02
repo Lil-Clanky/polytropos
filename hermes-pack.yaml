@@ -1,6 +1,7 @@
 # Hermes plugin pack for Polytropos. Install with: hermes plugins pack install hermes-pack.yaml
 # The refs of the two Lil-Clanky/polytropos entries are written by scripts/release.py at release time.
 # The polymetis ref moves with: python scripts/release.py --repo Lil-Clanky/polymetis --sha <commit>
+# The polymetis ref must contain decide.explain, decide.turn_key and report.summary, which the dashboard's Polymetis view uses.
 # The ponytail and superpowers refs follow versions.lock.
 # Hermes refuses ponytail's plugin.json, on v0.23.2 and later, so the pack install reports the ponytail entry as
 # failed. `hermes polytropos install` installs ponytail as a clone at this commit instead, as its own guide describes.
