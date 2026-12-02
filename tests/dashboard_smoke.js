@@ -511,7 +511,7 @@ async function everyView(env, root, roots, label) {
 
 async function withComponents() {
   const label = "SDK components";
-  const env = load({ components: true, url: "/polytropos?view=quota" });
+  const env = load({ components: true, url: "/polytropos?view=freellmapi" });
   assert.strictEqual(env.registered.name, "polytropos");
   assert.deepStrictEqual(Object.keys(env.registered.slots).sort(), SLOTS, "every slot is registered");
   const h = env.h, root = env.root();
@@ -519,11 +519,11 @@ async function withComponents() {
 
   let tree = await root.settle(roots);
   clean(root, tree, label + " first load");
-  assert.strictEqual(current(tree), "quota", "the URL's ?view= opens that view");
+  assert.strictEqual(current(tree), "freellmapi", "the URL's ?view= opens that view");
   assert.strictEqual(env.asked("/attention"), 1, "the page and the header dot share one /attention");
   assert.strictEqual(env.asked("/status"), 1, "one /status for the page");
   assert(findAll(tree, function (n) { return n.props["data-sdk"] === "TabsTrigger"; }).length === VIEWS.length, "the nav uses the SDK's tabs");
-  ok(label + ": registered, opened on ?view=quota, polls shared");
+  ok(label + ": registered, opened on ?view=freellmapi, polls shared");
 
   tree = await everyView(env, root, roots, label);
 

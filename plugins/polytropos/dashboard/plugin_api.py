@@ -625,3 +625,22 @@ def get_parts_doctor():
     view = doctor()
     return {**{k: v for k, v in view.items() if k != "last"}, "report": parts_details.doctor_report(_home(), view["last"])}
 # --- end p2-parts
+# --- p2-freellmapi-ui: the FreeLLMAPI view's own routes (docs/dev/freellmapi-ui.md)
+fl_ui = importlib.import_module(_pkg.__name__ + ".freellmapi_ui")
+
+
+@router.get("/freellmapi/setup")
+def freellmapi_setup():
+    """FreeLLMAPI's 30-day request count, for the getting-started checklist."""
+    home = _home()
+    return board.cached(("freellmapi-setup", str(home)), lambda: fl_ui.setup(_fl_base(home)), ttl=60.0)
+
+
+@router.post("/freellmapi/check")
+def freellmapi_check():
+    """Check again: the next /status and FreeLLMAPI answers are made anew, not taken from the cache."""
+    home = _home()
+    fl.forget(home)
+    board.forget(("freellmapi-setup", str(home)))
+    return {"ok": True}
+# --- end p2-freellmapi-ui

@@ -1,0 +1,102 @@
+/* the FreeLLMAPI view (freellmapi-ui): health, getting started, the providers and their key helper, quota, usage
+   and the service. Motion only where something changes; 99-motion.css turns it off for reduced motion. */
+
+.poly-fl-note { margin: 8px 0 0; font-size: 0.8rem; }
+.poly-fl-links { margin: 12px 0 0; }
+/* the dismiss X of the getting-started card and of the outage banner */
+.poly-fl-close { flex: none; width: 26px; height: 26px; padding: 0; font: inherit; font-size: 1.1rem; line-height: 1; color: var(--poly-muted); background: none; border: 1px solid transparent; cursor: pointer; }
+.poly-fl-close:hover { color: var(--poly-text); border-color: var(--poly-line); }
+
+/* health: the state, its one fix, and the facts beside it */
+.poly-fl-state { display: flex; align-items: flex-start; gap: 10px; }
+.poly-fl-state .poly-dot { margin-top: 7px; }
+.poly-fl-state-text { min-width: 0; }
+.poly-fl-state-title { margin: 0; font-size: 0.95rem; font-weight: 600; }
+.poly-fl-state-detail { margin: 2px 0 0; font-size: 0.86rem; }
+.poly-fl-items { list-style: none; margin: 14px 0 0; padding: 12px 0 0; display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--poly-line); }
+.poly-fl-item { display: flex; align-items: flex-start; gap: 10px; animation: poly-fade 0.25s var(--poly-ease) both; }
+.poly-fl-item .poly-dot { margin-top: 5px; }
+.poly-fl-item-body { flex: 1; min-width: 0; }
+.poly-fl-item-title { margin: 0; font-size: 0.88rem; font-weight: 600; }
+.poly-fl-item-detail { margin: 2px 0 0; font-size: 0.82rem; }
+
+/* getting started */
+.poly-fl-sub { margin: 0 0 12px; font-size: 0.86rem; }
+.poly-fl-progress { font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.poly-fl-step-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.poly-fl-step { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; }
+.poly-fl-step-mark { width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--poly-line); font-size: 0.76rem; font-variant-numeric: tabular-nums; }
+.poly-fl-step-done .poly-fl-step-mark { color: var(--poly-ok-text); border-color: color-mix(in srgb, var(--poly-local) 60%, transparent); animation: poly-pop-in 0.3s var(--poly-ease); }
+.poly-fl-step-title { margin: 2px 0 0; font-size: 0.9rem; font-weight: 600; }
+.poly-fl-step-done .poly-fl-step-title { color: var(--poly-muted); }
+.poly-fl-step-desc { margin: 2px 0 0; font-size: 0.84rem; }
+.poly-fl-step-action { align-self: center; }
+.poly-fl-step-action .poly-action { margin-top: 0; }
+@media (max-width: 560px) {
+  .poly-fl-step { grid-template-columns: 24px minmax(0, 1fr); }
+  .poly-fl-step-action { grid-column: 2; }
+}
+
+/* providers: the configured rows, the checklist of the others, the sign-in and the no-key offer */
+.poly-fl-anchor { scroll-margin-top: 16px; }
+.poly-fl-rows { list-style: none; margin: 0; padding: 0; }
+.poly-fl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent); font-size: 0.86rem; }
+.poly-fl-row-name { font-size: 0.9rem; font-weight: 600; }
+.poly-fl-row > .poly-fl-toggle { margin-left: auto; }
+.poly-fl-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; }
+.poly-fl-privacy { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.poly-fl-privacy-note { font-size: 0.8rem; color: var(--poly-muted); }
+.poly-fl-checklist { margin-top: 12px; }
+.poly-fl-chevron { display: inline-block; margin-left: 6px; transition: transform 0.2s var(--poly-ease); }
+.poly-fl-chevron-open { transform: rotate(90deg); }
+.poly-fl-chips { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; animation: poly-fade 0.2s var(--poly-ease); }
+.poly-fl-chip-wrap { display: inline-flex; align-items: stretch; }
+.poly-fl-chip { display: inline-flex; align-items: center; gap: 6px; }
+.poly-fl-chip-mark { font-size: 0.7rem; color: var(--poly-muted); }
+.poly-fl-chip-link { display: inline-flex; align-items: center; padding: 0 7px; border: 1px solid var(--poly-line); border-left: 0; color: var(--poly-muted); }
+.poly-fl-chip-link:hover { color: var(--poly-text); }
+.poly-fl-session { margin-bottom: 12px; }
+.poly-fl-signin { display: grid; gap: 10px; max-width: 360px; margin-top: 10px; }
+.poly-fl-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.poly-fl-form-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.poly-fl-keyless { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--poly-line); background: var(--poly-sunk); }
+.poly-fl-offer { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.86rem; }
+
+/* the key helper: Hermes's dialog, or the same content in a panel */
+.poly-fl-dialog-inner { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.poly-fl-dialog-head p { margin: 4px 0 0; }
+.poly-fl-dialog-title { margin: 0; font-size: 1rem; }
+.poly-fl-dialog-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; font-size: 0.86rem; }
+.poly-fl-dialog-body p { margin: 0; }
+.poly-fl-dialog-body .poly-section { margin-top: 4px; }
+.poly-fl-dialog-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.poly-fl-panel { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; padding: 14px 16px; border: 1px solid var(--poly-strong); background: var(--poly-card); animation: poly-rise 0.2s var(--poly-ease); }
+.poly-fl-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.poly-fl-help { line-height: 1.45; }
+.poly-fl-keys { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.poly-fl-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent); }
+.poly-fl-key-name { font-weight: 600; }
+.poly-fl-key-when { font-size: 0.78rem; }
+.poly-fl-key > .poly-button, .poly-fl-key > .poly-btn { margin-left: auto; }
+.poly-fl-key-error { flex-basis: 100%; margin: 0; font-size: 0.8rem; color: var(--poly-bad-text); overflow-wrap: anywhere; }
+.poly-fl-add { display: grid; gap: 10px; }
+.poly-fl-add .poly-fl-field input { width: 100%; }
+
+/* quota and usage */
+.poly-fl-outlook { margin: 0 0 4px; font-size: 0.88rem; font-weight: 600; }
+.poly-fl-outlook-warn { color: var(--poly-warn-text); }
+.poly-fl-pools { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+.poly-fl-pool { animation: poly-rise 0.3s var(--poly-ease) both; }
+.poly-fl-pool-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 6px; font-size: 0.88rem; }
+.poly-fl-pool-head .poly-badge { margin-left: auto; }
+.poly-fl-pool .poly-kv { gap: 3px; font-size: 0.8rem; }
+.poly-fl-plain-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.84rem; }
+.poly-fl-stats { display: flex; flex-wrap: wrap; gap: 12px 32px; }
+.poly-fl-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.poly-fl-share { display: flex; align-items: center; gap: 8px; min-width: 120px; }
+.poly-fl-share .poly-bar { flex: 1; }
+.poly-fl-usage-body .poly-table-wrap { margin-top: 12px; }
+
+/* the service; outside the view (the Overview, Hermes's Logs page) with its state on top */
+.poly-fl-service .poly-fl-state { margin-bottom: 10px; }
+.poly-fl-log { margin: 0; max-height: 240px; overflow: auto; padding: 8px 10px; font-family: var(--poly-mono); font-size: 0.74rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--poly-sunk); border: 1px solid var(--poly-line); }
