@@ -16,11 +16,17 @@ from test_router_live import fresh_live, traced, turns_in  # noqa: F401
 
 OLLAMA_CLOUD = "gpt-oss:120b-cloud"  # an Ollama model that runs elsewhere
 ASKED = dict(status_code=None, error_code="", message="", body={})  # how Hermes calls classify_api_error
-NO_FALLBACK = {"reason": "unknown", "retryable": False, "should_fallback": False}
+NO_FALLBACK = {"reason": "incomplete_response", "retryable": False, "should_fallback": False}
 
 
 def _verdict(error, model="local"):
     return polytropos_router.classify_api_error(error, model=model, **ASKED)
+
+
+@pytest.mark.parametrize("error", [ValueError("bad request"), TypeError("bad argument")])
+def test_a_local_validation_error_stays_local(error):
+    # Hermes moves an "unknown" ValueError or TypeError to its fallback whatever the verdict asks (_unclassified_local)
+    assert _verdict(error) == NO_FALLBACK
 
 
 def test_local_takes_only_models_on_this_machine(local, cloud, tmp_path):
@@ -56,7 +62,7 @@ def test_local_never_falls_back_to_the_cloud(local, cloud, problem):
         router(local, cloud, cfg, **kw).chat.completions.create(model="local", messages=turn(text))
     assert acted(cloud) == [] and classified(cloud) == []
     # not to Hermes's fallback providers either, which can be cloud ones
-    assert _verdict(caught.value) == {"reason": "unknown", "retryable": False, "should_fallback": False}
+    assert _verdict(caught.value) == NO_FALLBACK
     if problem == "window":
         # Hermes takes no window below FLOOR, so it would compress toward FLOOR in vain: the message ends the turn
         assert isinstance(caught.value, LocalOnly) and not caught.value.overflow

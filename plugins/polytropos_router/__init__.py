@@ -44,7 +44,9 @@ def classify_api_error(error, model=None, **_) -> dict | None:
     if isinstance(error, LocalOnly) and error.overflow:  # too big for every local window: a compressed one may fit
         return {"reason": "context_overflow", "should_compress": True, "should_fallback": False}
     if getattr(error, LOCAL_ONLY, False) or model == "local":
-        return {"reason": "unknown", "retryable": False, "should_fallback": False}
+        # Not "unknown": Hermes still falls back on an unknown ValueError or TypeError (turn_api_error.py,
+        # _unclassified_local). This reason has no recovery of its own, and Hermes words it as the default refusal.
+        return {"reason": "incomplete_response", "retryable": False, "should_fallback": False}
     if isinstance(error, UpstreamDown):
         return {"reason": "unknown", "retryable": False, "should_fallback": True}
     return None

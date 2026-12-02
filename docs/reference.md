@@ -276,6 +276,7 @@ What the router does not take out:
 - The tools of other memory providers and vault plugins, and memories that an earlier reply, its reasoning or a `session_search` result repeated.
 - Context compression writes the conversation as plain text for the model that summarizes it, with tool calls and their results in it, so a cloud model that summarizes can get memory tool calls and results, and the end of a recall block that a cut left without its start. The summary then stays in the session.
 - Hermes's background review, and auxiliary tasks with a provider of their own (`auxiliary.<task>.provider`), do not pass through the router when you point them at another provider, so they can carry recall blocks and tool results.
+- Fallback providers that you set with `hermes fallback`. When Hermes moves a turn to one of them, the turn no longer passes through the router, so it goes with its recall blocks and tool results.
 
 A local model whose window is too small for a request with recalled memory gets the request without it, the fewest blocks the oldest first, before the router passes the model over. The request hooks of [Request hooks for local models](#request-hooks-for-local-models) see the request with the memory, because Polymetis knows its session by the full text of the user messages, and their `fits` counts the memory. The steps then say `Recalled memory left out to fit the window`. A cloud model on a local upstream gets its memories stripped instead.
 
@@ -380,7 +381,7 @@ With `local` a request never goes to a cloud model. When no model on this machin
 - The memory guard or the fit check left every local model out: `no model on this machine can take this request now (<reasons>). Try again later, or pick another model.`
 - Every local model failed: the last model's error.
 
-For each of these the router tells Hermes, through its `classify_api_error`, not to move the turn to a fallback provider, which can be a cloud one, and apart from an overflow that Hermes can compress not to retry. With the other models Hermes's fallback works as before.
+For each of these the router tells Hermes, through its `classify_api_error`, not to move the turn to a fallback provider, which can be a cloud one, and apart from an overflow that Hermes can compress not to retry. With the other models Hermes's fallback works as before. Hermes moves some turns without asking the router: after answers that come back empty or unusable, it tries its fallback providers, when you set any with `hermes fallback`. Such a turn leaves the router, and its memory filter with it. To keep the turns of `local` on this machine, set no cloud model as a fallback provider.
 
 Hermes asks the provider for the window of each model (`get_model_context_length`). For `auto` and `cloud` the router reports the smallest window among the cloud models of all routes. For `local` it reports the largest local window, because a request that is too big for the others goes to that model. For a route it reports the smallest cloud window in the route's chain, or the largest local window when the chain has no cloud model. It never reports less than 64,000, which Hermes requires, so with only small local windows a long conversation on `local` ends each turn with the message above until you compress it.
 
