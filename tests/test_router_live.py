@@ -350,6 +350,18 @@ def test_the_plugin_headers_name_the_turn_and_never_leave_the_router(local, clou
     assert (record["session"], record["turn"], record["platform"]) == ("s1", "t1", "desktop")
 
 
+def test_a_long_hermes_turn_id_is_kept_whole(local, cloud, tmp_path):
+    sid = "local-" + "a" * 64  # a CLI or Desktop session; Hermes's turn id is <session>:<task>:<8 hex>
+    ids = [f"{sid}:{sid}:{tail}" for tail in ("1111aaaa", "2222bbbb")]  # 150 characters each
+    cloud.script(CLS, SIMPLE, CLS, SIMPLE)
+    rc = router(local, cloud, trace_path=tmp_path / "t.jsonl", profile="/p")
+    for i, tid in enumerate(ids):
+        rc.chat.completions.create(model="auto", messages=turn(f"hoi {i}"), extra_headers={
+            "X-Polytropos-Session": sid, "X-Polytropos-Turn": tid, "X-Polytropos-Platform": "cli"})
+    assert [r["turn"] for r in traced(tmp_path / "t.jsonl")] == ids  # Polymetis hashes the whole id
+    assert sorted(t["turn"] for t in turns_in(tmp_path / "live")) == ids  # two turns, two live files
+
+
 def test_a_channel_hint_follows_the_exact_platform(local, cloud, tmp_path):
     remember_turn(TurnInfo("other-chat", "telegram", "hoi", time.time(), "t-9"))
     cfg = config(local, cloud, channel_hints={"desktop": "complex"})
