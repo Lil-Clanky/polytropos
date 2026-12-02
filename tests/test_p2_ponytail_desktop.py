@@ -111,8 +111,8 @@ assert.ok(!ctx.asked.some((p) => p.startsWith("/ponytail")), "the band asks noth
 let view = await mount(band(ctx));
 assert.ok(ctx.asked.includes(path), "asked " + JSON.stringify(ctx.asked));
 assert.deepEqual(ctx.timers, [30000, 30000]);
-says(view.shown, "ponytail", "(the default)", "tokens in", "Tests: 12 passed", "Review", "Audit",
-     "A level picked here applies to every chat of this Hermes process until it restarts.");
+says(view.shown, "ponytail", "(the default, all chats)", "tokens in", "Tests: 12 passed", "Review", "Audit");
+assert.ok(!view.shown.includes("applies to every chat"), "no lasting note: the band stays one line");
 assert.deepEqual(view.clicks.filter((c) => c.props["aria-pressed"] === true).map((c) => c.label), ["full"]);
 assert.deepEqual(view.clicks.map((c) => c.label), ["off", "lite", "full", "ultra", "Review", "Audit"]);
 
@@ -151,12 +151,13 @@ async function shows(reply) {
 // A chat with ponytail's marker shows its own level, pressed, and no default.
 let v = await shows({ ...BAND, level: "ultra", tests: { state: "stale", passed: 3, failed: 0, time: 1 } });
 assert.deepEqual(v.clicks.filter((c) => c.props["aria-pressed"] === true).map((c) => c.label), ["ultra"]);
-assert.ok(!v.shown.includes("(the default)"), v.shown);
+assert.ok(!v.shown.includes("(the default"), v.shown);
+says(v.shown, "(all chats)");
 says(v.shown, "Tests: stale, code changed after the last run");
 
 // A chat not in the store yet: the level buttons, today's tokens, no tests.
 v = await shows({ ...BAND, session: null, level: null, tests: null });
-says(v.shown, "(the default)", "tokens in");
+says(v.shown, "(the default, all chats)", "tokens in");
 assert.ok(!v.shown.includes("Tests:"), v.shown);
 
 // No session store, a broken one, ponytail not installed.

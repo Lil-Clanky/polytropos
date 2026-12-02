@@ -158,7 +158,8 @@ minute, the card every 30 s, the projects every 2 minutes. `ponytail_local` save
 
 ## The Desktop band
 
-`POLY.composer` entry `ponytail-band` in `composer.top`. It reads its session with `SDK.useComposerSession()` (each
+`POLY.composer` entry `ponytail-band` in `composer.top`, `order: 5`: under the setup banner (`order: 0`) and above the
+route (`order: 10`). It reads its session with `SDK.useComposerSession()` (each
 composer, a tile's too, answers for its own chat), else the focused session, else none, and asks
 `/ponytail/band?session=<storedSessionId>` when shown and every 30 s while shown and the window is visible; nothing at
 register. The level buttons, Review and Audit send `/ponytail <level>`, `/ponytail-review` and `/ponytail-audit` with
@@ -166,7 +167,9 @@ register. The level buttons, Review and Audit send `/ponytail <level>`, `/ponyta
 notification says what to type. It shows nothing while ponytail is not installed, before the first answer, and on a
 404 or with no backend, which the status bar item reports. While ponytail is installed but turned off in the profile
 (`enabled: false`) it shows one line that says so and how to turn it on, without buttons that would do nothing.
-Callers open show as `N callers open` with a warning dot.
+Callers open show as `N callers open` with a warning dot. The band stays one line: the level group says "all chats",
+and after a level button sent its command, the status beside it adds that the level applies to every chat of this
+Hermes process until it restarts.
 
 ## Decisions
 

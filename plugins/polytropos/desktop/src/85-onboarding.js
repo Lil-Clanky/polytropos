@@ -101,4 +101,4 @@ function OnbBanner() {
     h("span", { style: ONB_STYLE.note }, "The checklist is under Setup in the Polytropos tab of Hermes's web dashboard."));
 }
 
-POLY.composer.push({ id: "onboarding", area: "composer.top", render: () => h(OnbBanner) });
+POLY.composer.push({ id: "onboarding", area: "composer.top", order: 0, render: () => h(OnbBanner) });

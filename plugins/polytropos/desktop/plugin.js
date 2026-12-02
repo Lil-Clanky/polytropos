@@ -2942,7 +2942,6 @@ const PtBandStyle = {
   levels: { display: "inline-flex", alignItems: "center", gap: 2 },
   fact: { display: "inline-flex", alignItems: "center", gap: 6, fontVariantNumeric: "tabular-nums" },
   end: { display: "inline-flex", gap: 4, marginLeft: "auto" },
-  note: { flexBasis: "100%", color: "var(--ui-text-tertiary)" },
 };
 
 POLY.setup.push((ctx) => {
@@ -3036,13 +3035,19 @@ function PtBandView() {
   const address = own ? own.sessionId || "new" : null;  // without the composer's own session: the active composer
   const marked = Boolean(d.level && d.level !== "none");
   const level = marked ? d.level : d.default;
-  const run = (text) => { const done = PtBandSend(address, text); setSent(done ? { key: key, text: done } : null); };
+  const run = (text) => {
+    const done = PtBandSend(address, text);
+    setSent(done ? { key: key, text: done, level: text.startsWith("/ponytail ") } : null);
+  };
   return h("div", { role: "group", "aria-label": "ponytail", style: PtBandStyle.band },
     h("span", { style: PtBandStyle.name }, "ponytail"),
     h("span", { role: "group", "aria-label": "ponytail's level in this chat", style: PtBandStyle.levels },
       PtBandLevels.map((lv) => h(SDK.Button, { key: lv, size: "xs", variant: lv === level ? "secondary" : "ghost",
         "aria-pressed": lv === level, onClick: () => run("/ponytail " + lv) }, lv)),
-      marked ? null : h("span", { style: { marginLeft: 4 } }, level ? "(the default)" : "(no level read)")),
+      // a level picked here is the Hermes process's, so the hint says so before a click, not on hover
+      h("span", { style: { marginLeft: 4 } }, marked ? "(all chats)" : level ? "(the default, all chats)" : "(no level read)")),
+    h("span", { role: "status" }, sent && sent.key === key ? "Sent " + sent.text + "."
+      + (sent.level ? " It applies to every chat of this Hermes process until it restarts." : "") : ""),
     d.problem ? h("span", null, "Could not read the session store: " + d.problem)
       : !d.found ? h("span", null, "No session store yet")
       : h("span", { style: PtBandStyle.fact },
@@ -3053,12 +3058,11 @@ function PtBandView() {
       PtBandCount(d.open) + (d.open === 1 ? " caller open" : " callers open")) : null,
     h("span", { style: PtBandStyle.end },
       h(SDK.Button, { size: "xs", variant: "outline", onClick: () => run("/ponytail-review") }, "Review"),
-      h(SDK.Button, { size: "xs", variant: "outline", onClick: () => run("/ponytail-audit") }, "Audit")),
-    h("span", { style: PtBandStyle.note }, "A level picked here applies to every chat of this Hermes process until it restarts.",
-      h("span", { role: "status" }, sent && sent.key === key ? " Sent " + sent.text + "." : "")));
+      h(SDK.Button, { size: "xs", variant: "outline", onClick: () => run("/ponytail-audit") }, "Audit")));
 }
 
-POLY.composer.push({ id: "ponytail-band", area: "composer.top", render: () => h(Guard, { fallback: null }, h(PtBandView)) });
+// composer.top stacks by order: the setup banner (0), this band (5), then the route (10)
+POLY.composer.push({ id: "ponytail-band", area: "composer.top", order: 5, render: () => h(Guard, { fallback: null }, h(PtBandView)) });
 
 // --- desktop/src/80-achievements.js
 
@@ -3465,7 +3469,7 @@ function OnbBanner() {
     h("span", { style: ONB_STYLE.note }, "The checklist is under Setup in the Polytropos tab of Hermes's web dashboard."));
 }
 
-POLY.composer.push({ id: "onboarding", area: "composer.top", render: () => h(OnbBanner) });
+POLY.composer.push({ id: "onboarding", area: "composer.top", order: 0, render: () => h(OnbBanner) });
 
 // --- desktop/src/90-plugin.js
 

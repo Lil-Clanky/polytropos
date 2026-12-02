@@ -744,5 +744,25 @@ waiting.unmount();
 quiet.unmount();
 off(ctx);
 
+// --- the ponytail band: what a level button does, said after the click, and the stack above the input
+const ptCtx = fakeCtx();
+plugin.register(ptCtx);
+assert.deepEqual(ptCtx.parts.filter((p) => p.area === "composer.top").sort((a, b) => (a.order || 0) - (b.order || 0))
+  .map((p) => p.id), ["onboarding", "ponytail-band", "route"]);
+API["/ponytail/band?session=s1"] = { installed: true, enabled: true, session: "s1", level: "none", default: "full",
+                                     tokens_today: { in: 1200, out: 300 }, tests: null, open: 0, found: true, problem: null };
+host.composer = { submit: () => true };
+composer.session = { sessionId: "rt-1", storedSessionId: "s1" };
+const pt = await mount(h(ptCtx.parts.find((p) => p.id === "ponytail-band").render)).flush();
+says(pt.text(), "ponytail", "(the default, all chats)");
+lacks(pt.text(), "applies to every chat");  // no lasting note: the band stays one line
+await pt.click("ultra");
+says(pt.text(), "Sent /ponytail ultra. It applies to every chat of this Hermes process until it restarts.");
+await pt.click("Review");
+says(pt.text(), "Sent /ponytail-review.");
+lacks(pt.text(), "applies to every chat");
+pt.unmount();
+off(ptCtx);
+
 console.log("desktop dk smoke ok");
 process.exit(0);  // a never-answering request of the loading states would keep node waiting
