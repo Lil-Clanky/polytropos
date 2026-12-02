@@ -160,6 +160,21 @@ Hermes's web dashboard, `hermes dashboard`, gets a tab **Polytropos** for the pr
 
 Hermes's Analytics page gets a card with the split between local and cloud, which Hermes itself cannot show because every turn runs on the model `auto`. The Skills page gets a card on Polymetis, and the header a status dot. The tab reads files and asks the services on this machine, and FreeLLMAPI's key stays in the dashboard's server. See [Dashboard](docs/reference.md#dashboard).
 
+<!-- p2-desktop -->
+## Hermes Desktop and the TUI
+
+Hermes's desktop app gets a Polytropos part of its own, which you turn on under Capabilities, Plugins.
+
+- **Live route.** While a turn runs, its route right above the input: the models passed over, the failed tries and the model that answers, local or cloud. Then one line with the model, the time and the tokens.
+- **Status bar.** The health and today's local share, with a menu that has the checks, the last route and the free quota pools with the least left.
+- **Page.** Now, Overview, Routing log, Models and FreeLLMAPI, with a button that opens the web dashboard's tab where it has more.
+- **Settings and commands.** The router's main switches in Settings, and four commands in the palette.
+- **Notifications.** When FreeLLMAPI goes down, a free quota pool runs low or the memory guard pauses local models.
+- **Chats.** Where each chat ran, in the chat list; the router's models marked local or cloud in the model menu; and a **Keep on this machine** button that keeps a chat on local models.
+
+`hermes polytropos install` also adds a card to Hermes's TUI with the last route, today's split and the lowest free quota pool, which `/polytropos-glance` opens. See [Hermes Desktop](docs/reference.md#hermes-desktop).
+<!-- end p2-desktop -->
+
 ## Memory
 
 `hermes polytropos install` asks whether to set up memory, and `hermes polytropos install --only memory` does it without that question. `--all-optional` never includes it, because it changes how the agent remembers. It needs the router 0.4.0 or later in the profile, the version that keeps stored memories from cloud models.
