@@ -140,7 +140,10 @@ def check_plugins(ctx: DoctorContext) -> list[CheckResult]:
                                            fix="hermes polytropos install --only ponytail", id=part, part=part))
             continue
         if key not in installed or not pinned:
-            if key[0] == "Lil-Clanky/polytropos":
+            folder = ctx.hermes_home / "plugins" / (key[1] or key[0]).rsplit("/", 1)[-1]
+            if folder.is_symlink() and folder.is_dir():  # a linked checkout: no record, on purpose
+                good.append(f"{folder.name} (linked)")
+            elif key[0] == "Lil-Clanky/polytropos":
                 results.append(CheckResult("fail", f"plugin {label} is not installed",
                                            "Install Polytropos again, as Install in its README says", id=part, part=part))
             else:

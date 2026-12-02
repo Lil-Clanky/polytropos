@@ -95,6 +95,20 @@ def test_plugins_match_records_by_source(ctx):
     assert [r.status for r in got] == ["fail"] * 3 and "not installed" in got[1].label
 
 
+def test_a_linked_plugin_checkout_is_no_failure(ctx, tmp_path):
+    ctx.pack = {"plugins": [{"repo": "Lil-Clanky/polytropos", "ref": "", "subdir": "plugins/polytropos"},
+                            {"repo": "owner/thing", "ref": SHA}]}
+    (ctx.hermes_home / "plugins" / "thing").mkdir(parents=True)  # a folder Hermes has no record of
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    try:
+        (ctx.hermes_home / "plugins" / "polytropos").symlink_to(checkout, target_is_directory=True)
+    except OSError:  # Windows without the right to make symlinks
+        pytest.skip("this machine cannot make symlinks")
+    assert [(r.status, r.label) for r in d.check_plugins(ctx)] == [
+        ("ok", "plugins: polytropos (linked)"), ("fail", "plugin owner/thing is not installed")]
+
+
 def test_ponytail_without_an_install_record_is_no_failure(ctx):
     pin = LOCK["plugins"]["ponytail"]
     ctx.pack = {"plugins": [{"repo": pin["repo"], "ref": pin["commit"], "name": "ponytail"}]}
