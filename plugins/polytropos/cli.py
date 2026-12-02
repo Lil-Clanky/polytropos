@@ -1401,7 +1401,7 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     p.add_argument("canary_command", choices=("run",))
     p.add_argument("--model", action="append", metavar="UPSTREAM/MODEL",  # p2-local-models [7]
                    help="test only this model, a local one too, whether a route holds it or not (repeatable)")
-    sub.add_parser("status", help="show FreeLLMAPI health, the guard verdict and the last router decision")
+    sub.add_parser("status", help="show FreeLLMAPI health, the guard verdict, Polymetis and the last router decision")
     p = sub.add_parser("uninstall", help="remove what Polytropos installed and restore the config")
     p.add_argument("--purge-data", action="store_true",
                    help="also delete FreeLLMAPI's database and keys after you type yes, or with --yes")
