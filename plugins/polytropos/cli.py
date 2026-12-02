@@ -615,7 +615,7 @@ def _ollama_next(p: programs.Program, fx: Effects) -> None:
     running [37]. Once Ollama is there, the next step is a local model in the routes."""
     found = programs.installed_version(p, fx.run)
     if found is None:
-        if not p.asset_url:  # macOS, where Polytropos installs it: the install said what went wrong
+        if not p.asset_url:  # on macOS, where Polytropos installs it, the install said what went wrong
             print("Polytropos installs Ollama on macOS only. Install it "
                   + (f"in PowerShell with: {programs.WINDOWS_OLLAMA}" if sys.platform == "win32"
                      else f"with: {programs.LINUX_OLLAMA}"))
