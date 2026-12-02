@@ -13,8 +13,9 @@ import pytest
 import yaml
 
 from fake_freellmapi import CLIENT, UNIFIED, FakeFreeLLMAPI
-from polytropos import board, freellm
+from polytropos import actions, board, freellm
 from polytropos import freellmapi_api as fl
+from test_cli_jobs import wait
 
 ROOT = Path(__file__).resolve().parent.parent
 NOW = time.time()
@@ -253,6 +254,7 @@ def test_add_to_status_works_when_freellmapi_is_down(tmp_home, monkeypatch):
     items = fl.freellmapi_attention(data)
     assert [i["id"] for i in items] == ["freellmapi.not_running", "freellmapi.update"]
     assert items[0]["fix"] == {"action": "freellmapi.start", "label": "Start FreeLLMAPI"}
+    assert items[1]["fix"]["action"] == "update.freellmapi"  # the attention panel's one-click Update
 
 
 def test_a_failed_check_leaves_the_rest_of_the_status(tmp_home, monkeypatch):
@@ -283,7 +285,7 @@ def test_attention_items_follow_the_contract(fake):
         assert set(item) == {"id", "part", "level", "title", "detail", "fix"} and item["part"] == "freellmapi"
         assert item["level"] in ("fail", "warn", "info")
         fix = item["fix"]
-        assert fix is None or set(fix) in ({"action", "label"}, {"command"})
+        assert fix is None or set(fix) in ({"action", "label"}, {"command"}, {"action", "label", "command"})
         assert "—" not in item["title"] + item["detail"]  # no em dashes in the tab's text
     assert "1,200 requests left, runs out in about 12 minutes" in items[1]["detail"]
     assert items[2]["fix"] == {"action": "router.make_default", "label": "Put the router back"}
@@ -551,6 +553,21 @@ def test_the_service_waits_while_a_polytropos_command_runs(tmp_home, monkeypatch
             assert busy.value.status == 409 and str(busy.value) == fl.BUSY
     assert started == []
     assert fl.run_action("freellmapi.start", tmp_home, {})["ok"] is True and started == [1]
+
+
+def test_a_freellmapi_stop_runs_as_a_job_and_fails_with_its_fix(tmp_home, monkeypatch):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    monkeypatch.setattr(fl.service, "kind", lambda: "managed")
+    monkeypatch.setattr(freellm.FreeLLM, "_stop", lambda self: None)
+    view = wait(home, actions.start("freellmapi.stop", {}, home)["job"])  # the POST is the confirmation
+    assert view["state"] == "done" and view["lines"] == ["FreeLLMAPI stopped. Cloud turns fail until it runs again."]
+
+    def stuck(self):
+        raise freellm.BuildError("the service did not stop; port 3001 still answers")
+    monkeypatch.setattr(freellm.FreeLLM, "_stop", stuck)
+    view = wait(home, actions.start("freellmapi.stop", {}, home)["job"])
+    assert view["state"] == "failed" and view["error"].startswith("FreeLLMAPI still runs. Stop it by hand: ")
 
 
 def test_repoint_changes_only_the_upstream_url(tmp_home, monkeypatch):

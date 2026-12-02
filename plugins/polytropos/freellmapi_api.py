@@ -583,7 +583,8 @@ def freellmapi_attention(status: dict) -> list[dict]:
     if h.get("update"):
         items.append(_item("freellmapi.update", "info", f"FreeLLMAPI {h['update']['pinned']} is available",
                            f"{h['update']['tag']} runs now. Update it; a failed update rolls back.",
-                           {"command": "hermes polytropos update freellmapi"}))
+                           {"action": "update.freellmapi", "label": "Update FreeLLMAPI",
+                            "command": "hermes polytropos update freellmapi"}))
     return items
 
 

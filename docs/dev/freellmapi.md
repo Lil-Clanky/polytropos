@@ -104,7 +104,7 @@ Health checks from the outside in and reports the first problem it finds, in the
  "fix": {"action": "freellmapi.connect", "label": "Connect"}}
 ```
 
-`fix` is `{"action", "label"}`, `{"command"}` or `null`. An item keeps its id while its cause stays.
+`fix` is `{"action", "label"}`, `{"command"}`, both (the command for a client without the action) or `null`. An item keeps its id while its cause stays.
 
 | `id` | `level` | When | `fix` |
 |---|---|---|---|
@@ -114,7 +114,7 @@ Health checks from the outside in and reports the first problem it finds, in the
 | `freellmapi.lan_access` | warn | The desktop app listens on the network | `null`: the detail says to turn LAN access off in FreeLLMAPI's settings |
 | `freellmapi.login_start` | warn | FreeLLMAPI does not start at sign-in on Windows | Store app: action `freellmapi.login_start`. `.exe`: `null`, the detail says how |
 | `freellmapi.privacy` | info | Providers that log prompts are on | action `freellmapi.privacy_default` |
-| `freellmapi.update` | info | The managed release is not the pinned one | command `hermes polytropos update freellmapi` |
+| `freellmapi.update` | info | The managed release is not the pinned one | action `update.freellmapi`, label `Update FreeLLMAPI`, with the command `hermes polytropos update freellmapi` |
 
 ## Actions
 
