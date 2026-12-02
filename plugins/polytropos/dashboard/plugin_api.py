@@ -267,3 +267,13 @@ def run_doctor():
         except OSError as error:
             raise HTTPException(status_code=500, detail=f"The doctor could not start: {type(error).__name__}")
     return {"running": True}
+
+
+# --- router WP: what the router does while a turn runs (docs/dev/live.md) ---
+live = importlib.import_module(_pkg.__name__ + ".live")
+
+
+@router.get("/live")
+def live_turns():
+    return live.turns(str(_home()))
+# --- end router WP ---
