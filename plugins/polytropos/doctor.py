@@ -507,7 +507,10 @@ def check_ponytail(ctx: DoctorContext) -> list[CheckResult]:
 
 
 def check_sleep(ctx: DoctorContext) -> list[CheckResult]:
-    if ctx.platform != "darwin" or not list((ctx.home / "Library" / "LaunchAgents").glob("ai.hermes.gateway*.plist")):
+    if ctx.platform != "darwin":  # p2-local-models: Windows and Linux [38]
+        from . import sleepcheck
+        return sleepcheck.check(ctx)
+    if not list((ctx.home / "Library" / "LaunchAgents").glob("ai.hermes.gateway*.plist")):
         return []
     out = ctx.run(["pmset", "-g"], capture_output=True, text=True, check=False).stdout or ""
     m = _SLEEP_LINE.search(out)

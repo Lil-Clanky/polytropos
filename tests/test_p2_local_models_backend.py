@@ -1,0 +1,386 @@
+"""The local models package's backend: the boards the Models view shows, the RAM advice, the router settings that add
+a local upstream, the guard's Windows limits as settings [137] and the sleep check on Windows and Linux [38]. No
+network: every runtime is a fake."""
+
+import io
+import json
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+from polytropos import board, localmodels as lm, settings, sleepcheck, state
+from polytropos._shared import canary, guard
+from polytropos_router.config import parse_config
+
+GB = 1024**3
+INFO = {"llama.block_count": 28, "llama.attention.head_count_kv": 8, "llama.embedding_length": 3072,
+        "llama.attention.head_count": 24}  # 114,688 bytes of context per token
+PER_TOKEN = 2 * 28 * 8 * 128 * 2
+
+
+def fake_ollama(models, loaded=(), version="0.40.16", caps=None):
+    def get(url, key=None, timeout=3.0):
+        if url.endswith("/api/version"):
+            return (200, {"version": version}) if version else (None, None)
+        if url.endswith("/api/tags"):
+            return 200, {"models": models}
+        if url.endswith("/api/ps"):
+            return 200, {"models": list(loaded)}
+        return None, None
+
+    def post(url, body, timeout=3.0):
+        return {"model_info": INFO, "capabilities": (caps or {}).get(body["model"], ["completion", "tools"])}
+    return get, post
+
+
+def router(routes=None, upstreams=None):
+    ups = upstreams or {"freellmapi": {"base_url": "http://127.0.0.1:3001/v1", "api_key_env": "FREELLMAPI_API_KEY"},
+                        "ollama": {"base_url": "http://127.0.0.1:11434/v1", "local": True, "runtime": "ollama",
+                                   "context_window": 32768}}
+    return parse_config({"upstreams": ups, "routes": routes or {"simple": ["ollama/llama3.2:3b", "freellmapi/auto"],
+                                                                "complex": ["freellmapi/auto"]}})
+
+
+def board_of(cfg, models, **kw):
+    get, post = fake_ollama(models, **{k: v for k, v in kw.items() if k in ("loaded", "version", "caps")})
+    return lm.local_board(cfg, get=get, post=post, memory=lambda: {"total": 16 * GB, "available": 9 * GB},
+                          server=kw.get("server", lambda: None), matrix=kw.get("matrix", lambda: None),
+                          results=kw.get("results", dict), which=lambda tool: None, platform="linux")
+
+
+def test_local_root_takes_a_loopback_http_address_only():
+    assert lm.local_root("http://127.0.0.1:11434/v1/") == "http://127.0.0.1:11434"
+    assert lm.local_root("http://localhost") == "http://localhost:11434"
+    assert lm.local_root("http://[::1]:8080") == "http://[::1]:8080"
+    for bad in ("https://127.0.0.1:11434", "http://10.0.0.2:11434", "http://user:pw@127.0.0.1:11434",
+                "http://127.0.0.1:11434/api", "http://127.0.0.1:11434/?k=v", "http://127.0.0.1:99999", "ollama"):
+        assert lm.local_root(bad) is None, bad
+
+
+def test_model_and_slot_names_refuse_options_and_paths():
+    assert lm.model_name("qwen3:8b") and lm.model_name("hf.co/user/repo:Q4_K_M")
+    assert not lm.model_name("-rf") and not lm.model_name("../x") and not lm.model_name("a b")
+    assert lm.slot_name("ollama/qwen3:8b") and not lm.slot_name("--model") and not lm.slot_name("ollama")
+
+
+def test_advice_says_will_not_fit_tight_or_fits():
+    no = lm.advice(14 * GB, None, total=16 * GB, available=12 * GB)
+    assert no["verdict"] == "no" and "will not fit" in no["text"] and "after the download" in no["text"]
+    tight = lm.advice(5 * GB, 3 * GB, total=16 * GB, available=12 * GB, loaded=6 * GB)
+    assert tight["verdict"] == "tight" and "unloaded" in tight["text"]
+    swap = lm.advice(5 * GB, 3 * GB, total=32 * GB, available=6 * GB)
+    assert swap["verdict"] == "tight" and "memory guard" in swap["text"]
+    fits = lm.advice(5 * GB, 3 * GB, total=32 * GB, available=20 * GB)
+    assert fits["verdict"] == "fits" and fits["need"] == 8 * GB and "with its context" in fits["text"]
+    assert lm.advice(None, None, total=16 * GB, available=None)["verdict"] == "unknown"
+
+
+def test_advice_on_windows_counts_the_guards_limit():
+    limits = guard.Limits(load_warning_pct=80, load_critical_pct=90)
+    found = lm.advice(4 * GB, 2 * GB, total=32 * GB, available=10 * GB, platform="win32", limits=limits)
+    assert found["verdict"] == "tight" and "from 80%" in found["text"] and "This machine" in found["text"]
+
+
+def test_max_window_is_the_largest_preset_that_fits():
+    assert lm.max_window(5 * GB, PER_TOKEN, 16 * GB) == 65536
+    assert lm.max_window(11 * GB, PER_TOKEN, 16 * GB) == 8192
+    assert lm.max_window(12 * GB, PER_TOKEN, 16 * GB) is None
+    assert lm.max_window(None, PER_TOKEN, 16 * GB) is None
+
+
+def test_local_board_lists_models_with_fit_tools_routes_and_runtime():
+    models = [{"name": "llama3.2:3b", "size": 2 * GB, "details": {"parameter_size": "3.2B", "family": "llama"}},
+              {"name": "nomic-embed-text:latest", "size": 274 * 1024**2},
+              {"name": "qwen3:8b", "size": 5 * GB}, {"name": "gpt-oss:120b-cloud"}]
+    tested = {"ollama/qwen3:8b": "fail"}
+    matrix = canary.Matrix([canary.Cell("0.40.16", "llama3.2:3b", c, "pass") for c in canary.TOOL_CHECKS])
+    found = board_of(router(), models, loaded=[{"name": "llama3.2:3b", "size": 2 * GB}], matrix=lambda: matrix,
+                     results=lambda: tested, caps={"nomic-embed-text:latest": ["embedding"]})
+    runtime = found["runtimes"][0]
+    assert runtime == {"kind": "ollama", "upstream": "ollama", "url": "http://127.0.0.1:11434", "running": True,
+                       "version": "0.40.16", "window": 32768, "loaded": ["llama3.2:3b"], "installed": True}
+    rows = {r["name"]: r for r in found["models"]}
+    llama = rows["llama3.2:3b"]
+    assert (llama["slot"], llama["routes"], llama["loaded"], llama["kv"]) == (
+        "ollama/llama3.2:3b", ["simple #1"], True, PER_TOKEN * 32768)
+    assert (llama["tools"], llama["tools_source"], llama["fits"]) == ("pass", "matrix", True)
+    assert (rows["qwen3:8b"]["tools"], rows["qwen3:8b"]["tools_source"]) == ("fail", "here")
+    assert rows["nomic-embed-text:latest"]["embedding"] and rows["nomic-embed-text:latest"]["slot"] == "ollama/nomic-embed-text"
+    assert rows["gpt-oss:120b-cloud"]["cloud"] and rows["gpt-oss:120b-cloud"]["tools_source"] == "not in matrix"
+    assert found["problems"] == [] and found["ram"]["total"] == 16 * GB
+    assert lm.best(found["models"])["name"] == "llama3.2:3b"  # tools pass beats a failed larger one
+
+
+def test_local_board_without_a_matrix_or_an_ollama_upstream():
+    cloud_only = parse_config({})
+    found = board_of(cloud_only, [{"name": "qwen3:8b", "size": 5 * GB}])
+    runtime, row = found["runtimes"][0], found["models"][0]
+    assert runtime["upstream"] is None and runtime["running"] and row["slot"] is None and row["kv"] is None
+    assert row["tools_source"] == "no matrix" and row["fits"] is None
+    down = board_of(cloud_only, [], version=None)
+    assert down["runtimes"][0]["running"] is False and down["models"] == []
+    assert down["runtimes"][0]["installed"] is False and down["install"]
+
+
+def test_a_local_slot_with_window_0_is_a_problem_with_a_fix():
+    ups = {"freellmapi": {"base_url": "http://127.0.0.1:3001/v1", "api_key_env": "FREELLMAPI_API_KEY"},
+           "ollama": {"base_url": "http://127.0.0.1:11434/v1", "local": True, "runtime": "ollama"}}
+    assert lm.window_zero(router(upstreams=ups)) == [{"upstream": "ollama", "slots": ["ollama/llama3.2:3b"],
+                                                       "window": 32768}]
+    assert lm.window_zero(router()) == []
+
+
+def test_hermes_llamacpp_server_shows_its_models_and_never_its_key():
+    asked = []
+
+    def get(url, key=None, timeout=3.0):
+        asked.append((url, key))
+        if url.endswith("/models"):
+            return 200, {"data": [{"id": "qwen3-4b", "status": {"value": "loaded"}},
+                                  {"id": "gemma-3-1b", "status": {"value": "unloaded"}}]}
+        return 200, {"default_generation_settings": {"n_ctx": 16384}}
+    found = lm.hermes_server(managed=lambda: ("http://127.0.0.1:18434", "sk-runtime-secret"), get=get)
+    assert found == {"url": "http://127.0.0.1:18434", "answers": True, "models": [
+        {"id": "qwen3-4b", "state": "loaded", "window": 16384}, {"id": "gemma-3-1b", "state": "unloaded"}]}
+    assert asked[1][0] == "http://127.0.0.1:18434/props?model=qwen3-4b&autoload=false"
+    assert all(key == "sk-runtime-secret" for _, key in asked)  # the key goes in requests only
+    found_board = board_of(router(), [], server=lambda: found)
+    assert "sk-runtime-secret" not in json.dumps(found_board)
+    llama = found_board["runtimes"][1]
+    assert (llama["kind"], llama["upstream"], llama["loaded"]) == ("llamacpp", None, ["qwen3-4b"])
+    assert [r["name"] for r in found_board["models"] if r["runtime"] == "llamacpp"] == ["qwen3-4b", "gemma-3-1b"]
+    assert lm.hermes_server(managed=lambda: None) is None
+
+
+CATALOG = {"data": [
+    {"id": "auto", "name": "Auto (router picks the best available model)", "context_window": 128000, "available": True},
+    {"id": "fusion", "name": "Fusion (panel)", "context_window": 128000, "available": True},
+    {"id": "claude-sonnet-4-5", "name": "Sonnet slot (auto-routed to a free model)", "available": True},
+    {"id": "auto:mine", "name": "Auto: Mine (named fallback chain)", "available": False, "unavailable_reason": "no_models"},
+    {"id": "gemini-2.5-flash", "name": "Gemini 2.5 Flash", "owned_by": "google", "context_window": 1048576,
+     "available": True, "execution_status": "ready", "supported_parameters": ["tools", "temperature"]},
+    {"id": "llama-3.1-8b", "name": "Llama 3.1 8B", "context_window": 8192, "available": True,
+     "execution_status": "exhausted", "supported_parameters": ["temperature"]},
+    {"id": "deepseek-r1", "available": False, "unavailable_reason": "no_key", "execution_status": "needsKey"}]}
+
+
+def test_cloud_board_keeps_freellmapis_details_and_shows_usable_models():
+    cfg = router(routes={"simple": ["freellmapi/llama-3.1-8b"], "complex": ["freellmapi/auto:smart"]})
+    found = lm.cloud_board(cfg, "k", get=lambda url, key, timeout: (200, CATALOG),
+                           results=lambda: {"freellmapi/gemini-2.5-flash": "pass"})
+    ids = [m["id"] for m in found["models"]]
+    assert ids == ["auto", "auto:fast", "auto:smart", "fusion", "claude-sonnet-4-5", "gemini-2.5-flash", "llama-3.1-8b"]
+    rows = {m["id"]: m for m in found["models"]}
+    gemini = rows["gemini-2.5-flash"]
+    assert {k: gemini[k] for k in ("kind", "status", "ready", "window", "small", "tools", "tested", "owner", "routes",
+                                   "name")} == {"kind": "model", "status": "ready", "ready": True, "window": 1048576,
+                                                "small": False, "tools": True, "tested": "pass", "owner": "google",
+                                                "routes": [], "name": "Gemini 2.5 Flash"}
+    assert rows["llama-3.1-8b"]["small"] and not rows["llama-3.1-8b"]["ready"] and rows["llama-3.1-8b"]["routes"]
+    assert rows["auto:smart"]["kind"] == "router" and rows["auto:smart"]["routes"] == ["complex #1"]
+    assert rows["claude-sonnet-4-5"]["kind"] == "alias"
+    assert found["counts"] == {"ready": 1, "exhausted": 1, "needsKey": 1} and found["total"] == 9
+    everything = lm.cloud_board(cfg, "k", everything=True, get=lambda url, key, timeout: (200, CATALOG),
+                                results=dict)
+    assert {"deepseek-r1", "auto:mine"} <= {m["id"] for m in everything["models"]}
+    refused = lm.cloud_board(cfg, None, get=lambda url, key, timeout: (401, None))
+    assert refused == {"available": False, "reason": "No FREELLMAPI_API_KEY in this profile", "models": [],
+                       "counts": {}, "total": 0}
+
+
+def test_plan_writes_the_defaults_out_and_puts_the_model_first():
+    entry = {"base_url": "http://127.0.0.1:11434/v1", "local": True, "runtime": "ollama", "context_window": 32768}
+    section = lm.plan({}, name="ollama", entry=entry, slot="ollama/qwen3:8b", freellmapi="http://127.0.0.1:3001")
+    assert section == {"upstreams": {"freellmapi": {"base_url": "http://127.0.0.1:3001/v1",
+                                                    "api_key_env": "FREELLMAPI_API_KEY"}, "ollama": entry},
+                       "routes": {"simple": ["ollama/qwen3:8b", "freellmapi/auto:fast"],
+                                  "complex": ["freellmapi/auto:smart"]},
+                       "classifier": "freellmapi/auto:fast"}
+    lm.check(section)  # the router takes it
+    again = lm.plan(section, name="ollama", entry={**entry, "context_window": 8192}, slot="ollama/qwen3:8b",
+                    freellmapi="x")
+    assert again["routes"]["simple"] == ["ollama/qwen3:8b", "freellmapi/auto:fast"]
+    assert again["upstreams"]["ollama"]["context_window"] == 8192 and again["upstreams"]["freellmapi"]["base_url"] == \
+        "http://127.0.0.1:3001/v1"
+    keyed = {"upstreams": {"ollama": {"base_url": "https://x/v1", "api_key_env": "OTHER"}}, "routes": {}}
+    with pytest.raises(lm.Refused, match="something else"):
+        lm.plan(keyed, name="ollama", entry=entry, slot=None, freellmapi="x")
+    with pytest.raises(lm.Refused, match="would refuse"):
+        lm.check({"upstreams": {"ollama": entry}, "routes": {"simple": ["nowhere/x"]}})
+
+
+@pytest.fixture
+def hermes_config(tmp_home, monkeypatch):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    (home / "config.yaml").write_text(yaml.safe_dump({"model": {"provider": "custom"}}))
+    hc = type(__import__("sys"))("hermes_cli.config")
+    hc.load_config = lambda: yaml.safe_load((home / "config.yaml").read_text())
+    hc.save_config = lambda config: (home / "config.yaml").write_text(yaml.safe_dump(config))
+    monkeypatch.setitem(__import__("sys").modules, "hermes_cli", type(__import__("sys"))("hermes_cli"))
+    monkeypatch.setitem(__import__("sys").modules, "hermes_cli.config", hc)
+    return home
+
+
+def test_save_router_writes_config_and_records_it_for_uninstall(hermes_config):
+    entry = {"base_url": "http://127.0.0.1:11434/v1", "local": True, "runtime": "ollama", "context_window": 32768}
+    section = lm.plan({}, name="ollama", entry=entry, slot=None, freellmapi="http://127.0.0.1:3001")
+    assert lm.save_router(hermes_config, section) == ["upstreams", "routes", "classifier"]
+    written = yaml.safe_load((hermes_config / "config.yaml").read_text())
+    assert written["plugins"]["entries"]["polytropos-router"]["upstreams"]["ollama"] == entry
+    assert written["model"] == {"provider": "custom"}
+    recorded = state.load_state().profiles[str(hermes_config)]["config_changes"]
+    assert [(c["key"].rsplit(".", 1)[1], c["old"]) for c in recorded] == [
+        ("upstreams", None), ("routes", None), ("classifier", None)]
+    assert lm.save_router(hermes_config, section) == []  # nothing new to write
+    with state.lock(), pytest.raises(lm.Refused, match="another command"):
+        lm.save_router(hermes_config, {**section, "classifier": None})
+
+
+def test_registry_size_reads_the_manifest_and_skips_other_registries():
+    asked = []
+
+    def fetch(url):
+        asked.append(url)
+        return {"layers": [{"mediaType": "application/vnd.ollama.image.model", "size": 5_000_000_000},
+                           {"mediaType": "application/vnd.ollama.image.template", "size": 1_000}]}
+    assert lm.registry_size("qwen3:8b", fetch=fetch) == 5_000_001_000
+    assert lm.registry_size("someone/model", fetch=fetch) == 5_000_001_000
+    assert asked == ["https://registry.ollama.ai/v2/library/qwen3/manifests/8b",
+                     "https://registry.ollama.ai/v2/someone/model/manifests/latest"]
+    assert lm.registry_size("hf.co/user/repo:Q4", fetch=fetch) is None
+    assert lm.registry_size("qwen3:8b", fetch=lambda url: (_ for _ in ()).throw(OSError("offline"))) is None
+
+
+class Streamed(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_pull_says_stages_and_tenths_and_stops_on_ollamas_error():
+    lines = [{"status": "pulling manifest"}] + [
+        {"status": "pulling 6a0746a1ec1a", "digest": "sha256:x", "total": 4 * GB, "completed": c * GB // 2}
+        for c in range(9)] + [{"status": "verifying sha256 digest"}, {"status": "success"}]
+    said = []
+    lm.pull("http://127.0.0.1:11434", "qwen3:8b", said.append,
+            open_=lambda request, timeout: Streamed(b"\n".join(json.dumps(x).encode() for x in lines)))
+    assert said[0] == "Reading the model's manifest" and said[-1] == "Downloaded"
+    assert [s for s in said if s.startswith("Downloading")] == [
+        f"Downloading: {p}% of 4.0 GB" for p in (0, 10, 20, 30, 50, 60, 70, 80, 100)]
+    with pytest.raises(RuntimeError, match="file does not exist"):
+        lm.pull("http://x", "nope", said.append,
+                open_=lambda request, timeout: Streamed(b'{"error": "pull model manifest: file does not exist"}'))
+
+
+def test_delete_tells_a_missing_model():
+    import urllib.error
+
+    def missing(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 404, "not found", {}, None)
+    assert lm.delete("http://127.0.0.1:11434", "nope", open_=missing) is False
+    assert lm.delete("http://127.0.0.1:11434", "qwen3:8b", open_=lambda request, timeout: Streamed(b"")) is True
+
+
+def test_machine_reports_ram_the_guard_hermes_and_the_last_sleep_check(tmp_home):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    board.save_doctor(home, [{"id": "sleep", "status": "warn", "label": "Windows sleeps after 30 minutes",
+                              "fix": "powercfg /change standby-timeout-ac 0"}])
+    found = lm.machine(home, platform="win32", memory=lambda: {"total": 16 * GB, "available": 4 * GB},
+                       signals=lambda: guard.Signals("normal", None, 50 * GB),
+                       hermes=lambda h: {"pressure": "ok"}, which=lambda tool: None)
+    assert found["load_pct"] == 75 and found["guard"]["limits"] == {"warning_pct": 90, "critical_pct": 95}
+    assert found["guard"]["allowed"] and found["hermes"] == {"pressure": "ok"} and found["sleep"]["status"] == "warn"
+    assert found["awake"] == {"works": True, "needs": None}
+    linux = lm.machine(home, platform="linux", memory=lambda: {"total": None, "available": None},
+                       signals=lambda: guard.Signals("unknown", None, None), hermes=lambda h: None,
+                       which=lambda tool: None)
+    assert linux["guard"]["limits"] is None and linux["awake"] == {"works": False, "needs": "systemd-inhibit"}
+
+
+# --- the guard's Windows limits as settings [137]
+
+def test_configured_limits_follow_the_profiles_settings(tmp_home):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    own = {"plugins": {"entries": {"polytropos": {"settings": {"guard_load_warning_pct": 85,
+                                                               "guard_load_critical_pct": 97}}}}}
+    (home / "config.yaml").write_text(yaml.safe_dump(own))
+    assert (guard.configured_limits(home).load_warning_pct, guard.configured_limits(home).load_critical_pct) == (85, 97)
+    signals = guard.read_signals(platform="win32", memory_status=lambda: (86, 16 * GB), disk_path=tmp_home)
+    assert signals.pressure == "warning"  # 86% is past the profile's 85%, not the default 90%
+    own["plugins"]["entries"]["polytropos"]["settings"]["guard_load_warning_pct"] = 98  # not below critical
+    (home / "config.yaml").write_text(yaml.safe_dump(own))
+    import os
+    os.utime(home / "config.yaml", ns=(1, 10**18))
+    assert guard.configured_limits(home) == guard.Limits()
+    assert guard.configured_limits(tmp_home / "nowhere") == guard.Limits()
+
+
+def test_settings_show_and_check_the_guard_limits():
+    view = settings.view({}, models=[], polymetis_skills=[], polymetis_installed=False, memory_provider=None)
+    assert view["polytropos"]["limits"] == {"guard_load_warning_pct": 90, "guard_load_critical_pct": 95}
+    assert view["polytropos"]["values"] == {"guard_hook": True, "awake": True}
+    key = settings.POLYTROPOS + ".guard_load_warning_pct"
+    assert settings.changes("polytropos", {}, {"guard_load_warning_pct": 80}) == [(key, None, 80)]
+    for bad in ({"guard_load_warning_pct": 96}, {"guard_load_critical_pct": 100}, {"guard_load_warning_pct": True},
+                {"guard_load_warning_pct": 40}):
+        with pytest.raises(settings.Invalid):
+            settings.changes("polytropos", {}, bad)
+    assert settings.changes("polytropos", {}, {"awake": False, "guard_load_critical_pct": 98}) == [
+        (settings.POLYTROPOS + ".awake", None, False), (settings.POLYTROPOS + ".guard_load_critical_pct", None, 98)]
+
+
+# --- the sleep check on Windows and Linux [38]
+
+POWERCFG = """Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+  Subgroup GUID: 238c9fa8-0aad-41ed-83f4-97be242c8f20  (Sleep)
+    Power Setting GUID: 29f6c1db-86da-48c5-9fdb-f2b67b1f44da  (Sleep after)
+      Minimum Possible Setting: 0x00000000
+      Maximum Possible Setting: 0xffffffff
+      Possible Settings increment: 0x00000001
+      Possible Settings units: Seconds
+    Current AC Power Setting Index: 0x{ac:08x}
+    Current DC Power Setting Index: 0x00000384
+"""
+
+
+def ctx_for(tmp_path, platform, answers):
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return SimpleNamespace(stdout=answers.get(argv[0], ""))
+    return SimpleNamespace(platform=platform, hermes_home=tmp_path / ".hermes", home=tmp_path, run=run), calls
+
+
+def test_windows_sleep_check_reads_powercfg_when_the_gateway_runs_in_the_background(tmp_path):
+    ctx, calls = ctx_for(tmp_path, "win32", {"powercfg": POWERCFG.format(ac=1800)})
+    assert sleepcheck.check(ctx) == [] and calls == []  # no gateway service: nothing to keep awake
+    (tmp_path / ".hermes" / "gateway-service").mkdir(parents=True)
+    (tmp_path / ".hermes" / "gateway-service" / "Hermes_Gateway.cmd").write_text("")
+    [warn] = sleepcheck.check(ctx)
+    assert (warn.status, warn.fix) == ("warn", "powercfg /change standby-timeout-ac 0") and "30 minutes" in warn.label
+    ctx, _ = ctx_for(tmp_path, "win32", {"powercfg": POWERCFG.format(ac=0)})
+    [ok] = sleepcheck.check(ctx)
+    assert ok.status == "ok" and "15 minutes" in ok.detail
+    ctx, _ = ctx_for(tmp_path, "win32", {"powercfg": "Zugriff verweigert"})
+    assert sleepcheck.check(ctx)[0].status == "info"
+
+
+def test_linux_sleep_check(tmp_path):
+    unit = tmp_path / ".config" / "systemd" / "user"
+    unit.mkdir(parents=True)
+    (unit / "hermes-gateway.service").write_text("")
+    masked = "masked\nmasked\nmasked\nmasked\n"
+    assert sleepcheck.check(ctx_for(tmp_path, "linux", {"systemctl": masked})[0])[0].status == "ok"
+    [gnome] = sleepcheck.check(ctx_for(tmp_path, "linux", {"systemctl": "static\n", "gsettings": "'suspend'\n"})[0])
+    assert gnome.status == "warn" and gnome.fix.startswith("gsettings set")
+    [logind] = sleepcheck.check(ctx_for(tmp_path, "linux", {"busctl": 's "suspend"\n'})[0])
+    assert logind.status == "warn" and logind.fix == sleepcheck.MASK
+    assert sleepcheck.check(ctx_for(tmp_path, "linux", {"busctl": 's "ignore"\n'})[0])[0].status == "ok"
+    assert sleepcheck.check(ctx_for(tmp_path, "darwin", {})[0]) == []

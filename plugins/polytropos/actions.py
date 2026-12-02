@@ -268,10 +268,33 @@ def _clear_traces(args: dict, job: jobs.Job) -> dict:
     return found
 
 
+def _canary(args: dict, job: jobs.Job) -> dict:
+    """p2-local-models [7]: with a model, only that one is tested, a local one too, in a route or not."""
+    from . import localmodels
+    argv = ["canary", "run"] + (["--model", args["model"]] if args.get("model") else [])
+    try:
+        return _cli(*argv)(args, job)
+    finally:
+        localmodels.forget(job.home)
+
+
+def _slot(value: str) -> bool:
+    from .localmodels import slot_name
+    return slot_name(value)
+
+
+class _Slot:  # an upstream/model label; check_args asks `in`, and a refusal names the description
+    def __contains__(self, value) -> bool:
+        return isinstance(value, str) and _slot(value)
+
+    def __iter__(self):
+        return iter(("a model as upstream/model, such as ollama/qwen3:8b",))
+
+
 action("canary.run", "Test the cloud models", "stack-canary",
-       "This sends a few test requests to each cloud model in the routes, which uses some of their free quota.",
-       available=lambda home: None if shutil.which("canary") else "stack-canary is not installed",
-       command=("canary", "run"), alone=True)(_cli("canary", "run"))
+       "This sends a few test requests to each model it tests. A cloud model spends some of its free quota on them.",
+       args={"model": _Slot()}, available=lambda home: None if shutil.which("canary") else "stack-canary is not installed",
+       command=("canary", "run"), alone=True)(_canary)
 
 
 @action("doctor.run", "Run the doctor", "polytropos", command=("doctor",))
