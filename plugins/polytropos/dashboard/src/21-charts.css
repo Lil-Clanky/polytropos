@@ -1,5 +1,6 @@
 /* numbers: a Stat counts up in CSS. --poly-n animates from 0 to --poly-to; counters draw it in groups of three
-   (--poly-m millions, --poly-t thousands within them, --poly-u units), since counter() knows no thousands commas.
+   (--poly-m millions, --poly-t thousands within them, --poly-u units), since counter() knows no thousands separators;
+   --poly-sep is the locale's, as a string.
    A registered integer rounds, ties up, so n / 1000 - 0.5 is the whole thousands. */
 @property --poly-n { syntax: "<integer>"; inherits: false; initial-value: 0; }
 @property --poly-k { syntax: "<integer>"; inherits: false; initial-value: 0; }
@@ -23,8 +24,8 @@
   animation: poly-count 0.9s var(--poly-ease);
 }
 .poly-count-1::after { content: counter(poly-n); }
-.poly-count-2::after { content: counter(poly-k) "," counter(poly-u, poly-pad3); }
-.poly-count-3::after { content: counter(poly-m) "," counter(poly-t, poly-pad3) "," counter(poly-u, poly-pad3); }
+.poly-count-2::after { content: counter(poly-k) var(--poly-sep, ",") counter(poly-u, poly-pad3); }
+.poly-count-3::after { content: counter(poly-m) var(--poly-sep, ",") counter(poly-t, poly-pad3) var(--poly-sep, ",") counter(poly-u, poly-pad3); }
 .poly-spark { width: 64px; height: 18px; align-self: center; fill: none; stroke: var(--poly-strong); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
 .poly-spark polyline { stroke-dasharray: 1; stroke-dashoffset: 0; animation: poly-trace 0.9s var(--poly-ease); }
 

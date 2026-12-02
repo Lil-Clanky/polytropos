@@ -409,7 +409,7 @@ function load(options) {
     console: console, URL: URL, URLSearchParams: URLSearchParams,
     setTimeout: function () { return 0; }, clearTimeout: function () {}, setInterval: function () { return 0; }, clearInterval: function () {},
     location: location, history: history, navigation: navigation, navigator: {}, isSecureContext: false,
-    document: { hidden: false, addEventListener: function () {}, removeEventListener: function () {},
+    document: { hidden: false, documentElement: { lang: "en" }, addEventListener: function () {}, removeEventListener: function () {},
       createRange: function () { return { selectNodeContents: function () {} }; } },
     getSelection: function () { return { removeAllRanges: function () {}, addRange: function () {} }; },
     CSS: { registerProperty: function () {} },
@@ -827,6 +827,91 @@ async function draftsSurviveAProfileSwitch() {
   ok("settings drafts across a switch of profile");
 }
 
+/** The FreeLLMAPI tile says the server's health state, as the attention list does: info stays ok. Without a state (its
+    check failed) it says whether FreeLLMAPI answers. */
+async function freellmapiTile() {
+  const cases = [
+    [{ state: "no_key", level: "fail", title: "Connect FreeLLMAPI to this profile" }, "bad", "Connect FreeLLMAPI to this profile"],
+    [{ state: "providers_limited", level: "warn", title: "Every FreeLLMAPI provider is rate limited" }, "warn", "Every FreeLLMAPI provider is rate limited"],
+    [{ state: "client_profile_key", level: "info", title: "Quota needs FreeLLMAPI's unified key" }, "ok", "Quota needs FreeLLMAPI's unified key"],
+    [{ state: "healthy", level: "ok", title: "FreeLLMAPI is healthy" }, "ok", "Healthy · 3 providers ready"],
+    [null, "ok", "Healthy · 3 providers ready"],
+  ];
+  for (const c of cases) {
+    const label = "health " + (c[0] ? c[0].state : "null");
+    const status = function () { const s = fixtures()["GET /status"](); s.freellmapi.health = c[0]; return s; };
+    const env = load({ routes: { "GET /status": status } });
+    const root = env.root();
+    const tree = await root.settle([env.h(env.registered.page)]);
+    clean(root, tree, label);
+    const tile = findOne(tree, function (n) { return hasClass("poly-tile")(n) && textOf(n).indexOf("FreeLLMAPI") === 0; }, "the FreeLLMAPI tile");
+    assert(hasClass("poly-tile-" + c[1])(tile), label + ": the tile is " + c[1]);
+    assert(textOf(tile).indexOf(c[2]) >= 0, label + ": the tile says " + c[2]);
+  }
+  ok("the FreeLLMAPI tile follows the server's health state");
+}
+
+/** A doctor run takes the server's verdict: a failure shows its reason and the run's output, and a run that saved is
+    a success even when the server's clock is behind the browser's. */
+async function doctorRun() {
+  const failed = "The doctor stopped before it saved results (exit code 1)";
+  const cases = [
+    [{ exit_code: 1, error: failed, lines: ["$ hermes polytropos doctor --yes", "Traceback (most recent call last):", failed] }, "The doctor stopped early"],
+    [{ exit_code: 0, error: null, lines: ["$ hermes polytropos doctor --yes"] }, "Doctor finished"],
+  ];
+  for (const c of cases) {
+    const last = fixtures()["GET /status"]().doctor;  // saved an hour ago by the server's clock
+    const env = load({ routes: { "POST /doctor": { running: true, job: "d1" }, "GET /doctor": Object.assign({ running: false, job: "d1", last: last }, c[0]) } });
+    const root = env.root(), roots = [env.h(env.registered.page)];
+    let tree = await root.settle(roots);
+    click(findOne(tree, button("Run doctor"), "Run doctor"));
+    tree = await root.settle(roots);
+    clean(root, tree, c[1]);
+    const text = textOf(tree);
+    assert(text.indexOf(c[1]) >= 0, c[1] + ": the toast says so");
+    const output = findAll(tree, function (n) { return n.tag === "details" && textOf(n).indexOf("Show the output") === 0; });
+    if (c[0].error) {
+      findOne(tree, function (n) { return n.props.role === "alert" && textOf(n) === failed; }, "the server's reason");
+      assert(output.length === 1 && textOf(output[0]).indexOf("Traceback (most recent call last):") >= 0, "the run's output is there to open");
+    } else {
+      assert(findAll(tree, function (n) { return n.props.role === "alert"; }).length === 0 && output.length === 0, "a run that saved shows no problem");
+    }
+  }
+  ok("a doctor run: the server's verdict, and the output of a failed run");
+}
+
+/** Numbers and dates follow the dashboard's language, which Hermes keeps on <html lang>. */
+async function dashboardLanguage() {
+  const env = load();
+  env.window.document.documentElement.lang = "de";
+  const root = env.root();
+  const tree = await root.settle([env.h(env.registered.page)]);
+  clean(root, tree, "German");
+  const text = textOf(tree);
+  assert(text.indexOf("1.234") >= 0 && text.indexOf("1,234") < 0, "numbers group the German way");
+  assert.strictEqual(findOne(tree, hasClass("poly-count-2"), "a count over a thousand").props.style["--poly-sep"], "\".\"", "so do the counters");
+  assert(text.indexOf("Montag") >= 0, "the week names its days in German");
+  ok("numbers and dates in the dashboard's language");
+}
+
+/** A request opened from the Overview opens in the log once, not again on every later visit. */
+async function requestOpensOnce() {
+  const env = load();
+  const root = env.root(), roots = [env.h(env.registered.page)];
+  const open = function (tree) { return findAll(tree, function (n) { return n.tag === "tr" && n.props["aria-expanded"] === true; }).length; };
+  let tree = await root.settle(roots);
+  click(findAll(tree, hasClass("poly-mini-row"))[1]);
+  tree = await root.settle(roots);
+  assert.strictEqual(open(tree), 1, "the request is open in the log");
+  env.go(env.href("overview"));
+  await root.settle(roots);
+  env.go(env.href("log"));
+  tree = await root.settle(roots);
+  assert.strictEqual(current(tree), "log");
+  assert.strictEqual(open(tree), 0, "a later visit to the log opens nothing");
+  ok("a request from the Overview opens in the log once");
+}
+
 (async function main() {
   await withComponents();
   await withoutComponents();
@@ -837,6 +922,10 @@ async function draftsSurviveAProfileSwitch() {
   await nothingPassedOver();
   await followsHermesRouter();
   await draftsSurviveAProfileSwitch();
+  await freellmapiTile();
+  await doctorRun();
+  await dashboardLanguage();
+  await requestOpensOnce();
   const H = { assert: assert, load: load, fixtures: fixtures, textOf: textOf, findAll: findAll, findOne: findOne,
     hasClass: hasClass, button: button, click: click, current: current, steps: steps, posts: posts, clean: clean, ok: ok,
     everyView: everyView, NOW: NOW, VERSION: VERSION, API: API };

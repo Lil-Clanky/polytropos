@@ -74,7 +74,14 @@ function isMissing(error) {
 // --- src/12-format.js
 // --- formatting. A value the server did not send shows as "unknown": a word, which a screen reader says as one.
 
-function num(n) { return typeof n === "number" ? n.toLocaleString("en-US") : "unknown"; }
+/** The dashboard's language: Hermes keeps it on <html lang>, and its switcher changes it at any time. */
+function locale() { return document.documentElement.lang || undefined; }
+/** The locale's thousands separator, which a Count's counters draw between groups of three. */
+function groupSep() {
+  const group = new Intl.NumberFormat(locale()).formatToParts(1e6).filter(function (p) { return p.type === "group"; })[0];
+  return group ? group.value : "";
+}
+function num(n) { return typeof n === "number" ? n.toLocaleString(locale()) : "unknown"; }
 function plural(n, one, many) { return num(n) + " " + (n === 1 ? one : many || one + "s"); }
 function tokens(n) {
   if (typeof n !== "number") return "unknown";
@@ -87,8 +94,8 @@ function bytes(n) {
 function seconds(ms) { return typeof ms === "number" ? (ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s") : "unknown"; }
 function clock(t) {
   const d = new Date(t * 1000), today = new Date();
-  const hm = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  return d.toDateString() === today.toDateString() ? hm : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + " " + hm;
+  const hm = d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === today.toDateString() ? hm : d.toLocaleDateString(locale(), { day: "numeric", month: "short" }) + " " + hm;
 }
 function ago(t) {
   if (!t) return "never";
@@ -438,7 +445,7 @@ function Count(props) {
   const n = props.value;
   if (!COUNTS || n !== Math.round(n) || n < 0 || n >= 1e9) return h("span", { className: "poly-count-text" }, num(n));
   return h("span", { className: "poly-count" },
-    h("span", { className: "poly-count-run poly-count-" + (n >= 1e6 ? 3 : n >= 1e3 ? 2 : 1), style: { "--poly-to": n }, "aria-hidden": "true" }),
+    h("span", { className: "poly-count-run poly-count-" + (n >= 1e6 ? 3 : n >= 1e3 ? 2 : 1), style: { "--poly-to": n, "--poly-sep": JSON.stringify(groupSep()) }, "aria-hidden": "true" }),
     h("span", { className: "poly-sr" }, num(n)));
 }
 
@@ -673,6 +680,7 @@ function Page() {
   const views = ordered(POLY.views);
   const asked = viewOf(location.search);  // read on every render: the address decides, whatever renders the page
   const current = views.filter(function (v) { return v.id === asked; })[0] || views.filter(function (v) { return v.id === "overview"; })[0] || views[0];
+  useEffect(function () { if (current.id !== "log") setFocus(null); }, [current.id]);  // it opens in the log once, not on every visit
   const status = usePoll("/status", 15000);
   const drafts = useDrafts();
   const s = status.data, router = (s && s.router) || {};
@@ -1641,7 +1649,8 @@ function HelpList(props) {
       function visible() { v.setHidden(document.hidden); }
       const ro = typeof ResizeObserver === "function" ? new ResizeObserver(size) : null;
       const mo = typeof MutationObserver === "function" ? new MutationObserver(function () { v.theme(); }) : null;
-      if (ro) ro.observe(canvas); else window.addEventListener("resize", size);
+      // device pixels change with a screen of another scale too, the CSS box does not; Safari knows only the CSS box
+      if (ro) { try { ro.observe(canvas, { box: "device-pixel-content-box" }); } catch (e) { ro.observe(canvas); } } else window.addEventListener("resize", size);
       if (mo) mo.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-theme"] });
       document.addEventListener("visibilitychange", visible);
       size(); v.theme(); visible();
@@ -1679,14 +1688,15 @@ function HelpList(props) {
       });
     }, [order, look, selIndex, pinned, matched]);
 
+    const lang = document.documentElement.lang || undefined;  // the dashboard's language; this file stands alone, so no locale()
     const legend = useMemo(function () {
       const items = look.legend.map(function (it) {
-        return h("li", { key: (it.edge ? "e:" : "n:") + it.kind }, polyGraphSwatch(it), it.label + " " + it.count.toLocaleString("en-US"));
+        return h("li", { key: (it.edge ? "e:" : "n:") + it.kind }, polyGraphSwatch(it), it.label + " " + it.count.toLocaleString(lang));
       });
       if (look.hubs) items.push(h("li", { key: "hub" }, polyGraphSwatch({ hub: true }), "Hub, more than " + hubDegree + " links: " + look.hubs));
       if (look.groups > 1) items.push(h("li", { key: "groups" }, "Colours mark " + look.groups + " groups"));
       return items;
-    }, [look, hubDegree]);
+    }, [look, hubDegree, lang]);
 
     function go(at) {
       const i = order[at];
@@ -1736,8 +1746,8 @@ function HelpList(props) {
     const style = { height: typeof height === "number" ? height + "px" : height };
     if (!has) return h("div", { className: "poly-graph poly-graph-empty", style: style }, h("p", null, props.emptyText || "Nothing to show yet."));
     const shown = hover >= 0 && hover < layout.n ? hover : focused && activeIndex >= 0 ? activeIndex : selIndex;
-    const summary = (props.label ? props.label + ": " : "") + "a graph of " + layout.n.toLocaleString("en-US") + (layout.n === 1 ? " item" : " items") +
-      " and " + layout.m.toLocaleString("en-US") + (layout.m === 1 ? " link" : " links") + (look.hubs ? ", " + look.hubs + " of them hubs" : "") +
+    const summary = (props.label ? props.label + ": " : "") + "a graph of " + layout.n.toLocaleString(lang) + (layout.n === 1 ? " item" : " items") +
+      " and " + layout.m.toLocaleString(lang) + (layout.m === 1 ? " link" : " links") + (look.hubs ? ", " + look.hubs + " of them hubs" : "") +
       ". The list after it names every item.";
     function tool(label, text, onClick, extra) {
       return h("button", Object.assign({ type: "button", className: "poly-graph-btn", "aria-label": label, title: label, onClick: onClick }, extra), text);
@@ -1795,7 +1805,7 @@ function Week(props) {
       style: { gridTemplateColumns: "repeat(" + Math.max(1, series.length) + ", minmax(0, 1fr))" } },
       series.map(function (d, i) {
         const total = dayTotal(d), date = new Date(d.day + "T12:00:00");
-        const label = many ? (i % 5 === 0 || i === series.length - 1 ? String(date.getDate()) : "") : date.toLocaleDateString("en-GB", { weekday: "short" });
+        const label = many ? (i % 5 === 0 || i === series.length - 1 ? String(date.getDate()) : "") : date.toLocaleDateString(locale(), { weekday: "short" });
         return h("div", { key: d.day, className: "poly-week-day", role: "listitem" },
           h("div", { className: "poly-week-total", "aria-hidden": "true" }, many ? "" : num(total)),
           h("div", { className: "poly-week-bar" },
@@ -1804,7 +1814,7 @@ function Week(props) {
               h("span", { className: "poly-week-cloud", style: { flexGrow: d.cloud } }),
               h("span", { className: "poly-week-local", style: { flexGrow: d.local } }))),
           h("div", { className: "poly-week-label", "aria-hidden": "true" }, label),
-          h("span", { className: "poly-sr" }, date.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }) + ": " +
+          h("span", { className: "poly-sr" }, date.toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" }) + ": " +
             plural(total, "request") + ", " + d.local + " local, " + d.cloud + " cloud" + (d.failed ? ", " + d.failed + " that no model took" : "")));
       })),
     h("ul", { className: "poly-legend poly-week-legend" },
@@ -2171,7 +2181,8 @@ function Health(props) {
   const s = props.status;
   if (!s) return null;
   const fl = s.freellmapi || {}, g = s.guard || {}, ol = s.ollama || [];
-  const flState = !fl.running ? "bad" : !fl.healthy ? "warn" : "ok";
+  const hl = fl.health;  // the server's verdict, as in the attention list; null when its check failed
+  const flState = hl ? { fail: "bad", warn: "warn" }[hl.level] || "ok" : !fl.running ? "bad" : !fl.healthy ? "warn" : "ok";
   const olState = !ol.length ? "off" : ol.every(function (o) { return o.running; }) ? "ok" : "bad";
   const gState = g.allowed === true ? "ok" : g.allowed === false ? "warn" : "off";
   const mem = (s.memory || {}).provider, facts = (s.memory || {}).facts, mode = (s.router || {}).memory_mode;
@@ -2183,8 +2194,8 @@ function Health(props) {
     : { state: "off", line: "Router not found", detail: store || "built-in memory only" };
   return h("div", { className: "poly-health" },
     h(HealthTile, { icon: "cloud", state: flState, title: "FreeLLMAPI",
-      line: !fl.running ? "Not running" : fl.healthy ? "Healthy" + (fl.ready != null ? " · " + fl.ready + " providers ready" : "") : "Answers, but " + (fl.reason || "is not ready"),
-      detail: (fl.url || "") + (fl.version ? " · v" + fl.version : "") + (fl.key ? "" : " · no key in this profile") }),
+      line: hl && hl.state !== "healthy" ? hl.title : !fl.running ? "Not running" : fl.healthy ? "Healthy" + (fl.ready != null ? " · " + fl.ready + " providers ready" : "") : "Answers, but " + (fl.reason || "is not ready"),
+      detail: (fl.url || "") + (fl.version ? " · v" + fl.version : "") + (hl || fl.key ? "" : " · no key in this profile") }),
     h(HealthTile, { icon: "cpu", state: olState, title: "Ollama",
       line: !ol.length ? "No local upstream in the routes" : ol.map(function (o) { return o.running ? (o.loaded.length ? o.loaded.join(", ") + " loaded" : "Running, nothing loaded") : "Not running"; }).join("; "),
       detail: ol.map(function (o) { return o.url + (o.version ? " · v" + o.version : ""); }).join(" · ") }),
@@ -2300,24 +2311,22 @@ function DoctorFix(props) {
 const DOCTOR_TONE = { fail: "bad", warn: "warn", ok: "ok", info: "plain" };
 
 function DoctorCard(props) {
-  const [state, setState] = useState({ running: false, error: null, open: false, last: null });
+  const [state, setState] = useState({ running: false, error: null, open: false, last: null, lines: [] });
   const last = state.last || (props.status || {}).doctor;  // the status is cached for a few seconds
   const counts = (last && last.counts) || {};
-  const poll = useRef(null), started = useRef(0);
+  const poll = useRef(null);
   useEffect(function () { return function () { clearTimeout(poll.current); }; }, []);
   function watch() {
     api("/doctor").then(function (d) {
       if (d.running) { poll.current = setTimeout(watch, 2000); return; }
-      const same = d.last && d.last.time < started.current;  // no new results: the run did not get far
-      const stopped = same || (!d.last && d.exit_code) ? "The doctor stopped before it saved results (exit code " + d.exit_code + ")" : null;
-      setState(function (s) { return Object.assign({}, s, { running: false, last: d.last, open: true, error: stopped }); });
+      const stopped = d.error || null;  // the server's verdict, by its own clock, with the run's output
+      setState(function (s) { return Object.assign({}, s, { running: false, last: d.last, open: true, error: stopped, lines: stopped ? d.lines || [] : [] }); });
       notify(stopped ? "The doctor stopped early" : "Doctor finished", stopped ? "error" : "success");
       props.reload();
     }, function (e) { setState(function (s) { return Object.assign({}, s, { running: false, error: problem(e) }); }); });
   }
   function run() {
-    started.current = Date.now() / 1000;
-    setState(function (s) { return Object.assign({}, s, { running: true, error: null }); });
+    setState(function (s) { return Object.assign({}, s, { running: true, error: null, lines: [] }); });
     post("/doctor").then(watch, function (e) { setState(function (s) { return Object.assign({}, s, { running: false, error: problem(e) }); }); });
   }
   const results = (last && last.results) || [];
@@ -2325,11 +2334,12 @@ function DoctorCard(props) {
   const sorted = results.slice().sort(function (a, b) { return order[a.status] - order[b.status]; });
   return h(Card, { title: "Doctor", className: state.running ? "poly-running" : "",
     extra: h(Button, { onClick: run, disabled: state.running, "aria-busy": state.running }, h(Icon, { name: "stethoscope" }), state.running ? " Running…" : " Run doctor") },
-    h("div", { className: "poly-doctor-line", "aria-live": "polite" },
+    h("div", { className: "poly-doctor-line" },
       last ? [h("span", { key: "t" }, "Last run " + ago(last.time)),
         ["fail", "warn", "ok", "info"].filter(function (k) { return counts[k]; }).map(function (k) { return h(Badge, { key: k, tone: DOCTOR_TONE[k] }, counts[k] + " " + k); })]
         : h("span", { className: "poly-muted" }, "Not run from here yet. It checks FreeLLMAPI, the programs, the router settings and this machine; it starts no services.")),
     h(Problem, { text: state.error }),
+    state.lines.length ? h("details", { className: "poly-job-log" }, h("summary", null, "Show the output"), h("pre", null, state.lines.join("\n"))) : null,
     sorted.length ? h("details", { className: "poly-doctor", open: state.open },
       h("summary", null, "Show the results"),
       h("ul", null, sorted.map(function (r, i) {

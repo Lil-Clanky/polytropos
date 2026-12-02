@@ -1,6 +1,13 @@
 // --- formatting. A value the server did not send shows as "unknown": a word, which a screen reader says as one.
 
-function num(n) { return typeof n === "number" ? n.toLocaleString("en-US") : "unknown"; }
+/** The dashboard's language: Hermes keeps it on <html lang>, and its switcher changes it at any time. */
+function locale() { return document.documentElement.lang || undefined; }
+/** The locale's thousands separator, which a Count's counters draw between groups of three. */
+function groupSep() {
+  const group = new Intl.NumberFormat(locale()).formatToParts(1e6).filter(function (p) { return p.type === "group"; })[0];
+  return group ? group.value : "";
+}
+function num(n) { return typeof n === "number" ? n.toLocaleString(locale()) : "unknown"; }
 function plural(n, one, many) { return num(n) + " " + (n === 1 ? one : many || one + "s"); }
 function tokens(n) {
   if (typeof n !== "number") return "unknown";
@@ -13,8 +20,8 @@ function bytes(n) {
 function seconds(ms) { return typeof ms === "number" ? (ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s") : "unknown"; }
 function clock(t) {
   const d = new Date(t * 1000), today = new Date();
-  const hm = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  return d.toDateString() === today.toDateString() ? hm : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + " " + hm;
+  const hm = d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === today.toDateString() ? hm : d.toLocaleDateString(locale(), { day: "numeric", month: "short" }) + " " + hm;
 }
 function ago(t) {
   if (!t) return "never";

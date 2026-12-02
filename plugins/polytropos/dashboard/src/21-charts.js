@@ -28,7 +28,7 @@ function Week(props) {
       style: { gridTemplateColumns: "repeat(" + Math.max(1, series.length) + ", minmax(0, 1fr))" } },
       series.map(function (d, i) {
         const total = dayTotal(d), date = new Date(d.day + "T12:00:00");
-        const label = many ? (i % 5 === 0 || i === series.length - 1 ? String(date.getDate()) : "") : date.toLocaleDateString("en-GB", { weekday: "short" });
+        const label = many ? (i % 5 === 0 || i === series.length - 1 ? String(date.getDate()) : "") : date.toLocaleDateString(locale(), { weekday: "short" });
         return h("div", { key: d.day, className: "poly-week-day", role: "listitem" },
           h("div", { className: "poly-week-total", "aria-hidden": "true" }, many ? "" : num(total)),
           h("div", { className: "poly-week-bar" },
@@ -37,7 +37,7 @@ function Week(props) {
               h("span", { className: "poly-week-cloud", style: { flexGrow: d.cloud } }),
               h("span", { className: "poly-week-local", style: { flexGrow: d.local } }))),
           h("div", { className: "poly-week-label", "aria-hidden": "true" }, label),
-          h("span", { className: "poly-sr" }, date.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }) + ": " +
+          h("span", { className: "poly-sr" }, date.toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" }) + ": " +
             plural(total, "request") + ", " + d.local + " local, " + d.cloud + " cloud" + (d.failed ? ", " + d.failed + " that no model took" : "")));
       })),
     h("ul", { className: "poly-legend poly-week-legend" },

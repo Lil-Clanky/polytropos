@@ -18,6 +18,7 @@ function Page() {
   const views = ordered(POLY.views);
   const asked = viewOf(location.search);  // read on every render: the address decides, whatever renders the page
   const current = views.filter(function (v) { return v.id === asked; })[0] || views.filter(function (v) { return v.id === "overview"; })[0] || views[0];
+  useEffect(function () { if (current.id !== "log") setFocus(null); }, [current.id]);  // it opens in the log once, not on every visit
   const status = usePoll("/status", 15000);
   const drafts = useDrafts();
   const s = status.data, router = (s && s.router) || {};
