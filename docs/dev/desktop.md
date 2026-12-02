@@ -563,7 +563,9 @@ the last file and never reaches the turn.
   `&profile=<name>` for a profile other than `default`, through `ctx.os.openExternal`. When no dashboard runs, or the
   Desktop shows another machine, it shows `hermes dashboard` to copy. When opening fails, it shows the address. A fix
   button runs an action of `GET /actions` with `POST /actions/<id>`, asking first when the action
-  has a `confirm`; a job is polled every 1.5 s through `GET /jobs/<id>` until it ends, for at most 30 minutes. The
+  has a `confirm`; a job is polled every 1.5 s through `GET /jobs/<id>` until it ends, for at most 30 minutes, and no longer once
+  the plugin stops or the Desktop shows another profile or connection (which has no such job): the fix then says it
+  stopped watching and that the job runs on. The
   button shows only for an action the list holds (asked every 15 s while the view shows): while the list loads the fix
   says `Checking...`, when it fails it says why, and a fix without its action shows its command to copy or Fix in
   dashboard.

@@ -78,14 +78,25 @@ function DkOpenDashboard(props) {
     h(SDK.Button, { variant: "ghost", size: "sm", onClick: open }, props.label || "Open in dashboard"), byHand);
 }
 
-/** Run an action of GET /actions; a slow one runs as a job, polled until it ends. Its result, or an Error to show. */
+/** Run an action of GET /actions; a slow one runs as a job, polled until it ends. Its result, or an Error to show. The
+    polling stops when the plugin stops or the Desktop shows another profile or connection: ctx.rest asks the one shown,
+    which has no such job. */
 async function DkRunAction(id, args) {
   const ctx = live;
   if (!ctx) throw new Error("Polytropos is off");
+  const scope = scopeKey(), name = profileName();
+  const stillOurs = () => {
+    if (live !== ctx || scopeKey() !== scope) {
+      throw new Error("Stopped watching: the Desktop switched profile or Polytropos was turned off. The job runs on in "
+        + "profile " + name + "; the web dashboard's job list shows how it ends.");
+    }
+  };
   const started = await ctx.rest("/actions/" + encodeURIComponent(id), { method: "POST", body: { args: args || {} } });
   if (!started || !started.job) return started && started.result;
   for (let i = 0; i < 1200; i++) {  // shortcut: stops watching after 30 minutes; the job runs on
-    await new Promise((done) => setTimeout(done, 1500));
+    stillOurs();
+    await new Promise((done) => setTimeout(done, 1500));  // not ctx.setTimeout: its dispose would leave this pending
+    stillOurs();
     const job = await ctx.rest("/jobs/" + started.job);
     if (job && job.state === "failed") throw new Error(job.error || "The action failed");
     if (!job || job.state !== "running") return job && job.result;

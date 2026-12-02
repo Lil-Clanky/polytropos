@@ -700,6 +700,25 @@ API["/desktop/models"] = MODELS;
 host.state.profile.set("default");
 await settle();
 
+// --- a fix that runs as a job stops watching it once the Desktop shows another profile, which has no such job, or
+//     once the plugin is off
+API["/jobs/j1"] = { state: "running" };
+for (const leave of [() => host.state.profile.set("work"), () => off(ctx)]) {
+  const jobs = mount(h(part(ctx, "routes").render));
+  await jobs.flush();
+  const fixing = jobs.find("Start FreeLLMAPI", "button").props.onClick();
+  await jobs.flush();
+  says(jobs.text(), "Start FreeLLMAPI: running...");
+  const polls = asked(ctx, "GET /jobs/j1").length;
+  leave();
+  await Promise.race([fixing, settle(2000)]);
+  await settle(200);  // a poll that went on would be due 1.5 s after the last
+  assert.equal(asked(ctx, "GET /jobs/j1").length, polls);
+  jobs.unmount();
+}
+host.state.profile.set("default");
+API["/jobs/j1"] = { state: "done", result: { ok: true } };
+
 // --- turned off: its style goes, nothing it had stays
 
 off(ctx);
