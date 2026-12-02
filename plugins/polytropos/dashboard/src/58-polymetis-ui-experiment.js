@@ -9,6 +9,7 @@ function PmExperimentState(ab, gatewayRunning) {
   if (ab.state === "waiting") return "Set, and waiting: the gateway loaded Polymetis before it was set, so it starts at the gateway's next load of the plugin." + last;
   if (ab.state === "set") return (gatewayRunning ? "Set." : "Set. No gateway runs now, so it starts when one starts, and in each chat started in a terminal.") + last;
   if (ab.state === "ended") return "Ended on " + PmDay(ab.until) + ": no new session joins a group. The report below still compares the sessions that ran.";
+  if (ab.state === "refused") return "Set, but Polymetis refuses it, so none runs: " + (ab.problem || "its settings have a problem") + ". Save a share and a last day below, or stop it.";
   return "No experiment is set. Every session gets its skills as Polymetis decides.";
 }
 
@@ -25,13 +26,14 @@ function PmExperiment(props) {
   const live = ab.configured && ab.state !== "ended";
   const shareBad = !(typeof share === "number" && share > 0 && share <= 100) ? "A share from 1 to 100 percent" : null;
   const untilBad = until && until < PmToday(0) ? "A day from today on, or empty to run until you stop it" : null;
-  const changed = !live || share !== PmShareOf(ab) || (until || "") !== (ab.until || "");
+  // a refused one saves as it is too: the save writes share and until alone, which drops a key Polymetis does not read
+  const changed = !live || ab.state === "refused" || share !== PmShareOf(ab) || (until || "") !== (ab.until || "");
   function save(value) {
     setBusy(true);
     PmSave({ ablation: value }).then(function () { setBusy(false); });
   }
   const proposal = summary.ablation_proposal;
-  return h(Card, { title: "Experiment", className: "poly-pm-experiment", extra: h(Badge, { tone: ab.state === "running" ? "ok" : ab.state === "waiting" ? "warn" : "plain" }, PM_ABLATION_WORD[ab.state] || "off") },
+  return h(Card, { title: "Experiment", className: "poly-pm-experiment", extra: h(Badge, { tone: ab.state === "running" ? "ok" : ab.state === "waiting" ? "warn" : ab.state === "refused" ? "bad" : "plain" }, PM_ABLATION_WORD[ab.state] || "off") },
     h("p", { className: "poly-muted" }, "Does this profile do better with its skills? A share of new sessions runs without them: no tip, and the level none, for every model. " +
       "The report then compares both groups on tool errors, corrections, repeats, failed turns and tokens. A session keeps its group to its end."),
     h("p", { className: "poly-pm-state", role: "status" }, PmExperimentState(ab, g.running)),

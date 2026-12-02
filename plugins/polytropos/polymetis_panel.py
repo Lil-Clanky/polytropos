@@ -31,6 +31,7 @@ ENABLE = "hermes plugins enable polymetis"
 DISABLE = "hermes plugins disable polymetis"
 DAY = 86400.0
 MESSAGE_MAX = 4000  # characters of a message to try
+LOG_PAGE = 50  # the routing log's first page: 51-view-log.js asks /traces?limit=50
 MODULES = ("config", "search", "decide", "catalog", "log", "report")
 LEVELS = ("none", "lean", "full")
 # the fields of a log line the page may show: names, scores, counts and hashes, as Polymetis's README lists them
@@ -410,7 +411,8 @@ _requests_cache: dict[str, tuple[tuple, dict]] = {}
 
 def requests_by_turn(home: Path) -> dict[str, list[dict]]:
     """[99] The router's trace lines of this profile by the hash Polymetis logs as turn_id, kept until the routing
-    log changes."""
+    log changes. `on_first_page`: among the newest LOG_PAGE lines, which the routing log opens with, so it can open
+    that row."""
     from ._shared import paths
     path = paths.state_dir() / board.TRACES
     signature = (_stat(path), _stat(path.with_name(path.name + ".1")))
@@ -420,10 +422,12 @@ def requests_by_turn(home: Path) -> dict[str, list[dict]]:
             return hit[1]
     cfg = board.router_config(home)
     out: dict[str, list[dict]] = {}
-    for trace in board.traces(str(home)):
+    found = board.traces(str(home))
+    for i, trace in enumerate(found):
         turn = _s(trace.get("turn"))
         if turn:
-            out.setdefault(_turn_hash(turn), []).append({**trace, "local": board.is_local(cfg, trace.get("slot"))})
+            out.setdefault(_turn_hash(turn), []).append({**trace, "local": board.is_local(cfg, trace.get("slot")),
+                                                         "on_first_page": i >= len(found) - LOG_PAGE})
     with _records_lock:
         _requests_cache[str(home)] = (signature, out)
     return out
@@ -713,26 +717,34 @@ def is_enabled(cfg: dict) -> bool:
     return listed("enabled") and not listed("disabled")
 
 
-def _ablation(values: dict, gateway: dict | None, running: bool, now: float) -> dict:
-    """The experiment as config.yaml sets it and as the gateway runs it. The gateway's entry lags: it reads a new
-    setting at its next turn, and starts an experiment only at its next load of the plugin, so config.yaml decides
-    whether one is set, and the gateway only whether it runs."""
+def _ablation(values: dict, effective: dict | None, problems: list, gateway: dict | None, running: bool,
+              now: float) -> dict:
+    """The experiment: config.yaml's share and day, which fill the form, and its state. Polymetis's own reading of them
+    (`effective`) decides whether it can run: it runs none while an ablation setting has a problem, other than the
+    quotes ("refused"). The gateway's entry lags: it reads a new setting at its next turn, and starts an experiment only
+    at its next load of the plugin, so it decides only whether a set experiment runs."""
     raw = values.get("ablation") if isinstance(values.get("ablation"), dict) else {}
-    share, until = raw.get("share") or 0, raw.get("until")
+    value, until = raw.get("share"), raw.get("until")
+    share = value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
     day = until.isoformat() if isinstance(until, datetime.date) else until if isinstance(until, str) else None
     ended = bool(day) and day < datetime.date.fromtimestamp(now).isoformat()
-    configured = isinstance(share, (int, float)) and not isinstance(share, bool) and share > 0
+    configured = value not in (None, 0)  # config.yaml sets one, also a share Polymetis refuses
+    read = (effective or {}).get("ablation")
+    runs = _n(read.get("share")) > 0 if isinstance(read, dict) else share > 0  # without its code: config.yaml's
+    refused = [str(p) for p in problems if str(p).startswith("ablation") and "quotes" not in str(p)]
     seen = (gateway or {}).get("ablation") if gateway else None
     if not configured:
         state = "off"
+    elif refused or not runs:
+        state = "refused"
     elif ended:
         state = "ended"
     elif seen == "running":
         state = "running"
     else:  # set; it starts at the gateway's next load of the plugin, or when a gateway starts
         state = "waiting" if running else "set"
-    return {"share": share if isinstance(share, (int, float)) and not isinstance(share, bool) else 0, "until": day,
-            "configured": configured, "unquoted": isinstance(until, datetime.date), "state": state,
+    return {"share": share, "until": day, "configured": configured, "unquoted": isinstance(until, datetime.date),
+            "state": state, "problem": ("; ".join(refused) or None) if state == "refused" else None,
             "gateway": seen, "ready": (gateway or {}).get("ablation_ready")}
 
 
@@ -751,6 +763,8 @@ def _problems(found: list[str], entries: list[dict], gateway: dict | None, value
         elif key == "local_tools" and source != "settings":
             fix = {"action": "router.make_default", "label": "Make the router the default model",
                    "command": "hermes polytropos default"}
+        elif key.split(".")[0] == "ablation":  # set in the view's experiment card, which Settings does not hold
+            fix = {"place": "experiment"}
         elif key in POLYMETIS_DEFAULTS or key.split(".")[0] in POLYMETIS_DEFAULTS:
             fix = {"view": "settings"}
         out.append({"key": key, "message": message, "source": source, "fix": fix})
@@ -796,7 +810,7 @@ def state(home: Path, now: float | None = None) -> dict:
     return {**base, "enabled": enabled, "version": version, "importable": mods is not None, "features": features(mods),
             "settings": _plain(shown), "effective": effective, "mode": mode(enabled, apply),
             "problems": _problems(problems, entries, gateway, values or {}),
-            "ablation": _ablation(values or {}, gateway, bool(pids), now),
+            "ablation": _ablation(values or {}, effective, problems, gateway, bool(pids), now),
             "gateway": {"running": bool(pids), "loaded": gateway is not None,
                         "version": gateway.get("version") if gateway else None,
                         "loaded_at": gateway.get("loaded_at") if gateway else None,
@@ -900,6 +914,10 @@ def check_polymetis(ctx) -> list:
             out.append(CheckResult("fail", "Polymetis's experiment end date is not in quotes",
                                    "Every new session fails until it is. Fix it in the Polymetis view, or quote it in "
                                    "config.yaml", id="until"))
+        elif p["source"] == "settings" and p["key"].split(".")[0] == "ablation":
+            out.append(CheckResult("warn", f"Polymetis setting {p['key']}: {p['message']}",
+                                   "No experiment runs until it is fixed. Fix it in the Polymetis view, under "
+                                   "Experiment", id=p["key"]))
         elif p["source"] == "settings":
             out.append(CheckResult("warn", f"Polymetis setting {p['key']}: {p['message']}",
                                    "Polymetis uses its default instead. Fix it under Settings, Polymetis", id=p["key"]))

@@ -29,17 +29,19 @@ function state(NOW, over) {
 function decisionRows(NOW) {
   const rows = [{ time: NOW - 5, session: "s0", chat: "c0", turn: 4, turn_id: "a1b2", platform: "telegram", model: "polytropos-router", level: "lean",
     level_reason: "match", arm: "normal", apply: ["tips"], min_score: 2, max_tips: 2, pin: ["git"], candidates: [["git", 6.1], ["docs", 2.4]],
-    tip: ["git"], tip_given: true, live: true, key: "live-a1b2", requests: [], route: { phase: "answering", running: true, tier: "simple", slot: "ollama/qwen3:8b", local: true, via: null, updated: NOW - 1 } }];
+    tip: ["git"], tip_given: true, live: true, key: "live-a1b2", answered_by: [], requests: [], route: { phase: "answering", running: true, tier: "simple", slot: "ollama/qwen3:8b", local: true, via: null, updated: NOW - 1 } }];
   for (let i = 1; i < 60; i++) {
     const level = i % 3 ? "lean" : "none";
     rows.push({ time: NOW - i * 600, session: "s" + i, chat: "c" + i, turn: 1, turn_id: "t" + i, platform: i % 2 ? "cli" : "telegram", provider: "polytropos",
-      model: "polytropos-router", answered_by: i % 2 ? "ollama/qwen3:8b" : "freellmapi/gemini-2.5-flash", level: level, level_reason: level === "lean" ? "match" : "no_match",
+      model: "polytropos-router", answered_by: i === 1 ? ["ollama/qwen3:8b", "freellmapi/gemini-2.5-flash"] : [i % 2 ? "ollama/qwen3:8b" : "freellmapi/gemini-2.5-flash"],
+      level: level, level_reason: level === "lean" ? "match" : "no_match",
       arm: i % 5 ? "normal" : "ablation", apply: ["tips"], min_score: 2, max_tips: 2, pin: ["git"], candidates: level === "lean" ? [["git", 5.5], ["docs", 2.1], ["old-skill", 0.4]] : [["docs", 1.2]],
       tip: level === "lean" ? ["git"] : null, tip_given: level === "lean" && i % 5 !== 0, local: i % 2 ? "lean" : null, chosen: ["git"], used_skills: i % 4 ? ["git"] : [],
       used_tools: ["terminal"], tool_errors: i === 7 ? 1 : 0, api_calls: 3, tokens_in: 9000 + i, tokens_out: 400, duration_ms: 4200, outcome: i === 9 ? "failed" : "completed",
       correction: i === 11, repeat: false, live: false, key: "k" + i,
       requests: i === 2 ? null : [{ time: NOW - i * 600, turn: "turn-" + i, platform: i % 2 ? "cli" : "telegram", session: "s" + i, tier: "simple", reason: "classifier",
-        classifier_ms: 180, skipped: [], failed: [], slot: i % 2 ? "ollama/qwen3:8b" : "freellmapi/gemini-2.5-flash", duration_ms: 3900, local: i % 2 === 1 }] });
+        classifier_ms: 180, skipped: [], failed: [], slot: i % 2 ? "ollama/qwen3:8b" : "freellmapi/gemini-2.5-flash", duration_ms: 3900, local: i % 2 === 1,
+        on_first_page: i < 40 }] });
   }
   return rows;
 }
@@ -99,12 +101,37 @@ function actions(H, extra) {
 
 function entry(id, label, confirm) { return { id: id, label: label, part: "polymetis", confirm: confirm, available: true, why: null }; }
 
-async function view(H, routes, url) {
+/** The view; `api` stands in for Hermes's own client, SDK.api, which the harness's SDK lacks. */
+async function view(H, routes, url, api) {
   const env = H.load({ url: url || "/polytropos?view=skills", routes: routes || {} });
+  if (api) env.window.__HERMES_PLUGIN_SDK__.api = api;
   const root = env.root(), roots = [env.h(env.registered.page)];
   const tree = await root.settle(roots);
   return { env: env, root: root, roots: roots, tree: tree };
 }
+
+/** Hermes's client for this profile's skills: git (essential, so Hermes keeps it on), docs, pdf-tools (off) and
+    old-skill, which no turn ranked. `calls` gets each call; `over` replaces a method. */
+function hermesApi(calls, over) {
+  const skills = [{ name: "git", category: "dev", description: "Git workflows", enabled: true },
+    { name: "docs", category: "writing", description: "Write documents", enabled: true },
+    { name: "pdf-tools", category: "docs", description: "Read and fill PDF files", enabled: false },
+    { name: "old-skill", category: "misc", description: "Notes in an old format", enabled: true }];
+  return Object.assign({
+    getSkills: function () { calls.push("getSkills"); return Promise.resolve(skills.map(function (k) { return Object.assign({}, k); })); },
+    toggleSkill: function (name, enabled) {
+      calls.push("toggleSkill " + name + " " + enabled);
+      skills.forEach(function (k) { if (k.name === name && name !== "git") k.enabled = enabled; });
+      return Promise.resolve({ ok: true, name: name, enabled: enabled });
+    },
+    getSkillContent: function (name) {
+      calls.push("getSkillContent " + name);
+      return Promise.resolve({ name: name, path: "/home/u/.hermes/skills/" + name + "/SKILL.md", content: "---\nname: " + name + "\n---\n# " + name + "\n\nUse it for " + name + " work." });
+    },
+  }, over || {});
+}
+
+function label(text) { return function (n) { return n.props["aria-label"] === text; }; }
 
 function byId(H, tree, id) { return H.findOne(tree, function (n) { return n.props.id === id; }, "#" + id); }
 function puts(env) { return env.calls.filter(function (c) { return c.method === "PUT"; }).map(function (c) { return c.body; }); }
@@ -130,6 +157,8 @@ module.exports = {
 
     // a decision opens with its why and its requests; older ones page in; a filter asks the server
     v = await view(H);
+    has(H, v.tree, "ollama/qwen3:8b, freellmapi/gemini-2.5-flash", "a turn two models answered");
+    has(H, v.tree, "not yet", "a running turn");
     H.click(H.findOne(v.tree, function (n) { return n.tag === "button" && /^Decision at .* show the details$/.test(n.props["aria-label"] || ""); }, "a decision"));
     let tree = await v.root.settle(v.roots);
     has(H, tree, "Requests in the routing log", "an open decision");
@@ -147,6 +176,20 @@ module.exports = {
     has(H, tree, "Showing 19 of 19 decisions", "the level filter");
     H.clean(v.root, tree, "polymetis decisions");
     H.ok("polymetis: decisions open, page and filter");
+
+    // a request on the routing log's first page opens there; an older one says how to reach it
+    v = await view(H);
+    function decisionButtons(t) { return H.findAll(t, function (n) { return n.tag === "button" && /^Decision at .* show the details$/.test(n.props["aria-label"] || ""); }); }
+    H.click(decisionButtons(v.tree)[44]);  // 45 turns back: its request is older than the routing log's first page
+    tree = await v.root.settle(v.roots);
+    has(H, tree, "Older than the routing log's first page of 50 requests", "an old request");
+    H.assert(!H.findAll(tree, H.button("Open in the routing log")).length, "an old request does not offer to open in the routing log");
+    H.click(decisionButtons(tree)[0]);
+    tree = await v.root.settle(v.roots);
+    H.click(H.findOne(tree, H.button("Open in the routing log"), "Open in the routing log"));
+    tree = await v.root.settle(v.roots);
+    H.assert.strictEqual(H.current(tree), "log", "Open in the routing log goes to the routing log");
+    H.ok("polymetis: a request opens in the routing log from its first page only");
 
     // Try a message: the ranking, then a 409
     v = await view(H);
@@ -184,6 +227,64 @@ module.exports = {
     H.assert.deepStrictEqual(puts(v.env), [{ ablation: { share: 0.25, until: H.findOne(v.tree, function (n) { return n.props.id === "poly-pm-until"; }, "the day").props.value } }], "Start saves the share and the day");
     H.ok("polymetis: the experiment starts, starts now and stops");
 
+    // an experiment Polymetis refuses: the state says why, the problem's fix leads to it, and it saves as it is
+    const wrong = 'ablation: expected share and until under it, as in {share: 0.25, until: "2026-12-31"}; no ablation runs';
+    v = await view(H, { "GET /polymetis/state": state(NOW, {
+      ablation: { share: 0.25, until: day(NOW, 7), configured: true, unquoted: false, state: "refused", problem: wrong, gateway: "running", ready: false },
+      problems: [{ key: "ablation", message: wrong.slice("ablation: ".length), source: "settings", fix: { place: "experiment" } }] }) });
+    H.clean(v.root, v.tree, "polymetis refused experiment");
+    has(H, v.tree, "Set, but Polymetis refuses it, so none runs: " + wrong, "a refused experiment");
+    H.click(H.findOne(v.tree, H.button("Change it under Experiment"), "the problem's fix"));
+    const saveAgain = H.findOne(v.tree, H.button("Save the experiment"), "Save the experiment");
+    H.assert(!saveAgain.props.disabled, "a refused experiment can be saved unchanged");
+    H.click(saveAgain);
+    await v.root.settle(v.roots);
+    H.assert.deepStrictEqual(puts(v.env), [{ ablation: { share: 0.25, until: day(NOW, 7) } }], "a refused experiment saves its share and day alone");
+    H.ok("polymetis: an experiment Polymetis refuses says why, and saves again unchanged");
+
+    // [94] the skill table joins Hermes's own list: every skill gets a row, Turn off and on in Hermes, its SKILL.md
+    let calls = [];
+    v = await view(H, {}, null, hermesApi(calls));
+    H.clean(v.root, v.tree, "polymetis skills with Hermes's list");
+    has(H, v.tree, "Every skill Hermes has in this profile", "the skill table");
+    H.findOne(v.tree, label("Turn on pdf-tools in Hermes"), "a skill Hermes has off");
+    H.findOne(v.tree, label("Turn off old-skill in Hermes"), "a skill no turn ranked");
+    has(H, v.tree, "no such skill in Hermes", "a block of a name Hermes lacks");
+    H.click(H.findOne(v.tree, label("Turn off docs in Hermes"), "Turn off docs"));
+    tree = await v.root.settle(v.roots);
+    const at = calls.indexOf("toggleSkill docs false");
+    H.assert(at > 0 && calls[at + 1] === "getSkills", "Turn off goes to Hermes, then checks what it kept: " + calls.join(", "));
+    H.findOne(tree, label("Turn on docs in Hermes"), "docs, off in Hermes now");
+    H.click(H.findOne(tree, label("Turn off git in Hermes"), "Turn off git"));
+    tree = await v.root.settle(v.roots);
+    has(H, tree, "Hermes keeps it on: an essential skill", "an essential skill");
+    H.click(H.findOne(tree, label("Show SKILL.md of git"), "Show SKILL.md"));
+    tree = await v.root.settle(v.roots);
+    H.assert(calls.indexOf("getSkillContent git") >= 0, "SKILL.md comes through Hermes's client");
+    const md = H.findOne(tree, label("The SKILL.md of git"), "the SKILL.md");
+    H.assert(md.tag === "pre" && md.props.tabIndex === 0 && H.textOf(md).indexOf("Use it for git work.") >= 0, "the SKILL.md shows, in a block the keyboard can scroll");
+    H.assert.strictEqual(H.findOne(tree, label("Hide SKILL.md of git"), "Hide SKILL.md").props["aria-expanded"], true, "the button says it is open");
+    has(H, tree, "/home/u/.hermes/skills/git/SKILL.md", "the SKILL.md's path");
+    H.clean(v.root, tree, "polymetis skills after Hermes's changes");
+    v = await view(H, {}, null, hermesApi([], { getSkillContent: function () { return Promise.reject(new Error("Skill 'git' not found.")); } }));
+    H.click(H.findOne(v.tree, label("Show SKILL.md of git"), "Show SKILL.md"));
+    tree = await v.root.settle(v.roots);
+    has(H, tree, "Could not read the SKILL.md of git", "a SKILL.md Hermes cannot read");
+    H.ok("polymetis: the skill table holds every skill Hermes has, turns one off in Hermes and shows its SKILL.md");
+
+    // Hermes's list failing: Polymetis's own rows and the error; a skill no turn loaded still turns off, and a failed
+    // check after the toggle counts it off
+    calls = [];
+    v = await view(H, {}, null, hermesApi(calls, { getSkills: function () { calls.push("getSkills"); return Promise.reject(new Error("Hermes is restarting")); } }));
+    has(H, v.tree, "Could not read Hermes's skills, so only Polymetis's own show", "a failed list");
+    has(H, v.tree, "Each skill of the index Polymetis saved", "the server's rows alone");
+    has(H, v.tree, "not in the skill index", "a block the saved index lacks");
+    H.click(H.findOne(v.tree, label("Turn old-skill off in Hermes"), "Turn off old-skill"));
+    tree = await v.root.settle(v.roots);
+    H.findOne(tree, label("Turn old-skill on again in Hermes"), "Undo after a toggle whose check failed");
+    H.clean(v.root, tree, "polymetis skills without Hermes's list");
+    H.ok("polymetis: a failed list of Hermes's skills says so, and a failed check after a toggle still counts it off");
+
     // not installed: the install action and its command; a failed and a pending state
     v = await view(H, { "GET /polymetis/state": { time: NOW, installed: false, install: state(NOW).install, platforms: [], levels: ["none", "lean", "full"], defaults: {}, enabled: false, mode: "off" },
       "GET /actions": actions(H, [entry("polymetis.install", "Install Polymetis", "This downloads Polymetis from GitHub.")]), "POST /actions/polymetis.install": { job: "j9" },
@@ -209,15 +310,19 @@ module.exports = {
     H.clean(v.root, v.tree, "polymetis older");
     H.ok("polymetis: an older Polymetis says what it lacks");
 
-    // settings: not dirty, the help says what each does, an empty tool list is refused
-    v = await view(H, {}, "/polytropos?view=settings");
+    // settings: not dirty, the help says what each does, an empty tool list is refused with its reason, and Pin and
+    // Block suggest Hermes's skills that are on
+    v = await view(H, {}, "/polytropos?view=settings", hermesApi([]));
     has(H, v.tree, "Hermes still lists it to cloud models", "the block help");
     H.assert(H.textOf(v.tree).indexOf("Not saved") < 0, "the Polymetis settings start saved");
+    const offered = H.findOne(v.tree, function (n) { return n.tag === "datalist" && n.props.id === "poly-chips-pin"; }, "the pin suggestions").children
+      .map(function (o) { return o.props.value; });
+    H.assert(offered.indexOf("old-skill") >= 0 && offered.indexOf("pdf-tools") < 0, "Pin suggests the skills Hermes has on: " + offered.join(", "));
     H.click(H.findOne(v.tree, function (n) { return n.tag === "button" && n.props["aria-label"] === "Remove terminal"; }, "remove the tool"));
     tree = await v.root.settle(v.roots);
-    has(H, tree, "Keep at least one tool", "an empty tool list");
+    has(H, tree, "Keep at least one tool: without one, a local model at lean or none can only answer in text.", "an empty tool list");
     H.clean(v.root, tree, "polymetis settings");
-    H.ok("polymetis: settings start saved and refuse an empty tool list");
+    H.ok("polymetis: settings start saved, suggest Hermes's skills and refuse an empty tool list");
 
     // the Overview card, and the cards on Hermes's Skills page
     v = await view(H, {}, "/polytropos");

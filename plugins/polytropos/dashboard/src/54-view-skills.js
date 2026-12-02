@@ -66,7 +66,7 @@ function PmApply(apply, feature, on) {
 }
 
 const PM_ARM_WORD = { normal: "with skills", ablation: "without skills", none: "in no group" };
-const PM_ABLATION_WORD = { off: "off", set: "set", waiting: "waiting", running: "running", ended: "ended" };
+const PM_ABLATION_WORD = { off: "off", set: "set", waiting: "waiting", running: "running", ended: "ended", refused: "refused" };
 const PM_MODE_LINE = { watch: "On, watching: it decides and logs, and changes nothing a model gets", tips: "On: tips",
   local: "On: smaller local requests", both: "On: tips and smaller local requests" };
 
@@ -229,7 +229,7 @@ function PmTop(props) {
         control: h(Button, { variant: "ghost", onClick: props.onExperiment }, ab.configured ? "See the experiment" : "Set one up") })),
     h(PmFacts, { state: s }),
     h(PmNotes, { state: s }),
-    h(PmProblems, { state: s, acts: acts }));
+    h(PmProblems, { state: s, acts: acts, onExperiment: props.onExperiment }));
 }
 
 /** On or off, through Hermes's own enable and disable for this profile, with what each needs to count. */
@@ -308,17 +308,20 @@ function PmProblems(props) {
         h("div", null,
           h("p", null, h("strong", { className: "poly-mono" }, p.key), ": " + p.message +
             (p.source === "gateway" ? " (the running gateway says so)" : p.source === "process" ? " (a running process says so)" : "")),
-          h(PmFix, { fix: p.fix, state: s, acts: props.acts })));
+          h(PmFix, { fix: p.fix, state: s, acts: props.acts, onExperiment: props.onExperiment })));
     })));
 }
 
-/** A problem's fix: quote the experiment's date, an action of the server (else its command to copy), a command, or the
-    way to Settings. */
+/** A problem's fix: quote the experiment's date, the experiment's card on this view, an action of the server (else its
+    command to copy), a command, or the way to Settings. */
 function PmFix(props) {
   const fix = props.fix, acts = props.acts;
   if (!fix) return null;
   if (fix.quote_until) {
     return h(PmSaveButton, { label: "Put the date in quotes", changes: { ablation: { share: (props.state.ablation || {}).share || 0, until: fix.quote_until } } });
+  }
+  if (fix.place === "experiment") {
+    return props.onExperiment ? h(Button, { variant: "ghost", onClick: props.onExperiment }, "Change it under Experiment") : null;
   }
   if (fix.action) {
     const asked = acts.poll.data || acts.poll.error;  // while /actions loads, the button says it is checking

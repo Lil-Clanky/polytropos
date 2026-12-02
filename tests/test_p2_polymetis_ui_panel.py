@@ -36,10 +36,16 @@ class Settings:
 
 def parse_mapping(values):
     problems = ["%s: not a Polymetis setting" % k for k in values if k not in DEFAULTS]
-    ablation = values.get("ablation") if isinstance(values.get("ablation"), dict) else {}
+    ablation = dict(values["ablation"]) if isinstance(values.get("ablation"), dict) else {}
+    share = ablation.get("share", 0)
+    if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 <= share <= 1:
+        problems.append("ablation.share: expected a number from 0 to 1")
+        ablation.pop("share")  # as Polymetis: an ablation with a problem does not run
     if isinstance(ablation.get("until"), datetime.date):
         problems.append("ablation.until: put the date in quotes, as YYYY-MM-DD")
-    return Settings({**DEFAULTS, **{k: v for k, v in values.items() if k in DEFAULTS}}), problems
+    kept = {k: v for k, v in values.items() if k in DEFAULTS}
+    kept["ablation"] = {**DEFAULTS["ablation"], **ablation}
+    return Settings({**DEFAULTS, **kept}), problems
 ''',
     "decide.py": '''
 def turn_key(chat, turn):
@@ -172,6 +178,22 @@ def test_state_reads_the_settings_the_gateway_and_the_experiment(home):
     assert panel.state(home)["ablation"]["state"] == "off"
 
 
+def test_a_share_polymetis_refuses_runs_no_experiment_and_says_why(home):
+    profile(home, settings={"ablation": {"share": 1.5, "until": day(7)}}, gateway={"ablation": "running"})
+    s = panel.state(home)
+    ab = s["ablation"]
+    assert (ab["state"], ab["configured"], ab["share"], ab["until"]) == ("refused", True, 1.5, day(7))  # the form shows it
+    assert ab["problem"] == "ablation.share: expected a number from 0 to 1"
+    assert next(p for p in s["problems"] if p["key"] == "ablation.share")["fix"] == {"place": "experiment"}
+
+    class Ctx:
+        hermes_home = home
+    check = next(c for c in panel.check_polymetis(Ctx) if c.id == "ablation.share")
+    assert check.status == "warn" and check.detail.startswith("No experiment runs until it is fixed")
+    profile(home, settings={"ablation": {"share": 0.25, "until": day(7)}}, gateway={"ablation": "running"})
+    assert panel.state(home)["ablation"]["problem"] is None
+
+
 def test_an_unquoted_end_date_is_a_problem_with_its_fix(home):
     profile(home)
     text = (home / "config.yaml").read_text(encoding="utf-8")
@@ -202,6 +224,20 @@ def test_decisions_join_running_turns_and_the_routers_requests(home):
     assert panel.decisions(home, {"tip": "sent"}, days=7)["total"] == 4
     assert panel.decisions(home, {"outcome": "running"}, days=7)["total"] == 1
     assert d["facets"]["platforms"] == ["cli", "telegram"] and "failed" in d["facets"]["outcomes"]
+
+
+def test_a_request_opens_in_the_routing_log_only_from_its_first_page(home):
+    now = time.time()
+    profile(home, now=now)
+
+    def line(turn, t):
+        return json.dumps({"time": t, "turn": turn, "profile": str(home), "slot": "ollama/qwen3:8b", "tier": "simple"}) + "\n"
+    # t1's request, then a page of newer ones: the routing log's first page ends just after it
+    others = [line(f"other{i}", now - 400 + i) for i in range(panel.LOG_PAGE - 1)]
+    (paths.state_dir() / board.TRACES).write_text(line("t1", now - 500) + "".join(others) + line("t0", now - 1), encoding="utf-8")
+    rows = {r.get("turn_id"): r for r in panel.decisions(home, {}, days=7)["rows"]}
+    assert rows[turn_id("t0")]["requests"][0]["on_first_page"] is True
+    assert rows[turn_id("t1")]["requests"][0]["on_first_page"] is False
 
 
 def test_the_report_is_polymetis_own_and_counts_here_for_an_older_one(home):

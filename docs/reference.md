@@ -881,17 +881,21 @@ and press Start the experiment. A running gateway starts it at its next load of 
 load the gateway's plugins again. Running sessions keep going without a group; a chat open in a terminal starts it at
 its next start. Stop ends it from the next turn. The view shows the sessions open in each group and the report's
 comparison: tool errors, corrections, repeats, failed turns and tokens per turn, for both groups. After a stop, the
-gateway still copies each request until it loads Polymetis again; a restart ends that.
+gateway still copies each request until it loads Polymetis again; a restart ends that. When Polymetis refuses the
+experiment's values, such as a share above 100 percent, the view says so and why: none runs until you save a share
+and a last day again, or stop it.
 
 **Decisions.** Each turn as Polymetis decided it, newest first, with the turns that run now; filter them by days,
 platform, level, tip, loaded skills, outcome and group, and page back with Show older decisions. Open one to read why
 the session has its level, how each candidate scored against `min_score` and why it is or is not in the tip, what the
-local request kept, the turn's tokens, tools and outcome, the settings it ran with, and its requests in the routing
-log with their route.
+local request kept, the models that answered, the turn's tokens, tools and outcome, the settings it ran with, and its
+requests in the routing log with their route. A request among the routing log's newest 50 opens there.
 
-**Skills.** Each skill of the index Polymetis saved, with how often it was a candidate, tipped, would have been tipped
-and loaded, its last scores and when a turn last loaded it. Pin and Block save at once. A pin of a skill the index
-lacks, or of a blocked skill, has no effect, and the table says so.
+**Skills.** Every skill Hermes has in this profile, and each name pinned or blocked, with how often it was a
+candidate, tipped, would have been tipped and loaded, its last scores and when a turn last loaded it. Pin and Block
+save at once. Turn off in Hermes and Turn on in Hermes change the skill for this profile, as Hermes's Skills page
+does; Hermes keeps its essential skills on, and the table says so. Show SKILL.md shows the skill's file. A pin of a
+skill Hermes has off or lacks, or of a blocked skill, has no effect, and the table says so.
 
 **Try a message.** Type a message to see the skills ranked as at a turn, the level a new session would get, the tip,
 and the scale of the scores, with the saved `min_score` and `max_tips` or values to try. The message goes only to the
@@ -913,7 +917,7 @@ Not installed, the view offers Install Polymetis, which runs `hermes plugins ins
 
 Settings, Polymetis holds the same settings with what each changes and from when. A level per platform lists the
 platforms Hermes knows, with its labels, and changes requests only while smaller local requests are on. `local_tools`
-cannot be empty. When each setting counts:
+cannot be empty: without a tool, a local model at lean or none can only answer in text. When each setting counts:
 
 | Setting | Counts from |
 |---|---|

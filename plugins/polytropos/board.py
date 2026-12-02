@@ -389,11 +389,14 @@ def skills(home: Path, now: float, days: int = 30) -> dict:
     for r in records:
         last_per_chat[_str(r.get("chat"))] = r
     tipped = [r for r in records if _strings(r.get("tip"))]
-    sent = [r for r in tipped if r.get("tip_given")]  # [84] a tip held back (apply off, the ablation group) is no tip
+    # --- p2-polymetis-ui [84]: a tip held back (apply off, the ablation group) is no tip; "tips" counts sent ones only
+    sent = [r for r in tipped if r.get("tip_given")]
     quiet = [r for r in tipped if not r.get("tip_given")]
 
     def hits(rows: list[dict]) -> int:
         return sum(1 for r in rows if set(_strings(r.get("tip"))) & set(_strings(r.get("used_skills"))))
+    tips = {"tips": {"turns": len(sent), "hits": hits(sent)}, "would_tip": {"turns": len(quiet), "hits": hits(quiet)}}
+    # --- end p2-polymetis-ui
     used = Counter(s for r in records for s in _strings(r.get("used_skills")))
     candidates = Counter(c[0] for r in records for c in _list(r.get("candidates"))
                          if isinstance(c, list) and c and _str(c[0]))
@@ -403,7 +406,7 @@ def skills(home: Path, now: float, days: int = 30) -> dict:
     return {**base, "records": len(records), "span_days": round(span_days, 1),
             "levels": dict(Counter(r["level"] for r in last_per_chat.values() if _str(r.get("level")))),
             "platforms": dict(Counter(r["platform"] for r in records if _str(r.get("platform")))),
-            "tips": {"turns": len(sent), "hits": hits(sent)}, "would_tip": {"turns": len(quiet), "hits": hits(quiet)},
+            **tips,  # p2-polymetis-ui [84]
             "offered": sum(r.get("offered_skills") or 0 for r in records if isinstance(r.get("offered_skills"), int)),
             "used": sum(used.values()), "top_used": [{"name": n, "count": c} for n, c in used.most_common(8)],
             "index": len(index), "unused": unused[:20],

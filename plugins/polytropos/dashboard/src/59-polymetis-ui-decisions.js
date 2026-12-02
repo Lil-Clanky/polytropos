@@ -23,6 +23,13 @@ function PmQuery(days, f, skill) {
 function PmNames(v) { return PmList(v).filter(function (n) { return typeof n === "string" && n; }); }
 function PmWord(code) { return String(code || "unknown").replace(/_/g, " "); }
 
+/** The models that answered a turn: Polymetis logs up to 3, the first and those the router fell back to. A running
+    turn has none yet; a finished one without any names the model it asked for. */
+function PmAnswered(r) {
+  const names = PmNames(r.answered_by);
+  return names.length ? names.join(", ") : r.live ? null : r.model || null;
+}
+
 /** Why the session of a decision has its level, in a sentence. */
 function PmLevelWhy(r) {
   const reason = r.level_reason || "", min = typeof r.min_score === "number" ? " (" + PmNum(r.min_score) + ")" : "";
@@ -144,7 +151,7 @@ function PmDecisions(props) {
               h("td", null, h(Badge, { tone: r.level ? "level-" + r.level : "plain" }, r.level || "undecided")),
               h("td", null, PmNames(r.tip).length ? PmNames(r.tip).join(", ") + (r.tip_given ? "" : " (not sent)") : "none"),
               h("td", null, PmNames(r.used_skills).join(", ") || "none"),
-              h("td", { className: "poly-mono" }, r.answered_by || r.model || "unknown"),
+              h("td", { className: "poly-mono" }, PmAnswered(r) || (r.live ? "not yet" : "unknown")),
               h("td", null, r.live ? h("span", { className: "poly-pm-running" }, h(StatusDot, { state: "ok" }), (r.route && PM_PHASE[r.route.phase]) || "running") : PmWord(r.outcome))),
             on ? h("tr", { className: "poly-row-map poly-pm-detail-row" }, h("td", { colSpan: 7, id: id }, h(PmDecisionDetail, { row: r, openRow: props.openRow }))) : null);
         })),
@@ -182,7 +189,7 @@ function PmDecisionDetail(props) {
     h("p", null, h("strong", null, "Local request "), r.local ? (PM_VARIANT[r.local] || r.local) + (PmNames(r.chosen).length ? ". The session's skills: " + PmNames(r.chosen).join(", ") + "." : ".")
       : "none prepared: the turn went to a cloud model, or smaller local requests were off."),
     h(KeyValue, { items: [
-      ["Answered by", r.answered_by || r.model || null],
+      ["Answered by", PmAnswered(r)],
       ["Tokens", r.tokens_in != null ? PmNum(r.tokens_in, 0) + " in, " + PmNum(r.tokens_out, 0) + " out" + (r.api_calls != null ? ", over " + PmCount(r.api_calls, "API call") : "") : null],
       ["Took", typeof r.duration_ms === "number" ? PmNum(r.duration_ms / 1000, 1) + " s" : null],
       ["Loaded skills", PmNames(r.used_skills).join(", ") || (r.live ? null : "none")],
@@ -215,6 +222,9 @@ function PmRequest(props) {
       h("span", { className: "poly-mono" }, q.slot || q.error || "no model answered"),
       q.tier ? h("span", { className: "poly-muted" }, q.tier + " route") : null,
       h(Button, { variant: "ghost", "aria-expanded": map, onClick: function () { setMap(!map); } }, map ? "Hide the route" : "Show the route"),
-      typeof props.openRow === "function" ? h(Button, { variant: "ghost", onClick: function () { props.openRow(q); } }, "Open in the routing log") : null),
+      // the routing log opens a row of its first page only, which holds the newest 50 requests
+      typeof props.openRow === "function" && q.on_first_page ? h(Button, { variant: "ghost", onClick: function () { props.openRow(q); } }, "Open in the routing log") : null),
+    typeof props.openRow === "function" && !q.on_first_page ? h("p", { className: "poly-muted poly-small" },
+      "Older than the routing log's first page of 50 requests, so it cannot open there; Show older requests in the routing log reaches it.") : null,
     map ? h(RouteMap, { row: q }) : null);
 }

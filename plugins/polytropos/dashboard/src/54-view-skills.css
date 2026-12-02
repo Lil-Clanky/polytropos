@@ -65,6 +65,11 @@
 .poly-pm-desc { margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 34rem; }
 .poly-pm-skills td { font-variant-numeric: tabular-nums; }
 .poly-pm-skill-actions { display: flex; flex-wrap: wrap; gap: 2px; }
+.poly-pm-skilldoc { padding: 4px 2px; animation: poly-fade 0.25s var(--poly-ease); }
+.poly-pm-skilldoc p { margin: 0; }
+.poly-pm-skillmd { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--poly-mono); font-size: 0.78rem; line-height: 1.5; color: var(--poly-text);
+  background: var(--poly-sunk); border: 1px solid var(--poly-line); border-radius: var(--poly-radius); padding: 10px 12px; margin: 0; max-height: 24rem; overflow: auto; }
+.poly-pm-skillmd:focus-visible { outline: 2px solid var(--poly-ring); outline-offset: 2px; }
 .poly-pm-unused-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .poly-pm-unused-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 0; border-bottom: 1px solid var(--poly-line); }
 .poly-pm-unused-item > .poly-mono { flex: 1 1 12rem; overflow-wrap: anywhere; }

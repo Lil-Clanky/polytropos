@@ -47,14 +47,17 @@ function PmLevels(props) {
       h(Button, { disabled: !adding || props.disabled, onClick: function () { update(adding, props.levels[0]); setAdding(""); } }, "Add")));
 }
 
-/** [101] Names Polymetis would ignore: not in its skill index, or pinned and blocked at once. */
+/** [101] Names Polymetis would ignore: not in its skill index, off in Hermes, or pinned and blocked at once. `known`:
+    the names Polymetis can rank (PmKnownSkills); `hermes`: Hermes's own list, or null while unknown. */
 function PmNameNotes(props) {
-  const known = PmList(props.known), names = PmNames(props.names);
-  const unknown = known.length ? names.filter(function (n) { return known.indexOf(n) < 0; }) : [];
+  const known = PmList(props.known), names = PmNames(props.names), hermes = PmList(props.hermes);
+  const off = names.filter(function (n) { return known.indexOf(n) < 0 && hermes.some(function (k) { return k.name === n; }); });
+  const unknown = known.length ? names.filter(function (n) { return known.indexOf(n) < 0 && off.indexOf(n) < 0; }) : [];
   const both = props.blocked ? names.filter(function (n) { return PmNames(props.blocked).indexOf(n) >= 0; }) : [];
-  if (!unknown.length && !both.length) return null;
+  if (!unknown.length && !off.length && !both.length) return null;
   return h("div", { className: "poly-pm-name-notes" },
     unknown.length ? h("p", { className: "poly-pm-warn" }, "Not in the skill index, so Polymetis ignores " + (unknown.length === 1 ? "it" : "them") + ": " + unknown.join(", ") + ". Check the name.") : null,
+    off.length ? h("p", { className: "poly-pm-warn" }, "Off in Hermes, so no request lists " + (off.length === 1 ? "it" : "them") + " and Polymetis ignores " + (off.length === 1 ? "it" : "them") + ": " + off.join(", ") + ".") : null,
     both.length ? h("p", { className: "poly-pm-warn" }, "Blocked too, and a block wins, so the pin has no effect: " + both.join(", ") + ".") : null);
 }
 
@@ -63,6 +66,7 @@ function PmSettings(props) {
   const installed = !!(pm && pm.installed);
   const st = usePoll(installed ? "/polymetis/state" : null, 60000), s = st.data;
   const tools = PmUseTools();
+  const hermes = PmUseHermesSkills(installed).list, known = PmKnownSkills(pm && pm.skills, hermes);
   if (!installed) {
     return h(Card, { title: "Polymetis" },
       h(EmptyState, { action: h(ViewLink, { view: "skills" }, "Install it in the Polymetis view ", h(Icon, { name: "arrow" })) },
@@ -96,12 +100,12 @@ function PmSettings(props) {
         h(Field, { id: "poly-max-tips", label: "max_tips: skills per tip", error: bad === "max_tips" ? "A whole number from 0 to 5" : null, help: "0 sends no tip, even with Tips on." },
           h(NumberInput, { id: "poly-max-tips", value: d.max_tips, min: 0, max: 5, onChange: function (v) { set("max_tips", v); } })),
         h(Field, { id: "poly-pin", label: "Pin", help: "A pinned skill ranks first and stays in a lean local request. It gets no tip below min_score, and changes nothing for cloud models. Ranking from the next turn, the local request from the next session." },
-          h(Chips, { id: "poly-pin", name: "pin", label: "Skill to pin", value: PmNames(d.pin), suggestions: pm.skills, onChange: function (v) { set("pin", v); } }),
-          h(PmNameNotes, { names: d.pin, known: pm.skills, blocked: d.block })),
+          h(Chips, { id: "poly-pin", name: "pin", label: "Skill to pin", value: PmNames(d.pin), suggestions: known, onChange: function (v) { set("pin", v); } }),
+          h(PmNameNotes, { names: d.pin, known: known, hermes: hermes, blocked: d.block })),
         h(Field, { id: "poly-block", label: "Block", help: "A blocked skill is never ranked or tipped, and leaves lean local requests. Hermes still lists it to cloud models and in full requests; to drop it there, turn it off on Hermes's Skills page." },
-          h(Chips, { id: "poly-block", name: "block", label: "Skill to block", value: PmNames(d.block), suggestions: pm.skills, onChange: function (v) { set("block", v); } }),
-          h(PmNameNotes, { names: d.block, known: pm.skills })),
-        h(Field, { id: "poly-local-tools", label: "Tools for local models", error: !tools0.length ? "Keep at least one tool: Polymetis refuses an empty list." : bad === "local_tools" ? "Check these tool names" : null,
+          h(Chips, { id: "poly-block", name: "block", label: "Skill to block", value: PmNames(d.block), suggestions: known, onChange: function (v) { set("block", v); } }),
+          h(PmNameNotes, { names: d.block, known: known, hermes: hermes })),
+        h(Field, { id: "poly-local-tools", label: "Tools for local models", error: !tools0.length ? "Keep at least one tool: without one, a local model at lean or none can only answer in text." : bad === "local_tools" ? "Check these tool names" : null,
           help: "The tools a smaller local request keeps, besides skill_view. Only while smaller local requests are on." },
           h(Chips, { id: "poly-local-tools", name: "local_tools", label: "Tool", value: tools0, suggestions: tools, onChange: function (v) { set("local_tools", v); } }),
           typos.length ? h("p", { className: "poly-pm-warn" }, "Hermes has no tool by " + (typos.length === 1 ? "this name" : "these names") + " in this profile: " + typos.join(", ") + ". A local request leaves " + (typos.length === 1 ? "it" : "them") + " out.") : null,
