@@ -17,6 +17,10 @@ so every profile has its own file in a shared folder. Beside it:
 - `<prefix>.lock`: the lock file (below). It stays.
 - `<prefix>.json.broken-<epoch seconds>`: a file the router could not count on, moved aside (below).
 
+`hermes polytropos purge` deletes the profile's file and its `.broken-*` copies, and leaves the lock file. The router
+then starts a new tally with the next request. A write that read the file before purge deleted it puts its days back;
+a second purge deletes them.
+
 The router writes the file only with `save_traces: true`, the default: it counts each trace line right after writing
 it. With traces off, the user wants no record of requests on disk, so nothing is counted. The file is compact JSON,
 replaced whole (a temp file, on disk through `fsync` before `os.replace`, so that a crash leaves the old file or the new
@@ -61,7 +65,7 @@ line). Every request of the router counts once, a request of a tool loop too; th
 | `models` | object | 1 to the model Hermes asked for: `auto`, `local`, `cloud` or a route name. A request that no model took counts too |
 | `classifier.calls` | int | 1 when the classifier was called for its decision: its trace line has `classifier_ms`, and `classifier_why` is not `guard` or `fit` (a local classifier that those checks left out, so no call went out). A decision holds for the turn, so the later requests of a turn add nothing |
 | `classifier.failed` | int | 1 when such a call gave no tier (`reason: classifier_error`), so the default route took the turn |
-| `classifier.skipped` | int | 1 when the router did not ask the classifier, because every route starts with the same model and none has a model on a local upstream (`classifier_why: routes identical`) |
+| `classifier.skipped` | int | 1 when the router did not ask the classifier, because every route starts with the same model and none has a model on this machine (`classifier_why: routes identical`) |
 | `memory.stripped` | int | 1 when stored memories stayed out of its request to a cloud model (`memory_to_cloud: strip`) |
 | `memory.dropped` | int | 1 when recalled memory was left out of its request so that it fit a local model's window |
 | `ponytail_stripped` | int | 1 when ponytail's rules were left out of its request to a local model (`ponytail_local: strip`) |

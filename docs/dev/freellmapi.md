@@ -118,23 +118,23 @@ Health checks from the outside in and reports the first problem it finds, in the
 
 ## Actions
 
-`freellmapi_api.ACTIONS` maps an id to an `Action(id, label, run, confirm, long, available)`. `run(home, params)` returns `{"ok": true, "message": ..., ...}` or raises `Problem(status, message, **extra)`. An action with `confirm` runs only with `{"confirm": true}` in its params; `run_action()` otherwise raises a 400 with `extra = {"confirm": "<the question>"}`. `long` actions take minutes, so a runner should run them as a job. `available(home)` says whether it can run on this machine now. Every action clears the cached views of the profile.
+`freellmapi_api.ACTIONS` maps an id to an `Action(id, label, run, confirm, long, available)`. `run(home, params)` returns `{"ok": true, "message": ..., ...}` or raises `Problem(status, message, **extra)`. An action with `confirm` runs only with `{"confirm": true}` in its params; `run_action()` otherwise raises a 400 with `extra = {"confirm": "<the question>"}`. A `long` action takes minutes, so `run_action()` refuses it with a 409 that points to `POST /actions/<id>`, where it runs as a job. `available(home)` says whether it can run on this machine now. Every action clears the cached views of the profile.
 
 | `id` | Confirm | Long | Result fields | Errors |
 |---|---|---|---|---|
 | `freellmapi.connect` | | | `message` | 401 or 503 with `session` (see [the session](#the-dashboard-session)); 502 when FreeLLMAPI hands out no key; 409 when Hermes refuses to write the key (a managed scope locks it) |
-| `freellmapi.repoint` | | | `changed`, `message` | 409: the profile sets no FreeLLMAPI address of its own, or one not on this machine |
-| `freellmapi.start` | | | `message` | 409 with `fix: "freellmapi.install_store"` when the Windows app is missing; 409 when Polytropos cannot start this kind; 500 |
-| `freellmapi.stop` | yes | | `message` | 409 unless it is the Polytropos service; 500 when FreeLLMAPI still answers on its port 30 seconds later (launchctl and systemctl can fail without a word), with the command that stops it by hand |
-| `freellmapi.restart` | | | `message` | 409 unless it is the Polytropos service; 500 when launchctl or systemctl refuses |
-| `freellmapi.install_store` | yes | yes | `message`, `output` (the last 12 lines of winget, masked) | 409 off Windows, or without winget (with `url`); 502 with `output` and `url`; 504 after 15 minutes |
+| `freellmapi.repoint` | | | `changed`, `message` | 409: the profile sets no FreeLLMAPI address of its own, or one not on this machine; 409 on a managed Hermes, with Hermes's message; 409 while a Polytropos command holds `state.lock` |
+| `freellmapi.start` | | | `message` | 409 with `fix: "freellmapi.install_store"` when the Windows app is missing; 409 when Polytropos cannot start this kind; 409 while a Polytropos command holds `state.lock`; 500 |
+| `freellmapi.stop` | yes | | `message` | 409 unless it is the Polytropos service, or while a Polytropos command holds `state.lock`; 500 when FreeLLMAPI still answers on its port 30 seconds later (launchctl and systemctl can fail without a word), with the command that stops it by hand |
+| `freellmapi.restart` | | | `message` | 409 unless it is the Polytropos service, or while a Polytropos command holds `state.lock`; 500 when launchctl or systemctl refuses |
+| `freellmapi.install_store` | yes | yes | `message`, `output` (the last 12 lines of winget, masked) | 409 from `run_action()`, as a long action; 409 off Windows, or without winget (with `url`); 502 with `output` and `url`; 504 after 15 minutes |
 | `freellmapi.login_start` | yes | | `message` | 409 for the `.exe` (its own switch) or without the app; 500 when Windows made no shortcut |
 | `freellmapi.privacy_default` | yes | | `turned_off` (platform ids), `message` | 502 with `turned_off` when FreeLLMAPI refused one |
 
 `describe_actions(home)` lists `[{"id", "label", "confirm", "long", "available"}]`.
 
 - **Connect** [4]. Fetches the unified key with `GET /api/settings/api-key` through the dashboard session and saves it as `FREELLMAPI_API_KEY` with Hermes's `save_env_value_secure`. A `key_refused` state means Connect again: the key was made anew.
-- **Repoint** [63], [9]. Changes only `plugins.entries.polytropos-router.upstreams.freellmapi.base_url`, and only its port, to the port FreeLLMAPI uses now. The routes stay. It holds Hermes's config lock, writes with Hermes's `save_config`, and records the old value in `state.json` so uninstall can put it back. Without an explicit address the router follows the port by itself after a gateway restart.
+- **Repoint** [63], [9]. Changes only `plugins.entries.polytropos-router.upstreams.freellmapi.base_url`, and only its port, to the port FreeLLMAPI uses now. The routes stay. It holds Hermes's config lock and `state.lock`, writes with Hermes's `save_config`, and records the old value in `state.json` so uninstall can put it back. A Polytropos command that ran meanwhile would write over that record, so repoint refuses while one holds `state.lock`. Without an explicit address the router follows the port by itself after a gateway restart.
 - **Privacy default** [7]. `PATCH /api/keys/platform/<p>` with `{"enabled": false}` for Kilo, AI Horde and OVH, on an existing install. A new managed install has them off already, see [Managed install](#managed-install).
 
 ## Routes
@@ -269,7 +269,7 @@ The managed service's last 200 log lines, with key shapes masked. A password res
 
 ### GET /freellmapi/actions and POST /freellmapi/actions/{id}
 
-`GET` returns `{"actions": describe_actions(home)}`. `POST` runs one action with the JSON body as its params, such as `{"confirm": true}`, and returns its result or its error: 404 for an unknown id, 400 with `confirm` (the question) when it needs one. A generic `/actions` route may serve the same registry; this route runs long actions in the request.
+`GET` returns `{"actions": describe_actions(home)}`. `POST` runs one action with the JSON body as its params, such as `{"confirm": true}`, and returns its result or its error: 404 for an unknown id, 400 with `confirm` (the question) when it needs one. It runs short actions only. A long action (`install_store`) answers 409 here and runs as a job through `POST /actions/<id>`.
 
 ### GET /models
 
@@ -296,7 +296,7 @@ A new managed install (no database yet) writes `declarative-config.json` (mode 0
           {"platform": "ovh", "enabled": false}]}
 ```
 
-- FreeLLMAPI applies it at every boot, before it listens, and does not boot with a missing or invalid file. Once the service answers as FreeLLMAPI, the file becomes `{}`, so a later boot cannot turn a provider off again. Install, update and rollback do that when their wait for the service ends, and `/status` does it whenever the managed service answers `/livez`, so an install whose 60-second wait ran out is settled at the next look at the tab. Start on the tab puts a missing file back: `{}` for an existing database. The bump workflow boots each new tag with this file.
+- FreeLLMAPI applies it at every boot, before it listens, and does not boot with a missing or invalid file. Once the service answers as FreeLLMAPI, the file becomes `{}`, so a later boot cannot turn a provider off again. Install, update and rollback do that when their wait for the service ends. Install on the running service does it too, and so do Start and Restart when the service answers before they restart it. `/status` does it whenever the managed service answers `/livez`, so an install whose 60-second wait ran out is settled at the next look at the tab. Start on the tab puts a missing file back: `{}` for an existing database. The bump workflow boots each new tag with this file.
 - The account keeps another program from claiming FreeLLMAPI's setup page, and lets the key helper sign in. Its password is in `dashboard-admin.json` (mode 0600). Install prints where it is, and that a password reset code appears in FreeLLMAPI's log (`Password-reset code: XXXXXXXXXX`): the user journal on Linux, `~/.local/state/polytropos/freellmapi.log` on macOS [79].
 - The email ends in `.invalid`, a domain that never exists, and passes FreeLLMAPI's zod email check.
 - An existing database (an earlier install, or `adopt`) gets `{}` and keeps its accounts and providers.
@@ -379,4 +379,4 @@ Polytropos works with both; nothing it calls changed shape.
   or warn state, the doctor's own items with part `freellmapi` are left out, so one cause shows once.
 - Every action in `ACTIONS` is also registered in the generic registry (`actions.py`), with part `freellmapi`, so
   `GET /actions`, `POST /actions/<id>` and `GET /jobs/<job>` run it as a job. The POST is the confirmation. The
-  `/freellmapi/actions` routes stay for the FreeLLMAPI views.
+  `/freellmapi/actions` routes stay for the FreeLLMAPI views and run short actions only: a long one answers 409 there.

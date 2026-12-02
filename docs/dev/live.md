@@ -24,7 +24,9 @@ headers:
 The router takes every `X-Polytropos-*` header out of the request before anything else, so none reaches an upstream.
 It uses them when both session and turn are set. Without them (a Hermes without the middleware, or a process without
 the polytropos plugin) it falls back to the turn the `pre_llm_call` hook stored for the last user message text, which
-two chats with the same text can share.
+two chats with the same text can share. It does so only when that stored turn has no Hermes turn id. A plugin whose
+hook stores a turn id also puts the headers on each request of that turn, so a request without them is one of Hermes's
+own calls, such as a title, and gets a turn of its own (`r<hex>`).
 
 ## The turn object
 
@@ -73,7 +75,7 @@ pointless (`why` `routes identical`).
 |---|---|---|---|
 | `started` | null | null | null |
 | `classifying` | the classifier | null | null |
-| `decided` | null | why the classifier gave no tier: `ambiguous`, `guard`, `fit`, `guard_stop`, `timed out`, `connection refused`, `HTTP <status>` or an error type; `routes identical` when the router did not ask it, because every route starts with the same model and none has a model on a local upstream; null otherwise | `{"tier", "reason", "classifier_ms", "model"}`, `classifier_ms` only when the classifier ran, `model` only for a model other than `auto` |
+| `decided` | null | why the classifier gave no tier: `ambiguous`, `guard`, `fit`, `guard_stop`, `timed out`, `connection refused`, `HTTP <status>` or an error type; `routes identical` when the router did not ask it, because every route starts with the same model and none has a model on this machine; null otherwise | `{"tier", "reason", "classifier_ms", "model"}`, `classifier_ms` only when the classifier ran, `model` only for a model other than `auto` |
 | `skip` | the model | `window`, `guard`, `fit` or `canary` | `{"need", "window"}` tokens for `window`; `{"last": true}` for `canary` (tried last); else null |
 | `trying` | the model | null | what the router left out of this model's request, or null: `"memory": "stripped"` (stored memories stayed out) or `"dropped"` (recalled memory left out to fit), `"ponytail": "stripped"` (ponytail's rules left out for a local model) |
 | `routed` | the model | null | what FreeLLMAPI said about its answer, each key only when it sent it: `via` the model that answered (`X-Routed-Via`), `hops` its failed attempts before that, `hops_total` how many failed (`X-Fallback-Attempts`). Right after `trying` once the headers arrive, so for a stream before its first chunk |
