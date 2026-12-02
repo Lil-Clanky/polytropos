@@ -79,7 +79,7 @@ function LiveUseFeed() {
 function LiveRunningTurns(feed) { return ((feed.data && feed.data.turns) || []).filter(LiveIsRunning); }
 
 /** One key for a turn of Hermes, from a turn object or a trace line: the session and the turn id. A line without a
-    turn id (a router before 0.4.0) is a turn of its own. */
+    turn id is a turn of its own: from a router before 0.4.0, or of a turn the router named itself (r…, m…). */
 function LiveTurnKey(x) { return x.turn ? "turn:" + (x.session || "") + ":" + x.turn : "line:" + keyOf(x); }
 
 /** A function from session id to its title in Hermes ("" when it has none, or not yet). Asks GET /sessions/titles

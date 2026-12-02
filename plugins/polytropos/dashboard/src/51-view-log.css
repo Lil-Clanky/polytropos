@@ -20,3 +20,4 @@
 .poly-live-running { display: inline-flex; align-items: center; gap: 6px; color: var(--poly-ok-text); font-size: 0.8rem; }
 .poly-live-chat-cell { max-width: 240px; }
 .poly-live-requests { display: block; color: var(--poly-muted); font-size: 0.74rem; }
+.poly-live-search { width: 14rem; }

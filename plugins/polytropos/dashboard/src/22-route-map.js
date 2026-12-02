@@ -18,8 +18,12 @@ function LiveObject(v) { return v && typeof v === "object" && !Array.isArray(v) 
 function LiveList(v) { return Array.isArray(v) ? v : []; }
 function LiveFailText(why) { return LiveFailWords[why] || (typeof why === "string" && why ? why : "failed"); }
 function LiveHopText(why) { return LiveHopWords[why] || (typeof why === "string" && why ? why.replace(/_/g, " ") : "failed"); }
-function LiveModelName(slot) { return typeof slot === "string" && slot ? modelOf(slot) : "unknown model"; }
-function LiveUpstream(slot) { return typeof slot === "string" && slot.indexOf("/") > 0 ? upstreamOf(slot) : ""; }  // FreeLLMAPI may name a model without its provider
+// upstream/model; FreeLLMAPI may name a model without its provider, and a fusion label (fusion(a+b -> c)) is one name
+function LivePlain(slot) { return slot.indexOf("/") > 0 && slot.indexOf("(") < 0; }
+function LiveModelName(slot) { return typeof slot === "string" && slot ? (LivePlain(slot) ? modelOf(slot) : slot) : "unknown model"; }
+function LiveUpstream(slot) { return typeof slot === "string" && LivePlain(slot) ? upstreamOf(slot) : ""; }
+/** FreeLLMAPI's X-Routed-Via when no model answered: its cache, or its answer to an earlier try of the request. */
+function LiveViaWord(via) { return via === "cache" ? "FreeLLMAPI's cache" : via === "idempotency" ? "FreeLLMAPI's replay of an earlier answer" : null; }
 function LiveWhereWord(local) { return local === true ? "locally" : local === false ? "in the cloud" : ""; }
 function LiveLower(text) { return text.charAt(0).toLowerCase() + text.slice(1); }
 
@@ -42,8 +46,9 @@ function LiveTried(req, slot) {
   return any;
 }
 
-/** FreeLLMAPI's own attempts behind its model auto, and the model that answered there. */
-function LiveHops(req, d, from, t) {
+/** FreeLLMAPI's own attempts behind its model auto, and what answered there. One rule for a live turn and a replay:
+    any via but the model asked, unless that model is on this machine, whose servers name none. */
+function LiveHops(req, d, from, local, t) {
   const hops = LiveList(d.hops).slice(0, 10);
   hops.forEach(function (hop) {
     hop = LiveObject(hop);
@@ -51,7 +56,9 @@ function LiveHops(req, d, from, t) {
   });
   const more = (LiveNumber(d.hops_total) || 0) - hops.length;
   if (more > 0) LivePush(req, { kind: "hop", slot: null, more: more, t: t });
-  if (typeof d.via === "string" && d.via) LivePush(req, { kind: "via", slot: d.via, local: false, from: from, t: t });
+  if (typeof d.via === "string" && d.via && d.via !== from && local !== true) {
+    LivePush(req, { kind: "via", slot: d.via, local: LiveViaWord(d.via) ? null : false, from: from, t: t });
+  }
 }
 
 /** The route model of a live turn object: the turn's decision, then each request's stops in order and its end. */
@@ -80,7 +87,7 @@ function LiveModelOfTurn(turn) {
     } else if (s.kind === "trying") {
       LivePush(req, { kind: "model", slot: s.slot, local: s.local, detail: d, t: t });
     } else if (s.kind === "routed") {
-      LiveHops(req, d, s.slot, t);
+      LiveHops(req, d, s.slot, s.local, t);
     } else if (s.kind === "failed" && !d.end) {
       const tried = LiveTried(req, s.slot);
       if (tried) {
@@ -128,8 +135,7 @@ function LiveModelOfLines(lines) {
     if (r.slot) {
       LivePush(req, { kind: "model", slot: r.slot, local: typeof r.local === "boolean" ? r.local : null,
         detail: { memory: r.memory || null, ponytail: r.ponytail || null }, t: null });
-      const via = typeof r.served_by === "string" && r.served_by.indexOf("/") > 0 && r.served_by !== r.slot ? r.served_by : null;
-      LiveHops(req, { hops: r.hops, hops_total: r.hops_total, via: via }, r.slot, null);
+      LiveHops(req, { hops: r.hops, hops_total: r.hops_total, via: r.served_by }, r.slot, r.local, null);
       if (ttft != null && think) LivePush(req, { kind: "thinking", t: at + ttft - think, until: at + ttft });
       if (ttft != null) LivePush(req, { kind: "answering", t: at + ttft, until: took != null ? at + took : null });
     }
@@ -173,7 +179,7 @@ function LiveAnswerOf(m) {
   return req ? req.stops.filter(function (s) { return s.lit; })[0] || null : null;
 }
 
-function LiveAnswerName(stop) { return stop.kind === "via" ? stop.slot : LiveModelName(stop.slot); }
+function LiveAnswerName(stop) { return stop.kind === "via" ? LiveViaWord(stop.slot) || stop.slot : LiveModelName(stop.slot); }
 
 /** How the turn got its route, in words. */
 function LiveReasonText(dec) {
@@ -204,7 +210,7 @@ function LivePhaseWords(m) {
     return dec.state === "running" ? "Classifying the request" : dec.state === "done" && dec.tier ? "Sending it on the " + dec.tier + " route" : "Choosing a route";
   }
   if (s.kind === "model") return "Trying " + LiveModelName(s.slot) + (s.local != null ? " " + LiveWhereWord(s.local) : "");
-  if (s.kind === "via") return "Waiting for " + s.slot + " through FreeLLMAPI";
+  if (s.kind === "via") return "Waiting for " + LiveAnswerName(s) + (LiveViaWord(s.slot) ? "" : " through FreeLLMAPI");
   if (s.kind === "wait") return "Waiting for a model to take the connection";
   if (s.kind === "thinking") return "Thinking" + on(answer);
   if (s.kind === "answering") return "Answering" + on(answer);
@@ -238,13 +244,13 @@ function LiveStopText(s, m, now, ended) {
       sub: s.more ? "also failed inside FreeLLMAPI" : (LiveUpstream(s.slot) ? LiveUpstream(s.slot) + ", " : "") + LiveHopText(s.why) + (s.ms != null ? " after " + seconds(s.ms) : ""), notes: notes };
   }
   if (s.kind === "model" || s.kind === "via") {
-    const d = s.detail || {};
+    const d = s.detail || {}, viaWord = s.kind === "via" ? LiveViaWord(s.slot) : null;
     if (d.memory === "stripped") notes.push("stored memory stayed on this machine");
     if (d.memory === "dropped") notes.push("recalled memory left out to fit");
     if (d.ponytail === "stripped") notes.push("ponytail's rules left out");
     const where = s.local === true ? "local" : s.local === false ? "cloud" : null;
-    const sub = s.kind === "via" ? (LiveUpstream(s.slot) ? LiveUpstream(s.slot) + " · " : "") + "through FreeLLMAPI" : [LiveUpstream(s.slot), where].filter(Boolean).join(" · ");
-    return { word: s.lit ? (ended ? "Answered: " : "Answering: ") : running ? "Now trying: " : "Tried: ", title: LiveModelName(s.slot), sub: sub + (running && s.t != null ? " · " + lasted(s.t, null) : ""), notes: notes };
+    const sub = viaWord ? "no model asked" : s.kind === "via" ? (LiveUpstream(s.slot) ? LiveUpstream(s.slot) + " · " : "") + "through FreeLLMAPI" : [LiveUpstream(s.slot), where].filter(Boolean).join(" · ");
+    return { word: s.lit ? (ended ? "Answered: " : "Answering: ") : running ? "Now trying: " : "Tried: ", title: viaWord || LiveModelName(s.slot), sub: sub + (running && s.t != null ? " · " + lasted(s.t, null) : ""), notes: notes };
   }
   if (s.kind === "wait") return { word: running ? "Now: " : "Waited: ", title: "Waiting", sub: "every model refused the connection" + (s.seconds != null ? "; tries again after " + s.seconds + " s" : ""), notes: notes };
   if (s.kind === "thinking" || s.kind === "answering") {
@@ -322,12 +328,13 @@ function RouteMap(props) {
   if (mini) return h("span", { className: "poly-live-mini", "aria-hidden": "true" }, drawing);
   const now = m.running && m.started != null ? ((props.now || Date.now() / 1000) - m.started) * 1000 : null;
   return h("div", { className: "poly-live-map", role: "group", "aria-label": props.label || "Route of this turn" },
+    // at an end a button stays focusable (aria-disabled, not disabled), so the keyboard does not fall back to the page
     n > 1 ? h("div", { className: "poly-live-reqs", role: "group", "aria-label": "Requests of this turn" },
-      h("button", { type: "button", className: "poly-live-req", disabled: index === 0, "aria-label": "Earlier request",
-        onClick: function () { setPick(index - 1); } }, "‹"),
+      h("button", { type: "button", className: "poly-live-req", "aria-disabled": index === 0 ? "true" : undefined, "aria-label": "Earlier request",
+        onClick: function () { if (index > 0) setPick(index - 1); } }, "‹"),
       h("span", { className: "poly-live-req-label" }, "Request " + (index + 1) + " of " + n + (index === n - 1 && m.running ? ", running" : "")),
-      h("button", { type: "button", className: "poly-live-req", disabled: index === n - 1, "aria-label": "Later request",
-        onClick: function () { setPick(index + 1 >= n - 1 ? null : index + 1); } }, "›")) : null,
+      h("button", { type: "button", className: "poly-live-req", "aria-disabled": index === n - 1 ? "true" : undefined, "aria-label": "Later request",
+        onClick: function () { if (index < n - 1) setPick(index + 1 >= n - 1 ? null : index + 1); } }, "›")) : null,
     h("div", { className: "poly-live-map-scroll" },
       h("div", { className: "poly-live-canvas", style: { width: stops.length * g.col + "px" } },
         drawing,

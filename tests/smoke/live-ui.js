@@ -1,8 +1,9 @@
 "use strict";
 /* p2-live-ui: the live views (docs/dev/live-ui.md). The Overview's Now card, the routing log per turn with running
-   turns on top, the route map (live and replayed, a request at a time, FreeLLMAPI's hops, thinking and answering),
-   the header dot while a turn runs, and the strips on Hermes's Chat and Sessions pages, each also while it loads,
-   fails, finds nothing or talks to a server without the route. */
+   turns on top (its search, its filters per request, turns the router named itself), the route map (live and
+   replayed, a request at a time, FreeLLMAPI's hops and what answered behind auto, thinking and answering), the header
+   dot while a turn runs, and the strips on Hermes's Chat (a new and a resumed chat) and Sessions pages, each also while
+   it loads, fails, finds nothing or talks to a server without the route. */
 
 function step(t, kind, slot, local, why, detail) {
   return { t_ms: t, kind: kind, slot: slot || null, local: local == null ? null : local, why: why || null, detail: detail || null };
@@ -129,12 +130,21 @@ async function nowCard(H) {
   H.assert(H.hasClass("poly-live-header-running")(pill), "the header dot beats while a turn runs");
   H.assert.strictEqual(pill.props["aria-label"], "Polytropos: FreeLLMAPI is not running, and 3 more items; 2 turns run, the newest: thinking on cerebras/qwen-3-235b in the cloud");
   // a tool loop: the newest request, and the earlier one a click away
-  const loop = map(H, v.tree, 1);
+  const loop = map(H, v.tree, 1), reqButton = function (tree, label) {
+    return H.findOne(tree, function (n) { return n.tag === "button" && n.props["aria-label"] === label; }, label);
+  };
   has(H, loop, ["Request 2 of 2, running", "channel hint: cli", "Now: Answering"], "the tool loop");
-  H.click(H.findOne(loop, function (n) { return n.tag === "button" && n.props["aria-label"] === "Earlier request"; }, "Earlier request"));
+  H.assert(reqButton(loop, "Later request").props["aria-disabled"] === "true" && !reqButton(loop, "Later request").props.disabled, "at the newest request Later stays focusable");
+  H.click(reqButton(loop, "Earlier request"));
   v.tree = await v.root.settle(v.roots);
   H.clean(v.root, v.tree, "live-ui earlier request");
   has(H, map(H, v.tree, 1), ["Request 1 of 2", "Answered: qwen3:8b", "ponytail's rules left out", "Answering", "1.5 s", "End: Done", "2.4 s · 1.2k in · 80 out"], "the earlier request");
+  const first = reqButton(map(H, v.tree, 1), "Earlier request");
+  H.assert(first.props["aria-disabled"] === "true" && !first.props.disabled, "at the first request Earlier stays focusable, so focus stays on it");
+  H.click(first);
+  v.tree = await v.root.settle(v.roots);
+  has(H, map(H, v.tree, 1), ["Request 1 of 2"], "Earlier at the first request does nothing");
+  H.assert(reqButton(map(H, v.tree, 1), "Later request").props["aria-disabled"] === undefined, "and Later works again");
   // the chat's link opens it in Hermes, with the profile
   v = await show(H, { url: "/polytropos?profile=work", routes: running });
   const link = H.findOne(v.tree, function (n) { return n.tag === "a" && H.textOf(n) === "Plan the trip"; }, "the chat link");
@@ -224,6 +234,123 @@ async function routingLog(H) {
   H.ok("live-ui: chats by id where the server has no titles");
 }
 
+function logRows(H, tree) { return H.findAll(tree, function (n) { return n.tag === "tr" && n.props.tabIndex === 0; }); }
+
+/** The search narrows the rows loaded to those whose chat, route, models or reasons hold every word typed. */
+async function logSearch(H) {
+  const NOW = H.NOW;
+  const v = await show(H, { url: "/polytropos?view=log", routes: { "GET /live": { turns: [thinking(NOW), toolLoop(NOW), finished(NOW)], now: NOW } } });
+  const all = logRows(H, v.tree).length;
+  async function search(text) {
+    H.findOne(v.tree, function (n) { return n.tag === "input" && n.props.type === "search" && n.props["aria-label"] === "Search the log"; }, "the search box")
+      .props.onChange({ target: { value: text } });
+    v.tree = await v.root.settle(v.roots);
+    H.clean(v.root, v.tree, "live-ui search " + JSON.stringify(text));
+    return logRows(H, v.tree);
+  }
+  let rows = await search("fix  BUILD");
+  H.assert(rows.length === 1 && H.textOf(rows[0]).indexOf("Fix the build") >= 0, "a chat's title finds its turn, words in any case");
+  has(H, v.tree, ["1 turn matches"], "the count, for screen readers");
+  rows = await search("connection refused");
+  H.assert(rows.length === 1 && H.textOf(rows[0]).indexOf("gemini-2.5-flash") >= 0, "an error's text finds the turn it failed");
+  rows = await search("cerebras");
+  H.assert(rows.length === 1 && H.hasClass("poly-live-row-running")(rows[0]), "a model behind FreeLLMAPI finds the turn that runs on it");
+  rows = await search("desktop");
+  H.assert(rows.length === 1 && H.textOf(rows[0]).indexOf("Plan the trip") >= 0, "a platform finds its turns");
+  rows = await search("abc123456");
+  H.assert.strictEqual(rows.length, 1, "a session id finds its turn");
+  rows = await search("no such thing");
+  H.assert.strictEqual(rows.length, 0, "nothing matches");
+  has(H, v.tree, ["No turns match this search.", "0 turns match", "The search looks in the 3 requests loaded; Show older requests loads more."], "an honest empty search");
+  rows = await search("");
+  H.assert.strictEqual(rows.length, all, "an empty search shows every row again");
+  H.ok("live-ui: the routing log's search by title, error, model, platform and session");
+}
+
+/** Turns the router named itself (r… for a request of no known turn, m… for a Hermes that names none) have trace lines
+    without a turn id: once its line is in, a finished one is one row, not two. */
+async function routerNamed(H) {
+  const NOW = H.NOW;
+  function done(turn, session, end) {
+    return Object.assign(finished(NOW), { turn: turn, session: session, platform: session ? "cli" : null, started: end - 2.3, updated: end });
+  }
+  function lineOf(t) {
+    return { time: t.updated + 0.004, turn: null, session: t.session, platform: t.platform, profile: "/home/x/.hermes", tier: "simple", reason: "classifier",
+      slot: "ollama/qwen3:8b", local: true, usage: { in: 1200, out: 80 }, duration_ms: 2300, ended: "done" };
+  }
+  const aux = done("r0123456789ab", null, NOW - 6), hooks = done("m1796170000000", "s-70", NOW - 3);
+  let v = await show(H, { url: "/polytropos?view=log", routes: { "GET /live": { turns: [hooks, aux], now: NOW }, "GET /traces": { rows: [lineOf(hooks), lineOf(aux)], more: false } } });
+  H.clean(v.root, v.tree, "live-ui router-named turns");
+  let rows = logRows(H, v.tree);
+  H.assert.strictEqual(rows.length, 2, "two router-named turns and their lines: two rows");
+  H.assert(!rows.some(H.hasClass("poly-live-row-running")) && H.textOf(rows[0]).indexOf("s-70") >= 0 && H.textOf(rows[1]).indexOf("no chat id") >= 0, "the lines' rows");
+  // before its line is in, such a turn is a row of its own
+  v = await show(H, { url: "/polytropos?view=log", routes: { "GET /live": { turns: [hooks, aux], now: NOW }, "GET /traces": { rows: [lineOf(aux)], more: false } } });
+  rows = logRows(H, v.tree);
+  H.assert(rows.length === 2 && H.textOf(rows[0]).indexOf("s-70") >= 0, "a finished turn whose line is not in yet stays a row");
+  H.ok("live-ui: turns the router named itself are one row each");
+}
+
+/** A filter returns some requests of a turn, so it lists requests: two failed requests 90 s apart are two rows of 1 s. */
+async function filtered(H) {
+  const NOW = H.NOW;
+  const fail = function (time) {
+    return { time: time, turn: "t-9", session: "s-9", platform: "cli", profile: "/home/x/.hermes", tier: "simple", reason: "classifier", slot: null,
+      error: "UpstreamDown", ended: "failed", duration_ms: 1000, failed: [{ slot: "ollama/qwen3:8b", why: "connection refused", t: 1, ms: 1 }] };
+  };
+  const v = await show(H, { url: "/polytropos?view=log", routes: { "GET /live": { turns: [], now: NOW }, "GET /traces": function (rest) {
+    return new URLSearchParams(rest.split("?")[1]).get("kind") === "errors" ? { rows: [fail(NOW - 10), fail(NOW - 100)], more: false } : { rows: [], more: false };
+  } } });
+  H.click(H.findOne(v.tree, H.button("Errors"), "the Errors filter"));
+  v.tree = await v.root.settle(v.roots);
+  H.clean(v.root, v.tree, "live-ui errors filter");
+  const rows = logRows(H, v.tree);
+  H.assert.strictEqual(rows.length, 2, "two failed requests of one turn are two rows");
+  rows.forEach(function (r) {
+    has(H, r, ["s-9", "UpstreamDown", "1.0 s"], "a failed request");
+    H.assert(H.textOf(r).indexOf("requests") < 0, "a request's row counts no requests");
+  });
+  has(H, v.tree, ["Requests, newest first."], "the table says its rows are requests");
+  H.ok("live-ui: the filters list single requests");
+}
+
+/** FreeLLMAPI's answers that no model gave (its cache, a replay), its fusion labels and its models without a provider:
+    worded alike live and replayed. */
+async function vias(H) {
+  const NOW = H.NOW;
+  const cached = { turn: "t-80", session: "s-80", platform: "cli", profile: "/home/x/.hermes", started: NOW - 3, updated: NOW - 2.9,
+    phase: "done", running: false, tier: "simple", reason: "classifier", model: "auto", slot: "freellmapi/auto", local: false, via: "cache",
+    usage: { in: 300, out: 20 }, duration_ms: 100, ttft_ms: null, thinking_ms: null, steps: [
+      step(0, "started"),
+      step(1, "decided", null, null, null, { tier: "simple", reason: "classifier", classifier_ms: 1 }),
+      step(2, "trying", "freellmapi/auto", false),
+      step(90, "routed", "freellmapi/auto", false, null, { via: "cache" }),
+      step(100, "done", "freellmapi/auto", false, null, { end: true, duration_ms: 100, usage: { in: 300, out: 20 } })] };
+  const line = function (ago, turn, via) {
+    return { time: NOW - ago, turn: turn, session: "s-" + turn, platform: "cli", profile: "/home/x/.hermes", tier: "simple", reason: "classifier",
+      slot: "freellmapi/auto", local: false, served_by: via, usage: { in: 300, out: 20 }, duration_ms: 100, ended: "done" };
+  };
+  const fusion = "fusion(groq/a+cerebras/b -> groq/c)";
+  const lines = [line(20, "t-81", "cache"), line(40, "t-82", "idempotency"), line(60, "t-83", fusion), line(80, "t-84", "mistral-small")];
+  let v = await show(H, { url: "/polytropos?view=log", routes: { "GET /live": { turns: [cached], now: NOW }, "GET /traces": { rows: lines, more: false } } });
+  H.clean(v.root, v.tree, "live-ui vias");
+  let rows = logRows(H, v.tree);
+  H.assert.strictEqual(rows.length, 5, "the live turn and four replayed ones");
+  [["s-80", "FreeLLMAPI's cache"], ["s-t-81", "FreeLLMAPI's cache"], ["s-t-82", "FreeLLMAPI's replay of an earlier answer"], ["s-t-83", fusion], ["s-t-84", "mistral-small"]]
+    .forEach(function (c, i) { has(H, rows[i], c, "what answered behind auto, row " + i); });
+  H.click(rows[0]);
+  v.tree = await v.root.settle(v.roots);
+  has(H, map(H, v.tree, 0), ["Answered: FreeLLMAPI's cache", "no model asked"], "the cache in the live turn's map");
+  H.click(logRows(H, v.tree)[3]);
+  v.tree = await v.root.settle(v.roots);
+  H.clean(v.root, v.tree, "live-ui fusion route");
+  has(H, map(H, v.tree, 0), ["Answered: " + fusion, "through FreeLLMAPI"], "a fusion label is one name");
+  H.assert(H.textOf(map(H, v.tree, 0)).indexOf("fusion(groq ·") < 0, "a fusion label is not split into provider and model");
+  v = await show(H, { routes: { "GET /live": { turns: [cached], now: NOW } } });
+  has(H, v.tree, ["simple route · answered by FreeLLMAPI's cache · 0.1 s"], "the Now card's last turn, no cloud claimed for the cache");
+  H.ok("live-ui: FreeLLMAPI's cache, replays, fusion labels and bare model names, live and replayed alike");
+}
+
 /** Hermes stopped a turn while FreeLLMAPI waited on a model it names without its provider: nobody answered. */
 async function stoppedTurn(H) {
   const NOW = H.NOW;
@@ -265,10 +392,32 @@ async function strips(H) {
   v = await show(H, { url: "/chat", routes: { "GET /live": { turns: [finished(NOW)], now: NOW } } }, chat);
   H.clean(v.root, v.tree, "live-ui chat strip idle");
   has(H, v.tree, ["Last route: simple route · answered by qwen3:8b locally · 2.3 s", "just now", "Fix the build"], "the idle chat strip");
-  H.assert.strictEqual(v.env.asked("/traces?limit=1&kind=all"), 0, "no trace line needed while /live has the turn");
+  H.assert.strictEqual(v.env.asked("/traces?limit=50&kind=all"), 0, "no trace line needed while /live has the turn");
   v = await show(H, { url: "/chat", routes: { "GET /live": { turns: [], now: NOW } } }, chat);
   H.clean(v.root, v.tree, "live-ui chat strip from the traces");
   has(H, v.tree, ["Last route: simple route · answered by qwen3:8b locally · 2.3 s", "Fix the build"], "the chat strip from the newest trace line");
+  // a new chat: a request of no chat (the router's r…) is no chat's turn
+  const aux = Object.assign(finished(NOW), { turn: "r00aa11bb22cc", session: null, platform: null, started: NOW - 5.3, updated: NOW - 3 });
+  v = await show(H, { url: "/chat", routes: { "GET /live": { turns: [aux, finished(NOW)], now: NOW } } }, chat);
+  has(H, v.tree, ["Fix the build"], "a new chat's strip skips a turn of no chat");
+  // a resumed chat names itself in the address: the strip follows it, not a newer or running turn of another chat
+  const resumed = Object.assign(finished(NOW), { turn: "t-1", session: "20261202_101500_ab12", started: NOW - 62.3, updated: NOW - 60 });
+  v = await show(H, { url: "/chat?resume=20261202_101500_ab12", routes: { "GET /live": { turns: [toolLoop(NOW), aux, resumed], now: NOW } } }, chat);
+  H.clean(v.root, v.tree, "live-ui chat strip resumed");
+  const own = H.findOne(v.tree, H.hasClass("poly-live-strip"), "the resumed chat's strip");
+  has(H, own, ["Last route: simple route · answered by qwen3:8b locally · 2.3 s", "Plan the trip", "the newest turn of this chat"], "the resumed chat's strip");
+  H.assert(H.textOf(own).indexOf("Answering") < 0 && own.props.title.indexOf("newest turn of this chat") >= 0 && own.props.title.indexOf("which chat is on screen") < 0,
+    "another chat's running turn does not take the strip, and the tooltip names this chat");
+  const chatLines = { rows: [
+    { time: NOW - 100, turn: null, session: null, profile: "/home/x/.hermes", tier: "simple", reason: "classifier", slot: "ollama/qwen3:8b", local: true, duration_ms: 900 },
+    { time: NOW - 200, turn: "t-2", session: "20261202_093000_cd34", profile: "/home/x/.hermes", tier: "simple", reason: "classifier", slot: "ollama/qwen3:8b", local: true, duration_ms: 900 },
+    { time: NOW - 300, turn: "t-3", session: "20261202_101500_ab12", profile: "/home/x/.hermes", tier: "complex", reason: "classifier", slot: "freellmapi/auto", local: false,
+      served_by: "groq/llama-3.3-70b", duration_ms: 4000 }], more: true };
+  v = await show(H, { url: "/chat?resume=20261202_101500_ab12", routes: { "GET /live": { turns: [toolLoop(NOW)], now: NOW }, "GET /traces": chatLines } }, chat);
+  H.clean(v.root, v.tree, "live-ui chat strip resumed, from the traces");
+  has(H, v.tree, ["Last route: complex route · answered by groq/llama-3.3-70b in the cloud · 4.0 s", "Plan the trip"], "the resumed chat's newest trace line");
+  v = await show(H, { url: "/chat?resume=20261202_000000_none", routes: { "GET /live": { turns: [toolLoop(NOW)], now: NOW }, "GET /traces": chatLines } }, chat);
+  H.assert.strictEqual(H.textOf(v.tree), "", "a resumed chat with no turn yet: nothing, not another chat's turn");
   // nothing to say, loading, no /live: nothing on Hermes's page; a failure: one line and Try again
   for (const c of [[{ turns: [], now: NOW }, { rows: [], more: false }], ["pending", null], [404, null]]) {
     const routes = { "GET /live": c[0] };
@@ -282,10 +431,11 @@ async function strips(H) {
   has(H, v.tree, ["Could not read the running turns: The server failed (500)", "Try again"], "the failing chat strip");
   H.ok("live-ui: the chat strip running, idle, from the traces, empty, loading, missing and failing");
 
-  // the Sessions page: today's turns, the local share, failures, the most used models, the tab
+  // the Sessions page: today's turns, the local share, failures, the tab
   v = await show(H, { url: "/sessions" }, sessions);
   H.clean(v.root, v.tree, "live-ui sessions strip");
-  has(H, v.tree, ["Polytropos today", "40 turns", "65% local", "1 request failed", "most answers: qwen3:8b (800), gemini-2.5-flash (434)", "Open Polytropos"], "the sessions strip");
+  has(H, v.tree, ["Polytropos today", "40 turns", "65% local", "1 request failed", "Open Polytropos"], "the sessions strip");
+  H.assert(H.textOf(v.tree).indexOf("qwen3:8b") < 0, "no model list: /summary's served_by holds only what FreeLLMAPI named");
   H.assert.strictEqual(H.findOne(v.tree, function (n) { return n.tag === "a" && H.textOf(n) === "Open Polytropos"; }, "the tab link").props.href, "/polytropos");
   const quiet = function (rest) { const s = H.fixtures()["GET /summary"](rest); s.requests = 0; s.turns = 0; s.local = 0; s.cloud = 0; s.failed = 0; s.served_by = []; return s; };
   v = await show(H, { url: "/sessions", routes: { "GET /summary": quiet } }, sessions);
@@ -328,6 +478,10 @@ module.exports = {
   checks: async function (H) {
     await nowCard(H);
     await routingLog(H);
+    await logSearch(H);
+    await routerNamed(H);
+    await filtered(H);
+    await vias(H);
     await stoppedTurn(H);
     await strips(H);
     await everywhere(H);

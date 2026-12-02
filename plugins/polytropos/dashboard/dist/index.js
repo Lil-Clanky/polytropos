@@ -1835,8 +1835,12 @@ function LiveObject(v) { return v && typeof v === "object" && !Array.isArray(v) 
 function LiveList(v) { return Array.isArray(v) ? v : []; }
 function LiveFailText(why) { return LiveFailWords[why] || (typeof why === "string" && why ? why : "failed"); }
 function LiveHopText(why) { return LiveHopWords[why] || (typeof why === "string" && why ? why.replace(/_/g, " ") : "failed"); }
-function LiveModelName(slot) { return typeof slot === "string" && slot ? modelOf(slot) : "unknown model"; }
-function LiveUpstream(slot) { return typeof slot === "string" && slot.indexOf("/") > 0 ? upstreamOf(slot) : ""; }  // FreeLLMAPI may name a model without its provider
+// upstream/model; FreeLLMAPI may name a model without its provider, and a fusion label (fusion(a+b -> c)) is one name
+function LivePlain(slot) { return slot.indexOf("/") > 0 && slot.indexOf("(") < 0; }
+function LiveModelName(slot) { return typeof slot === "string" && slot ? (LivePlain(slot) ? modelOf(slot) : slot) : "unknown model"; }
+function LiveUpstream(slot) { return typeof slot === "string" && LivePlain(slot) ? upstreamOf(slot) : ""; }
+/** FreeLLMAPI's X-Routed-Via when no model answered: its cache, or its answer to an earlier try of the request. */
+function LiveViaWord(via) { return via === "cache" ? "FreeLLMAPI's cache" : via === "idempotency" ? "FreeLLMAPI's replay of an earlier answer" : null; }
 function LiveWhereWord(local) { return local === true ? "locally" : local === false ? "in the cloud" : ""; }
 function LiveLower(text) { return text.charAt(0).toLowerCase() + text.slice(1); }
 
@@ -1859,8 +1863,9 @@ function LiveTried(req, slot) {
   return any;
 }
 
-/** FreeLLMAPI's own attempts behind its model auto, and the model that answered there. */
-function LiveHops(req, d, from, t) {
+/** FreeLLMAPI's own attempts behind its model auto, and what answered there. One rule for a live turn and a replay:
+    any via but the model asked, unless that model is on this machine, whose servers name none. */
+function LiveHops(req, d, from, local, t) {
   const hops = LiveList(d.hops).slice(0, 10);
   hops.forEach(function (hop) {
     hop = LiveObject(hop);
@@ -1868,7 +1873,9 @@ function LiveHops(req, d, from, t) {
   });
   const more = (LiveNumber(d.hops_total) || 0) - hops.length;
   if (more > 0) LivePush(req, { kind: "hop", slot: null, more: more, t: t });
-  if (typeof d.via === "string" && d.via) LivePush(req, { kind: "via", slot: d.via, local: false, from: from, t: t });
+  if (typeof d.via === "string" && d.via && d.via !== from && local !== true) {
+    LivePush(req, { kind: "via", slot: d.via, local: LiveViaWord(d.via) ? null : false, from: from, t: t });
+  }
 }
 
 /** The route model of a live turn object: the turn's decision, then each request's stops in order and its end. */
@@ -1897,7 +1904,7 @@ function LiveModelOfTurn(turn) {
     } else if (s.kind === "trying") {
       LivePush(req, { kind: "model", slot: s.slot, local: s.local, detail: d, t: t });
     } else if (s.kind === "routed") {
-      LiveHops(req, d, s.slot, t);
+      LiveHops(req, d, s.slot, s.local, t);
     } else if (s.kind === "failed" && !d.end) {
       const tried = LiveTried(req, s.slot);
       if (tried) {
@@ -1945,8 +1952,7 @@ function LiveModelOfLines(lines) {
     if (r.slot) {
       LivePush(req, { kind: "model", slot: r.slot, local: typeof r.local === "boolean" ? r.local : null,
         detail: { memory: r.memory || null, ponytail: r.ponytail || null }, t: null });
-      const via = typeof r.served_by === "string" && r.served_by.indexOf("/") > 0 && r.served_by !== r.slot ? r.served_by : null;
-      LiveHops(req, { hops: r.hops, hops_total: r.hops_total, via: via }, r.slot, null);
+      LiveHops(req, { hops: r.hops, hops_total: r.hops_total, via: r.served_by }, r.slot, r.local, null);
       if (ttft != null && think) LivePush(req, { kind: "thinking", t: at + ttft - think, until: at + ttft });
       if (ttft != null) LivePush(req, { kind: "answering", t: at + ttft, until: took != null ? at + took : null });
     }
@@ -1990,7 +1996,7 @@ function LiveAnswerOf(m) {
   return req ? req.stops.filter(function (s) { return s.lit; })[0] || null : null;
 }
 
-function LiveAnswerName(stop) { return stop.kind === "via" ? stop.slot : LiveModelName(stop.slot); }
+function LiveAnswerName(stop) { return stop.kind === "via" ? LiveViaWord(stop.slot) || stop.slot : LiveModelName(stop.slot); }
 
 /** How the turn got its route, in words. */
 function LiveReasonText(dec) {
@@ -2021,7 +2027,7 @@ function LivePhaseWords(m) {
     return dec.state === "running" ? "Classifying the request" : dec.state === "done" && dec.tier ? "Sending it on the " + dec.tier + " route" : "Choosing a route";
   }
   if (s.kind === "model") return "Trying " + LiveModelName(s.slot) + (s.local != null ? " " + LiveWhereWord(s.local) : "");
-  if (s.kind === "via") return "Waiting for " + s.slot + " through FreeLLMAPI";
+  if (s.kind === "via") return "Waiting for " + LiveAnswerName(s) + (LiveViaWord(s.slot) ? "" : " through FreeLLMAPI");
   if (s.kind === "wait") return "Waiting for a model to take the connection";
   if (s.kind === "thinking") return "Thinking" + on(answer);
   if (s.kind === "answering") return "Answering" + on(answer);
@@ -2055,13 +2061,13 @@ function LiveStopText(s, m, now, ended) {
       sub: s.more ? "also failed inside FreeLLMAPI" : (LiveUpstream(s.slot) ? LiveUpstream(s.slot) + ", " : "") + LiveHopText(s.why) + (s.ms != null ? " after " + seconds(s.ms) : ""), notes: notes };
   }
   if (s.kind === "model" || s.kind === "via") {
-    const d = s.detail || {};
+    const d = s.detail || {}, viaWord = s.kind === "via" ? LiveViaWord(s.slot) : null;
     if (d.memory === "stripped") notes.push("stored memory stayed on this machine");
     if (d.memory === "dropped") notes.push("recalled memory left out to fit");
     if (d.ponytail === "stripped") notes.push("ponytail's rules left out");
     const where = s.local === true ? "local" : s.local === false ? "cloud" : null;
-    const sub = s.kind === "via" ? (LiveUpstream(s.slot) ? LiveUpstream(s.slot) + " · " : "") + "through FreeLLMAPI" : [LiveUpstream(s.slot), where].filter(Boolean).join(" · ");
-    return { word: s.lit ? (ended ? "Answered: " : "Answering: ") : running ? "Now trying: " : "Tried: ", title: LiveModelName(s.slot), sub: sub + (running && s.t != null ? " · " + lasted(s.t, null) : ""), notes: notes };
+    const sub = viaWord ? "no model asked" : s.kind === "via" ? (LiveUpstream(s.slot) ? LiveUpstream(s.slot) + " · " : "") + "through FreeLLMAPI" : [LiveUpstream(s.slot), where].filter(Boolean).join(" · ");
+    return { word: s.lit ? (ended ? "Answered: " : "Answering: ") : running ? "Now trying: " : "Tried: ", title: viaWord || LiveModelName(s.slot), sub: sub + (running && s.t != null ? " · " + lasted(s.t, null) : ""), notes: notes };
   }
   if (s.kind === "wait") return { word: running ? "Now: " : "Waited: ", title: "Waiting", sub: "every model refused the connection" + (s.seconds != null ? "; tries again after " + s.seconds + " s" : ""), notes: notes };
   if (s.kind === "thinking" || s.kind === "answering") {
@@ -2139,12 +2145,13 @@ function RouteMap(props) {
   if (mini) return h("span", { className: "poly-live-mini", "aria-hidden": "true" }, drawing);
   const now = m.running && m.started != null ? ((props.now || Date.now() / 1000) - m.started) * 1000 : null;
   return h("div", { className: "poly-live-map", role: "group", "aria-label": props.label || "Route of this turn" },
+    // at an end a button stays focusable (aria-disabled, not disabled), so the keyboard does not fall back to the page
     n > 1 ? h("div", { className: "poly-live-reqs", role: "group", "aria-label": "Requests of this turn" },
-      h("button", { type: "button", className: "poly-live-req", disabled: index === 0, "aria-label": "Earlier request",
-        onClick: function () { setPick(index - 1); } }, "‹"),
+      h("button", { type: "button", className: "poly-live-req", "aria-disabled": index === 0 ? "true" : undefined, "aria-label": "Earlier request",
+        onClick: function () { if (index > 0) setPick(index - 1); } }, "‹"),
       h("span", { className: "poly-live-req-label" }, "Request " + (index + 1) + " of " + n + (index === n - 1 && m.running ? ", running" : "")),
-      h("button", { type: "button", className: "poly-live-req", disabled: index === n - 1, "aria-label": "Later request",
-        onClick: function () { setPick(index + 1 >= n - 1 ? null : index + 1); } }, "›")) : null,
+      h("button", { type: "button", className: "poly-live-req", "aria-disabled": index === n - 1 ? "true" : undefined, "aria-label": "Later request",
+        onClick: function () { if (index < n - 1) setPick(index + 1 >= n - 1 ? null : index + 1); } }, "›")) : null,
     h("div", { className: "poly-live-map-scroll" },
       h("div", { className: "poly-live-canvas", style: { width: stops.length * g.col + "px" } },
         drawing,
@@ -2645,7 +2652,8 @@ POLY.help.push(
 // --- src/51-view-log.js
 // --- the routing log: the router's turns, newest first. A turn that runs is on top and fills in live (GET /live); the
 // others come from the trace lines, one per request, polled every 5 s and put together per turn of Hermes. A row
-// opens the turn's route map and names its chat.
+// opens the turn's route map and names its chat. The filters other than All list single requests, and a search
+// narrows the rows loaded.
 
 const LOG_CAP = 300;  // trace lines kept while polling; Show older requests adds more on purpose
 const LOG_FILTERS = [["all", "All"], ["local", "Local"], ["cloud", "Cloud"], ["fallbacks", "Fell back"], ["errors", "Errors"]];
@@ -2660,15 +2668,33 @@ function memoryMark(mode) {
   return null;
 }
 
-/** The trace lines (newest first, as the server sends them) as turns, newest first, each with its lines oldest first. */
-function LiveLogTurns(lines) {
+/** The trace lines (newest first, as the server sends them) as turns, newest first, each with its lines oldest first.
+    `apart`: a row per line, for a filter, which returns only the lines of a turn that match it. */
+function LiveLogTurns(lines, apart) {
   const turns = new Map();
   lines.forEach(function (r) {
-    const k = LiveTurnKey(r);
+    const k = apart ? "line:" + keyOf(r) : LiveTurnKey(r);
     if (!turns.has(k)) turns.set(k, []);
     turns.get(k).unshift(r);
   });
   return Array.from(turns, function (e) { return { key: e[0], lines: e[1], model: LiveModelOfLines(e[1]) }; });
+}
+
+/** Whether `lines` hold the line of a finished turn the router named itself (r… for a request of no known turn, m…
+    for a Hermes that names none). Its lines carry no turn id: the line is the one of its chat written at its end. */
+function LiveLogLineIn(t, lines) {
+  const end = Number(t.updated) || 0, session = t.session || null;
+  return lines.some(function (r) { return !r.turn && (r.session || null) === session && Math.abs((Number(r.time) || 0) - end) <= 2; });
+}
+
+/** What a search looks in, lower case: the chat (its title, session id and platform), the route, and every model and
+    reason in the turn's requests, the error that ended one included. */
+function LiveLogText(m, title) {
+  const parts = [title, m.session, m.platform, m.decision.tier];
+  m.requests.forEach(function (req) {
+    req.stops.concat(req.end ? [req.end] : []).forEach(function (s) { parts.push(s.slot, s.why, s.why && LiveFailText(s.why)); });
+  });
+  return parts.filter(function (p) { return typeof p === "string" && p; }).join("\n").toLowerCase();
 }
 
 /** A row's cells, from the turn's route model and its trace lines (none for a turn of /live). */
@@ -2735,6 +2761,7 @@ function LiveLogRow(props) {
 function RoutingLog(props) {
   const traces = ((props.status || {}).router || {}).traces;
   const [kind, setKind] = useState("all");
+  const [query, setQuery] = useState("");
   const [rows, setRows] = useState([]);  // trace lines, newest first
   const [loaded, setLoaded] = useState(false);  // the first answer for this filter came
   const [more, setMore] = useState(false);
@@ -2797,11 +2824,12 @@ function RoutingLog(props) {
       setMore(d.more);
     }, function (e) { setError(problem(e)); });
   }
-  const groups = useMemo(function () { return LiveLogTurns(rows); }, [rows]);
+  const turns = kind === "all";  // else a row is a request: a filter matches requests, not whole turns
+  const groups = useMemo(function () { return LiveLogTurns(rows, !turns); }, [rows, turns]);
   const have = new Set(groups.map(function (g) { return g.key; }));
   const nowS = LiveNowS();
-  const live = kind !== "all" ? [] : ((feed.data && feed.data.turns) || []).filter(function (t) {
-    return LiveIsRunning(t) || (loaded && !have.has(LiveTurnKey(t)) && nowS - (Number(t.updated) || 0) < LiveLogKeep);
+  const live = !turns ? [] : ((feed.data && feed.data.turns) || []).filter(function (t) {
+    return LiveIsRunning(t) || (loaded && !have.has(LiveTurnKey(t)) && !LiveLogLineIn(t, rows) && nowS - (Number(t.updated) || 0) < LiveLogKeep);
   }).map(function (t) { return { key: LiveTurnKey(t), lines: null, model: LiveModelOfTurn(t) }; });
   const liveKeys = new Set(live.map(function (r) { return r.key; }));
   const list = live.concat(groups.filter(function (g) { return !liveKeys.has(g.key); }));
@@ -2817,24 +2845,35 @@ function RoutingLog(props) {
     look.current = { keys: keys, fresh: fresh };
   }
   const titleOf = LiveUseTitles(list.map(function (r) { return r.model.session; }));
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = !words.length ? list : list.filter(function (r) {
+    const text = LiveLogText(r.model, titleOf(r.model.session));
+    return words.every(function (w) { return text.indexOf(w) >= 0; });
+  });
   const legacy = rows.some(function (r) { return r.profile == null; });
   return h(Card, { title: "Routing log", className: "poly-log-card",
-    extra: h("div", { className: "poly-chips", role: "group", "aria-label": "Filter the log" }, LOG_FILTERS.map(function (k) {
-      return h("button", { key: k[0], type: "button", "aria-pressed": kind === k[0], className: "poly-chip" + (kind === k[0] ? " poly-chip-on" : ""), onClick: function () { setKind(k[0]); } }, k[1]);
-    })) },
+    extra: h("div", { className: "poly-inline" },
+      h("input", { className: "poly-input poly-live-search", type: "search", placeholder: "Search the log", value: query, "aria-label": "Search the log",
+        onChange: function (e) { setQuery(e.target.value); } }),
+      h("div", { className: "poly-chips", role: "group", "aria-label": "Filter the log" }, LOG_FILTERS.map(function (k) {
+        return h("button", { key: k[0], type: "button", "aria-pressed": kind === k[0], className: "poly-chip" + (kind === k[0] ? " poly-chip-on" : ""), onClick: function () { setKind(k[0]); } }, k[1]);
+      }))) },
     h(ErrorState, { error: error, title: "Could not read the log", onRetry: load }),
     traces === false ? h(EmptyState, { action: h(ViewLink, { view: "settings" }, "Turn it on under Settings, Router") },
       "The routing log is off (save_traces: false), so new requests are not written down.") : null,
-    list.length ? h(Table, { caption: "Turns, newest first; a turn that runs is on top. Press Enter on a row to see its route.",
+    h("p", { className: "poly-sr", role: "status" }, words.length ? plural(found.length, turns ? "turn" : "request") + (found.length === 1 ? " matches" : " match") : ""),
+    found.length ? h(Table, { caption: (turns ? "Turns, newest first; a turn that runs is on top." : "Requests, newest first.") + " Press Enter on a row to see its route.",
       columns: ["Time", "Chat", "Where", "Route", "Answered by", "Tried", "Tokens in / out", "Took"] },
-      list.map(function (r) {
+      found.map(function (r) {
         const isOpen = open === r.key;
         return h(LiveLogRow, { key: r.key, row: r, open: isOpen, fresh: look.current.fresh.has(r.key), title: titleOf(r.model.session), now: nowS,
           onToggle: function () { setOpen(isOpen ? null : r.key); } });
       }))
+      : list.length ? h(EmptyState, null, "No " + (turns ? "turns" : "requests") + " match this search.")
       : !loaded && !error ? h(Skeleton, { lines: 6, label: "Loading the log" })
-      : loaded && traces !== false ? h(EmptyState, null, kind === "all" ? "No requests yet. They show here as soon as a turn runs." : "No requests in this filter yet.")
+      : loaded && traces !== false ? h(EmptyState, null, turns ? "No requests yet. They show here as soon as a turn runs." : "No requests in this filter yet.")
       : null,
+    words.length && more ? h("p", { className: "poly-muted poly-small" }, "The search looks in the " + plural(rows.length, "request") + " loaded; Show older requests loads more.") : null,
     legacy ? h("p", { className: "poly-muted poly-small" }, "? marks a line from a router before 0.4.0, which did not name its profile.") : null,
     more ? h("div", { className: "poly-more" }, h(Button, { onClick: older }, "Show older requests")) : null);
 }
@@ -2844,8 +2883,9 @@ POLY.help.push(
   { view: "log", term: "Chat", text: "The Hermes chat of the turn: its title where Hermes has one, else its session id, and the platform it came from. The link opens the chat in Hermes." },
   { view: "log", term: "Where", text: "Local: a model on this machine answered. Cloud: a model of a cloud provider, through FreeLLMAPI or a key of your own. A turn of several requests can show both." },
   { view: "log", term: "Tried", text: "Models the router passed over or that failed before one answered, over all requests of the turn. Open a row to see each with its reason." },
-  { view: "log", term: "Tokens in / out", text: "What the models reported, summed over the turn; ≈ marks the router's own estimate where a model reported nothing." },
-  { view: "log", term: "Turn", text: "One message to Hermes and all it did for it: often several requests to the router, one per round of tools. A row is a turn; its route map shows one request at a time." },
+  { view: "log", term: "Tokens in / out", text: "What the models reported, summed over the row's requests; ≈ marks the router's own estimate where a model reported nothing." },
+  { view: "log", term: "Turn", text: "One message to Hermes and all it did for it: often several requests to the router, one per round of tools. Under All a row is a turn, and its route map shows one request at a time; the other filters list the single requests that match." },
+  { view: "log", term: "Search", text: "Narrows the rows loaded to those whose chat (its title, session id or platform), route, models or reasons, such as an error, hold every word you type. Show older requests loads more to search." },
   { view: "log", term: "Route map", text: "The way a request went: the route and why, each model tried (one passed over or failed bends away, with its reason), FreeLLMAPI's own attempts behind auto, the model that answered, which lights up, and how long it thought and answered." });
 
 // --- src/52-view-models.js
@@ -3303,7 +3343,7 @@ function LiveUseFeed() {
 function LiveRunningTurns(feed) { return ((feed.data && feed.data.turns) || []).filter(LiveIsRunning); }
 
 /** One key for a turn of Hermes, from a turn object or a trace line: the session and the turn id. A line without a
-    turn id (a router before 0.4.0) is a turn of its own. */
+    turn id is a turn of its own: from a router before 0.4.0, or of a turn the router named itself (r…, m…). */
 function LiveTurnKey(x) { return x.turn ? "turn:" + (x.session || "") + ":" + x.turn : "line:" + keyOf(x); }
 
 /** A function from session id to its title in Hermes ("" when it has none, or not yet). Asks GET /sessions/titles
@@ -3554,41 +3594,45 @@ function HeaderStatus() {
 POLY.slots.push({ slot: "header-right", Component: HeaderStatus });
 
 // --- src/73-slot-live-ui-chat.js
-// --- the strip on Hermes's Chat page (slot chat:top, p2-live-ui): this profile's newest running turn as a small route
-// map with what it does now; when nothing runs, the last route in one line. Hermes gives a plugin there no way to know
-// which chat is on screen (no props, no session id), so the strip shows the profile's newest turn and names its chat.
-// With several chats that can be another one, as its tooltip and its text for screen readers say.
+// --- the strip on Hermes's Chat page (slot chat:top, p2-live-ui): the newest running turn of the chat as a small route
+// map with what it does now; when nothing runs, its last route in one line. Hermes gives a plugin there no props. A
+// resumed chat names itself in the address (?resume=<id>), so the strip follows that chat; a new chat does not, so the
+// strip shows the profile's newest turn of any chat and names it, which with several chats can be another one, as its
+// tooltip and its text for screen readers say.
 
 const LiveStripTip = "Polytropos shows the newest turn of this profile here. Hermes does not tell plugins which chat is on screen, so with several chats this can be another chat than the one you see.";
+const LiveStripTipChat = "Polytropos shows the newest turn of this chat here. When Hermes goes on with the chat under a new session, as after it compressed the conversation, reload the page to follow it.";
 
 function LiveChatStrip() {
   const feed = LiveUseFeed();
-  const turns = (feed.data && feed.data.turns) || [];
+  const resume = new URLSearchParams(location.search).get("resume");  // read at every render: Hermes changes it in place
+  const ours = function (x) { return resume ? x.session === resume : !!x.session; };  // a request of no chat is no chat's turn
+  const turns = ((feed.data && feed.data.turns) || []).filter(ours);
   const turn = turns.filter(LiveIsRunning)[0] || turns[0] || null;  // running ones come first
   const idle = !!feed.data && !turn;
-  const last = usePoll(idle ? "/traces?limit=1&kind=all" : null, 60000);  // older than /live keeps: the newest trace line
-  const line = idle && last.data && Array.isArray(last.data.rows) && last.data.rows[0] ? last.data.rows[0] : null;
+  const last = usePoll(idle ? "/traces?limit=50&kind=all" : null, 60000);  // older than /live keeps: the newest trace line of the chat
+  const line = idle && last.data && Array.isArray(last.data.rows) ? last.data.rows.filter(ours)[0] || null : null;
   const m = turn ? LiveModelOfTurn(turn) : line ? LiveModelOfLines([line]) : null;
   const titleOf = LiveUseTitles(m && m.session ? [m.session] : []);
   if (feed.missing || (!feed.data && !feed.error)) return null;  // nothing on Hermes's page until there is something to say
   if (!m) {
-    if (feed.data) return null;  // no turn yet
+    if (feed.data) return null;  // no turn of the chat yet
     return h("div", { className: "poly poly-live-strip" },
       h("span", { className: "poly-live-strip-name" }, "Polytropos"),
       h("span", { className: "poly-muted" }, "Could not read the running turns: " + feed.error),
       h("button", { type: "button", className: "poly-link", onClick: feed.reload }, "Try again"));
   }
-  const now = LiveNowS(), words = LivePhaseWords(m);
+  const now = LiveNowS(), words = LivePhaseWords(m), tip = resume ? LiveStripTipChat : LiveStripTip;
   const took = m.running && m.started != null ? Math.max(0, (now - m.started) * 1000) : null;
   const when = turn ? Number(turn.updated) - LiveFeed.skew : line.time;
-  return h("div", { className: "poly poly-live-strip" + (m.running ? " poly-live-strip-running" : ""), title: LiveStripTip },
+  return h("div", { className: "poly poly-live-strip" + (m.running ? " poly-live-strip-running" : ""), title: tip },
     h("span", { className: "poly-live-strip-name" }, m.running ? h(LiveBeat) : null, "Polytropos"),
     m.running ? h(RouteMap, { model: m, mini: true }) : null,
     m.running ? h("span", { className: "poly-live-phase" }, words)
       : h("span", { className: "poly-live-strip-line" }, h("span", { className: "poly-muted" }, "Last route: "), LiveRouteLine(m)),
     h("span", { className: "poly-mono poly-muted" }, took != null ? seconds(took) : ago(when)),
     m.session ? h("span", { className: "poly-live-strip-chat" }, h("span", { className: "poly-muted" }, "chat"), h(LiveChatLink, { session: m.session, title: titleOf(m.session) })) : null,
-    h("span", { className: "poly-sr" }, LiveStripTip),
+    h("span", { className: "poly-sr" }, tip),
     m.running ? h("span", { className: "poly-sr", role: "status" }, words) : null,
     h(ViewLink, { view: "log", className: "poly-link poly-live-strip-link" }, "Routing log"));
 }
@@ -3597,8 +3641,8 @@ POLY.slots.push({ slot: "chat:top", Component: LiveChatStrip });
 
 // --- src/74-slot-live-ui-sessions.js
 // --- the strip on Hermes's Sessions page (slot sessions:top, p2-live-ui): where today's turns went, since Hermes's
-// own pages name only the model auto. Today's turns, the share a model on this machine answered, the failures, the
-// models that answered most, and a link to the tab.
+// own pages name only the model auto. Today's turns, the share a model on this machine answered, the failures and a
+// link to the tab.
 
 function LiveSessionsStrip() {
   const s = usePoll("/summary?days=7", 60000);  // the Overview's own question, so the server answers it from its cache
@@ -3609,7 +3653,7 @@ function LiveSessionsStrip() {
       h("span", { className: "poly-muted" }, "Could not count today's turns: " + s.error),
       h("button", { type: "button", className: "poly-link", onClick: s.reload }, "Try again"));
   }
-  const d = s.data, answered = (d.local || 0) + (d.cloud || 0), top = (d.served_by || []).slice(0, 2);
+  const d = s.data, answered = (d.local || 0) + (d.cloud || 0);
   return h("div", { className: "poly poly-live-strip", role: "region", "aria-label": "Polytropos today" },
     h("span", { className: "poly-live-strip-name" }, "Polytropos today"),
     d.requests ? [
@@ -3617,7 +3661,6 @@ function LiveSessionsStrip() {
       h("span", { key: "local" }, answered ? pct(d.local || 0, answered) + "% local" : "none answered yet"),
       d.failed ? h("span", { key: "failed", className: "poly-live-failed" }, h(StatusDot, { state: "bad" }), plural(d.failed, "request") + " failed")
         : h("span", { key: "failed", className: "poly-muted" }, "no failures"),
-      top.length ? h("span", { key: "top", className: "poly-muted" }, "most answers: " + top.map(function (x) { return x.name + " (" + num(x.count) + ")"; }).join(", ")) : null,
     ] : h("span", { className: "poly-muted" }, "No turns yet today."),
     h(ViewLink, { view: "overview", className: "poly-link poly-live-strip-link" }, "Open Polytropos"));
 }
