@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Response
 
 _PACKAGE = Path(__file__).resolve().parent.parent
 _NAME = "polytropos_dashboard"
@@ -104,33 +104,29 @@ _API_VERSION = board.plugin_version(_PACKAGE)
 
 
 @router.get("/memory")
-def memory(store: str = Query("", max_length=500), q: str = Query("", max_length=200)):
+def memory(response: Response, store: str = Query("", max_length=500), q: str = Query("", max_length=200),
+           status: str = Query("all", max_length=10)):
+    if status not in ("all", "current", "ended"):
+        raise HTTPException(status_code=400, detail="status must be all, current or ended")
+    response.headers["Cache-Control"] = "no-store"  # personal data: not for the browser's disk cache
     home = _home()
-    data = recall.view(home, board.config(home), store=store, query=q)
+    data = recall.view(home, board.config(home), store=store, query=q, status=status)
     with _jobs_lock:
         job = _reindex.get(str(home))
-        data["reindexing"] = job is not None and job.poll() is None
+        code = job.poll() if job is not None else None
+    data["reindexing"] = job is not None and code is None
+    data["reindex"] = {"running": data["reindexing"], "exit_code": code}  # a failed index says so
     return data
 
 
 @router.post("/memory/forget")
 def forget(body: dict = Body(...)):
     """Holographic forgets one fact for good. It stops coming back in recall; copies in old sessions stay."""
-    import sqlite3
     store, fact = body.get("store"), body.get("id")
     if not isinstance(store, str) or isinstance(fact, bool) or not isinstance(fact, int):
         raise HTTPException(status_code=400, detail="store must be a store's name and id a number")
     home = _home()
-    try:
-        result = recall.forget(home, board.config(home), store, fact)
-    except LookupError as error:
-        raise HTTPException(status_code=404, detail=str(error))
-    except ValueError as error:  # Holographic's own settings do not read, so it opens no store either
-        raise HTTPException(status_code=409, detail=str(error))
-    except ImportError:
-        raise HTTPException(status_code=409, detail="Holographic is not installed in this profile")
-    except sqlite3.OperationalError:
-        raise HTTPException(status_code=409, detail="Holographic's database is busy. Try again in a moment.")
+    result = _memory_call(lambda: recall.forget(home, board.config(home), store, fact))
     board.forget(("status", str(home)))  # the fact count changed
     return result
 
@@ -153,6 +149,110 @@ def reindex():
                                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                                stderr=subprocess.DEVNULL)
     return {"reindexing": True}
+
+
+# --- memory work package: the graph, a fact's card, corrections, hidden facts, MEMORY.md entries and a note's text.
+# Shapes and examples: docs/dev/memory.md. Personal data: never cached by the browser, no share or export of it.
+def _memory_call(call):
+    """Run a memory action, with its errors as JSON a person can act on, never a traceback."""
+    import sqlite3
+    try:
+        return call()
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except (ValueError, recall.Unavailable) as error:
+        raise HTTPException(status_code=409, detail=str(error))
+    except ImportError:
+        raise HTTPException(status_code=409, detail="Holographic is not installed in this profile")
+    except sqlite3.OperationalError:
+        raise HTTPException(status_code=409, detail=recall.BUSY)
+    except sqlite3.DatabaseError as error:  # a damaged store, such as "file is not a database"
+        raise HTTPException(status_code=409, detail=f"Holographic's database could not be read "
+                                                    f"({type(error).__name__}). Run hermes polytropos doctor.")
+    except RuntimeError as error:  # such as Holographic's HistoryTooNew: a newer release wrote the store
+        raise HTTPException(status_code=409, detail=f"The change was refused ({type(error).__name__}). Run hermes "
+                                                    "polytropos doctor to see why.")
+    except OSError as error:  # such as MEMORY.md while another program holds it on Windows
+        raise HTTPException(status_code=409, detail=f"A file is in use or cannot be written ({type(error).__name__})."
+                                                    " Try again in a moment.")
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=f"The memory action failed ({type(error).__name__}).")
+
+
+def _number(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+@router.get("/memory/graph")
+def memory_graph(response: Response, store: str = Query("", max_length=500), limit: int = Query(300, ge=1, le=1000),
+                 notes: bool = Query(True)):
+    response.headers["Cache-Control"] = "no-store"
+    home = _home()
+    return _memory_call(lambda: recall.graph(home, board.config(home), store=store, limit=limit, with_notes=notes))
+
+
+@router.get("/memory/fact")
+def memory_fact(response: Response, store: str = Query(..., max_length=500), fact: int = Query(..., alias="id", ge=0)):
+    response.headers["Cache-Control"] = "no-store"
+    home = _home()
+    return _memory_call(lambda: recall.fact(home, board.config(home), store, fact))
+
+
+@router.get("/memory/note")
+def memory_note(response: Response, path: str = Query(..., min_length=4, max_length=400)):
+    response.headers["Cache-Control"] = "no-store"
+    home = _home()
+    return _memory_call(lambda: recall.note(board.config(home), path))
+
+
+@router.post("/memory/correct")
+def memory_correct(body: dict = Body(...)):
+    """Holographic corrects a fact's text; the old text stays in its history."""
+    store, fact, text = body.get("store"), body.get("id"), body.get("text")
+    if not isinstance(store, str) or not _number(fact) or not isinstance(text, str) or not 0 < len(text.strip()) <= 2000:
+        raise HTTPException(status_code=400, detail="store must be a store's name, id a number and text from 1 to "
+                                                    "2,000 characters")
+    home = _home()
+    return _memory_call(lambda: recall.correct(home, board.config(home), store, fact, text))
+
+
+@router.post("/memory/confirm")
+def memory_confirm(body: dict = Body(...)):
+    """The person confirms a current fact: Holographic counts it as confirmed and trusts it a little more."""
+    store, fact = body.get("store"), body.get("id")
+    if not isinstance(store, str) or not _number(fact):
+        raise HTTPException(status_code=400, detail="store must be a store's name and id a number")
+    home = _home()
+    return _memory_call(lambda: recall.confirm(home, board.config(home), store, fact))
+
+
+@router.post("/memory/forget-hidden")
+def memory_forget_hidden(body: dict = Body(...)):
+    """Holographic forgets the facts the view hides, after the person confirmed how many."""
+    store, count, why = body.get("store"), body.get("count"), body.get("why")
+    if not isinstance(store, str) or not _number(count) or count < 1 or why not in (None, "credential", "instruction",
+                                                                                     "markup"):
+        raise HTTPException(status_code=400, detail="store must be a store's name, count the number of hidden facts "
+                                                    "shown and why credential, instruction, markup or absent")
+    home = _home()
+    result = _memory_call(lambda: recall.forget_hidden(home, board.config(home), store, count, why))
+    board.forget(("status", str(home)))  # the fact count changed
+    return result
+
+
+@router.post("/memory/builtin")
+def memory_builtin(body: dict = Body(...)):
+    """Remove, mask or rewrite one MEMORY.md or USER.md entry, through Hermes's own memory tool."""
+    import re
+    name, key, action, text = body.get("file"), body.get("key"), body.get("action"), body.get("text")
+    if (name not in ("MEMORY.md", "USER.md") or not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{16}", key)
+            or action not in ("remove", "mask", "edit") or (action == "edit") != isinstance(text, str)
+            or (isinstance(text, str) and len(text) > 5000)):
+        raise HTTPException(status_code=400, detail="file must be MEMORY.md or USER.md, key an entry's key, action "
+                                                    "remove, mask or edit, and text the new text for edit only")
+    home = _home()
+    return _memory_call(lambda: recall.change_builtin(home, name, key, action, text))
+# --- end of the memory work package's routes
 
 
 @router.get("/summary")

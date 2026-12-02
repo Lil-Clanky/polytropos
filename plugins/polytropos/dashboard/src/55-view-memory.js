@@ -23,7 +23,7 @@ function Memory() {
   function forget(fact) {
     setAsking(null);
     api("/memory/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ store: fact.store, id: fact.id }) }).then(function () {
-      setGone(function (g) { const n = Object.assign({}, g); n[fact.id] = true; return n; });
+      setGone(function (g) { const n = Object.assign({}, g); n[fact.store + "\n" + fact.id] = true; return n; });  // ids are per store
       setNote("Forgotten. Holographic will not recall it again; copies in earlier sessions stay where they are.");
       setTimeout(load, 450);
     }, function (e) { setNote(null); setError(message(e)); });
@@ -61,7 +61,7 @@ function Memory() {
       !query && data.facts.length < data.total ? h("p", { className: "poly-muted poly-small" }, "The " + num(data.facts.length) + " newest of " + num(data.total) + " facts are listed. Search looks in " + (data.searched < data.total ? "the newest " + num(data.searched) + "." : "all of them.")) :
         query && data.searched < data.total ? h("p", { className: "poly-muted poly-small" }, "Search looks in the newest " + num(data.searched) + " of " + num(data.total) + " facts.") : null,
       data.facts.length ? h("ul", { className: "poly-facts" }, data.facts.map(function (f) {
-        return h("li", { key: f.id, className: "poly-fact" + (gone[f.id] ? " poly-fact-gone" : "") },
+        return h("li", { key: f.id, className: "poly-fact" + (gone[data.store + "\n" + f.id] ? " poly-fact-gone" : "") },
           h("div", { className: "poly-fact-text" }, f.text),
           h("div", { className: "poly-fact-meta" },
             h("span", { className: "poly-mono poly-muted" }, "#" + f.id),
