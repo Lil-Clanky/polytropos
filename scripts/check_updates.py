@@ -11,6 +11,7 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release  # noqa: E402
+import vendor_freellmapi  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 GITHUB = "https://api.github.com/repos/"
@@ -110,6 +111,8 @@ def apply_update(lock_path: Path, pack_path: Path, update: dict[str, str], fetch
         if name in PACK_REPOS:
             release.bump_pack_refs(pack_path, PACK_REPOS[name], sha)
     update_lock(lock_path, section, values)
+    if name == "freellmapi":  # the key helper's provider list follows the pinned release (freellmapi work package)
+        vendor_freellmapi.vendor(latest, fetch)
     if name == "rtk":
         # Each asset keeps its target name; its url and sha256 follow the new release.
         sums = fetch(f"https://github.com/{repo}/releases/download/{latest}/checksums.txt").decode()
