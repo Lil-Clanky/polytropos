@@ -17,6 +17,8 @@ from polytropos._shared import guard, paths
 from polytropos.freellm import DESKTOP_PORT, PORT, BuildError, Detected, Pin, PortBusy, UpdateResult
 from polytropos.programs import load_lock
 from polytropos.state import State, config_changes, load_state, record_config_change, save_state, set_mode, use_shared
+from test_freellm import OLD, make
+from test_freellm import FakeRun as BuildRun
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCK = load_lock(ROOT / "versions.lock")
@@ -250,6 +252,7 @@ class FakeInstallFreeLLM:
     def __init__(self, service_file, writes_service, error):
         self.services = SimpleNamespace(path=lambda: service_file)
         self.writes_service, self.error, self.pins = writes_service, error, []
+        self.root = service_file.parent / "no-release"  # no current link, so install builds one
 
     def detect(self):
         return Detected(listening=False, is_freellmapi=False, healthy=False, managed=False)
@@ -275,6 +278,34 @@ def test_install_records_managed_mode_once_the_service_exists(tmp_home, writes_s
     assert fl.pins == [Pin(LOCK["freellmapi"]["tag"], LOCK["freellmapi"]["commit"])]
     entry = load_state().shared.get("freellmapi")
     assert (entry is not None and entry["mode"] == "managed" and entry["installed_by_us"] is True) == recorded
+
+
+@managed
+def test_install_starts_a_stopped_release_of_ours_and_never_builds_over_it(tmp_home, capsys):
+    """Install on a FreeLLMAPI that Polytropos runs, while its service is stopped (after service stop, or a port
+    conflict the doctor reported): it starts the release that is there. Only update moves the data to the pin, after
+    a backup that rollback can restore."""
+    build = BuildRun()
+    f = make(tmp_home, run=build)
+    (f.root / "releases" / OLD.tag).mkdir(parents=True)
+    (f.root / "data").mkdir()
+    (f.root / "data" / "freeapi.db").write_bytes(b"SQLite")
+    f._point(OLD.tag)
+    f.box["get"] = (0, b"")  # stopped: nothing answers on its port
+    state = State()
+    cli._own_freellmapi(state, str(tmp_home / ".hermes"), OLD.tag)
+    save_state(state)
+    fx = cli.Effects(run=FakeRun(), ask=no_questions, freellm=f, http_get=lambda url, headers: (0, b""))
+    assert cli.handle(parse("install", "--only", "freellmapi"), fx) == 0
+    assert f.services.events == ["start"] and build.calls == [] and f.current_tag() == OLD.tag
+    assert load_state().shared["freellmapi"]["version"] == OLD.tag
+    out = capsys.readouterr().out
+    assert f"FreeLLMAPI {OLD.tag} runs as a service" in out and "run: hermes polytropos update freellmapi" in out
+    f.services.stop()
+    f.services.start = lambda: None  # it does not come up this time
+    assert cli.handle(parse("install", "--only", "freellmapi"), fx) == 1
+    assert "Start it by hand with: start-by-hand" in capsys.readouterr().out
+    assert build.calls == [] and f.current_tag() == OLD.tag
 
 
 def test_install_rejects_unknown_names(tmp_home, capsys):
@@ -1105,5 +1136,6 @@ def test_uninstall_deletes_rtk_exe_on_windows(tmp_home):
     exe = tmp_home / ".local" / "bin" / "rtk.exe"
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"MZ")
+    (exe.parent / "rtk.exe.old").write_bytes(b"MZ")  # the copy an update set aside
     cli._remove_program(rtk, cli.Effects(run=FakeRun()))
-    assert not exe.exists()
+    assert not list(exe.parent.iterdir())

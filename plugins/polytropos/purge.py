@@ -8,6 +8,7 @@ import os
 import shutil
 from pathlib import Path
 
+from ._shared import tallyfile
 from .board import TRACES
 
 
@@ -55,6 +56,18 @@ def live(profile: str, state: Path) -> int:
     for path in found:
         path.unlink(missing_ok=True)
     return len(found)
+
+
+def tally(profile: str, state: Path) -> bool:
+    """Delete this profile's daily tally and the broken copies the router set aside beside it (docs/dev/tally.md);
+    False when there was none. Its empty lock file stays: a router that still holds that lock keeps writers apart."""
+    file = tallyfile.path(profile, state)
+    found = list(file.parent.glob(f"{file.name}.broken-*")) + ([file] if file.exists() else [])
+    # shortcut: a router write that read the file before this unlink puts its days back; take the tally's lock here
+    # once its helpers move from the router into tallyfile
+    for path in found:
+        path.unlink(missing_ok=True)
+    return bool(found)
 
 
 def data(home: Path) -> bool:

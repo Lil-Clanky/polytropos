@@ -1,10 +1,11 @@
 """setup keeps the routes and classifier a user chose, and `default` makes the router the default model on its own."""
 
+import pytest
 import yaml
 
 from polytropos import actions, cli, parts
 from polytropos.freellm import PORT
-from polytropos.state import config_changes, load_state
+from polytropos.state import State, config_changes, load_state, save_state, set_mode, use_shared
 from test_cli import R, UPSTREAM, FakeRun, no_questions, parse
 
 ROUTES = {"complex": ["ollama/qwen3:4b", "freellmapi/auto"], "simple": ["ollama/qwen3:4b"]}
@@ -42,6 +43,42 @@ def test_setup_keeps_routes_and_a_classifier_and_moves_only_the_address(tmp_home
     assert "setup left them and the classifier as they are" in out
     assert out.rstrip().endswith(cli.DASHBOARD_NEXT)
     assert "run: hermes polytropos default" in out
+
+
+def external_home(tmp_home, monkeypatch, base_url: str):
+    """A profile whose FreeLLMAPI runs outside Polytropos, at the address an earlier setup wrote."""
+    router = {"upstreams": {"freellmapi": {**UPSTREAM, "base_url": base_url}, "ollama": OLLAMA}, "routes": ROUTES,
+              "classifier": "ollama/qwen3:4b"}
+    home = home_with(tmp_home, router, model={"provider": "polytropos-router", "default": "auto"})
+    state = State()
+    use_shared(state, "freellmapi", str(home), version="", installed_by_us=False)
+    set_mode(state, "freellmapi", "external")
+    save_state(state)
+    monkeypatch.setenv("FREELLMAPI_API_KEY", "sk-test-key")
+    return home
+
+
+@pytest.mark.parametrize("address, app", [("http://127.0.0.1:31415", False), ("http://192.0.2.5:3001", True)])
+def test_setup_again_keeps_the_address_of_an_external_freellmapi(tmp_home, monkeypatch, capsys, address, app):
+    """The Windows app seen from WSL, Docker or another host: Enter and --yes keep the address setup wrote before."""
+    external_home(tmp_home, monkeypatch, f"{address}/v1")
+    monkeypatch.setattr(cli.paths, "freellmapi_desktop_configs", lambda: [tmp_home / "config.json"] * app)
+    asked, run = [], FakeRun()
+    assert cli.handle(parse("setup"), cli.Effects(run=run, ask=lambda q: asked.append(q) or "")) == 0
+    assert asked[0] == f"FreeLLMAPI URL [{address}]: "
+    assert cli.handle(parse("setup", "--yes"), cli.Effects(run=run, ask=no_questions)) == 0
+    assert f"FreeLLMAPI URL [{address}]: (--yes: the default)" in capsys.readouterr().out
+    assert run.commands() == []
+
+
+def test_setup_again_follows_a_desktop_app_on_this_machine_that_moved(tmp_home, monkeypatch):
+    external_home(tmp_home, monkeypatch, "http://127.0.0.1:31415/v1")
+    monkeypatch.setattr(cli.paths, "freellmapi_desktop_configs", lambda: [tmp_home / "config.json"])
+    monkeypatch.setattr(cli, "PORT", 31416)  # the port the app saved after 31415 was taken
+    run = FakeRun()
+    assert cli.handle(parse("setup"), cli.Effects(run=run, ask=lambda q: "")) == 0
+    assert run.commands() == [["hermes", "config", "set", R + "upstreams.freellmapi.base_url",
+                               "http://127.0.0.1:31416/v1"]]
 
 
 def test_setup_keeps_a_classifier_that_is_off(tmp_home, monkeypatch):

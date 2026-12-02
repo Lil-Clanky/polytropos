@@ -12,7 +12,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, Callable
 
-from . import freellm
+from . import freellm, programs
 from ._shared import paths
 from .services import LAUNCHD_LABEL, SYSTEMD_UNIT, ServiceManager
 from .state import load_state
@@ -191,9 +191,9 @@ def _explorer() -> str:
     return str(Path(os.environ.get("SystemRoot") or r"C:\Windows") / "explorer.exe")
 
 
-def _detached(argv: list[str], popen: Callable) -> None:
+def _detached(argv: list[str], popen: Callable, env: dict | None = None) -> None:
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
+    popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, env=env,
           **({"creationflags": flags} if sys.platform == "win32" else {"start_new_session": True}))
 
 
@@ -213,8 +213,8 @@ def start(*, services: ServiceManager | None = None, popen: Callable = subproces
         if app["kind"] is None:
             raise Problem(409, "FreeLLMAPI's desktop app is not installed.", fix="freellmapi.install_store")
         argv = [_explorer(), "shell:AppsFolder\\" + app["aumid"]] if app["kind"] == "store" else [app["exe"]]
-        try:
-            _detached(argv, popen)
+        try:  # the third-party .exe gets no keys from Hermes's environment; explorer.exe is the system's own program
+            _detached(argv, popen, None if app["kind"] == "store" else programs.child_env())
         except OSError as error:
             raise Problem(500, f"FreeLLMAPI did not start ({type(error).__name__}).")
         return {"ok": True, "message": "FreeLLMAPI is starting. Its tray icon can hide in the overflow area next to "
