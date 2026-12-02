@@ -544,6 +544,13 @@ The update rolls back when FreeLLMAPI does not answer `/v1/models` within 60 sec
 
 `hermes polytropos rollback freellmapi` runs step 6 by hand, with the newest backup.
 
+<!-- freellmapi work package: the dashboard account, the declarative config and the desktop app on macOS and Linux -->
+### Dashboard account and first boot
+
+A new managed install, one without a database yet, writes `declarative-config.json` (mode 0600) next to `data/`, and the service passes it to FreeLLMAPI as `FREEAPI_CONFIG_PATH`. FreeLLMAPI applies it at every boot, before it listens. It creates the dashboard account `polytropos@freellmapi.invalid` with a random password, so no other program can claim the setup page, and it keeps Kilo, AI Horde and OVH off, because they log or may share prompts. The password is in `dashboard-admin.json` (mode 0600), and install prints where it is and where a password reset code appears: FreeLLMAPI writes the code to its log, the user journal on Linux and `~/.local/state/polytropos/freellmapi.log` on macOS. After the first boot the file becomes `{}`, so a later boot does not turn off a provider you turned on. An existing database, as after `adopt`, keeps its accounts and providers. FreeLLMAPI does not boot without the file, so Start on the Polytropos tab puts it back when it is missing. The Polytropos tab holds a dashboard session in `dashboard-session.json` (mode 0600) to manage provider keys. See [the developer notes](dev/freellmapi.md).
+
+On macOS and Linux, install uses FreeLLMAPI's desktop app when it is installed (its `config.json` is in `~/Library/Application Support/FreeLLMAPI` or `~/.config/FreeLLMAPI`) and no Polytropos service exists, also while the app is closed. It records external mode and runs no second FreeLLMAPI, and Polytropos follows the port the app saved. When FreeLLMAPI does not answer, the doctor's fix says to open the desktop app, or for the Polytropos service gives the command that starts it. When FreeLLMAPI answers but `/readyz` does not, the doctor adds a `warn` with the reason, such as no provider keys.
+
 ## Programs and integrations
 
 The pins are in `versions.lock`. Polytropos checks a program with `<program> --version`, rtk as `~/.local/bin/rtk --version` and stack-canary with `canary run --help`. Each command starts through the `PATH` lookup of Python's `shutil.which`, so on Windows npm's `.cmd` files run as well. A default program is installed when the check shows another version or nothing. Ollama only has to be present.
