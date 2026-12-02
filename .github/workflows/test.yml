@@ -16,4 +16,6 @@ jobs:
       - run: python scripts/sync_shared.py --check
       # foundation: dist/ of the dashboard is built from its src/
       - run: python scripts/build_dashboard.py --check
+      # desktop0: the Desktop half's plugin.js must be what its src files make
+      - run: python scripts/build_desktop.py --check
       - run: python -m pytest -q -m "not e2e"
