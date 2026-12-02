@@ -11,6 +11,16 @@ from .jobs import JobError
 
 # --- switch a plugin on or off: Hermes's dashboard switch, run for the profile this request serves
 
+# part -> the Hermes plugin that switches it on and off in this profile. Polytropos itself, its router, Holographic
+# (Hermes's memory provider setting) and context7 (an MCP server) are switched where Hermes manages them.
+TOGGLES = {"polymetis": "polymetis", "ponytail": "ponytail", "superpowers": "superpowers",
+           "whatsapp-human-pace": "whatsapp-human-pace", "rtk": "rtk-rewrite"}
+
+
+def present(home: Path, name: str) -> bool:
+    """Whether this profile has the plugin, so Hermes's switch can find it."""
+    return (home / "plugins" / name).is_dir() or board._plugin_folder(home, name) is not None
+
 
 def _hermes_switch():
     from hermes_cli.plugins_cmd import dashboard_set_agent_plugin_enabled  # Hermes 0.23.2 and later
@@ -37,10 +47,10 @@ def _forget_hermes_cache() -> None:
 def _switch(on: bool):
     def run(args: dict, job: jobs.Job) -> dict:
         part = args.get("part")
-        if part not in parts_details.TOGGLES:
-            raise JobError("Name the part to switch: " + ", ".join(parts_details.TOGGLES))
-        name = parts_details.TOGGLES[part]
-        if not (job.home / "plugins" / name).is_dir() and board._plugin_folder(job.home, name) is None:
+        if part not in TOGGLES:
+            raise JobError("Name the part to switch: " + ", ".join(TOGGLES))
+        name = TOGGLES[part]
+        if not present(job.home, name):
             raise JobError(f"{name} is not installed in this profile")
         job.say(f"Switching {name} {'on' if on else 'off'} in this profile")
         result = _hermes_switch()(name, enabled=on)
@@ -61,7 +71,7 @@ def _switch(on: bool):
     return run
 
 
-_PARTS = {"part": tuple(parts_details.TOGGLES)}
+_PARTS = {"part": tuple(TOGGLES)}
 actions.action("parts.enable", "Turn on", "polytropos", args=_PARTS, available=_switch_here)(_switch(True))
 actions.action("parts.disable", "Turn off", "polytropos",
                "This turns the plugin off in this profile. A running gateway keeps using it until it restarts.",
@@ -80,7 +90,18 @@ def _rerun_why(home: Path) -> str | None:
     return None
 
 
-@actions.action("doctor.part", "Check again", "polytropos", args={"part": tuple(parts.PARTS)}, available=_rerun_why)
+class _PartIds:
+    """parts.PARTS's ids, read when an argument is checked: a process that imports parts.py first loads this module
+    while parts.py is still loading (parts imports actions, which imports this)."""
+
+    def __contains__(self, value) -> bool:
+        return value in parts.PARTS
+
+    def __iter__(self):
+        return iter(parts.PARTS)
+
+
+@actions.action("doctor.part", "Check again", "polytropos", args={"part": _PartIds()}, available=_rerun_why)
 def _rerun(args: dict, job: jobs.Job) -> dict:
     """[50] Run the checks that report on one part, and put their results in place of theirs in the last run. Its
     time stays the full run's; "rechecked" says when each part ran again."""

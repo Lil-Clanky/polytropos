@@ -12,14 +12,10 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from . import actions, board, doctor, parts, releases
+from . import actions, actions_parts, board, doctor, parts, releases
 from ._shared import canary, paths
 from .state import load_state
 
-# part -> the Hermes plugin that switches it on and off in this profile. Polytropos itself, its router, Holographic
-# (Hermes's memory provider setting) and context7 (an MCP server) are switched where Hermes manages them.
-TOGGLES = {"polymetis": "polymetis", "ponytail": "ponytail", "superpowers": "superpowers",
-           "whatsapp-human-pace": "whatsapp-human-pace", "rtk": "rtk-rewrite"}
 GATEWAY_RESTART = "hermes gateway restart"
 PACE = "whatsapp-human-pace"
 PACE_MAX_S = 24 * 3600
@@ -352,6 +348,12 @@ def doctor_report(home: Path, last: dict | None) -> dict | None:
     return report
 
 
+def toggles(home: Path) -> dict:
+    """The parts with a switch on their card: part -> the plugin that switches it, for the plugins this profile has
+    (rtk counts as installed with its program alone, so its plugin may be missing)."""
+    return {part: name for part, name in actions_parts.TOGGLES.items() if actions_parts.present(home, name)}
+
+
 def _part(make, *args):
     """One section of the view; a section that breaks says so in place, and the others still show."""
     try:
@@ -364,5 +366,5 @@ def view(home: Path) -> dict:
     lock, cfg = parts._lock(), board.config(home)
     return {"gateway": _part(gateway, home), "updates": _part(updates, lock),
             "canary": _part(canary_view, home, lock), "pace": _part(pace, home, cfg),
-            "programs": _part(programs_view, home, cfg), "toggles": dict(TOGGLES), "hermes": hermes_version(),
-            "time": time.time()}
+            "programs": _part(programs_view, home, cfg), "toggles": _part(toggles, home),
+            "hermes": hermes_version(), "time": time.time()}

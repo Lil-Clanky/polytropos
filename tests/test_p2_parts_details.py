@@ -4,6 +4,7 @@ settings, the plugin switch, a part's checks run again, stack-canary's verdicts 
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -317,7 +318,22 @@ def test_a_section_that_breaks_says_so_and_the_others_still_show(home, monkeypat
     monkeypatch.setattr(parts_details, "canary_view", lambda home, lock: 1 / 0)
     got = parts_details.view(home)
     assert got["canary"] == {"error": "Polytropos could not read this: ZeroDivisionError"}
-    assert got["gateway"]["stale"] is None and got["pace"] is None and got["toggles"]["rtk"] == "rtk-rewrite"
+    assert got["gateway"]["stale"] is None and got["pace"] is None and got["toggles"] == {}
+
+
+def test_a_card_has_a_switch_only_for_a_plugin_this_profile_has(home):
+    plugin(home, "ponytail")
+    (home / "plugins" / "rtk-rewrite").mkdir()  # rtk's plugin, as rtk init puts it
+    assert parts_details.toggles(home) == {"ponytail": "ponytail", "rtk": "rtk-rewrite"}
+
+
+def test_the_actions_load_whichever_module_a_process_imports_first(tmp_home):
+    for first in ("parts", "parts_details", "actions_parts", "actions"):
+        code = (f"import polytropos.{first}; from polytropos import actions; "
+                "assert {'parts.enable', 'doctor.part', 'canary.refresh', 'updates.check'} <= set(actions.REGISTRY)")
+        ran = subprocess.run([sys.executable, "-c", code], cwd=ROOT / "plugins", capture_output=True, text=True,
+                             timeout=60)
+        assert ran.returncode == 0, first + ": " + ran.stderr[-800:]
 
 
 # --- the routes
@@ -346,7 +362,7 @@ def test_the_routes_answer_in_their_shape(api):
     url = "/api/plugins/polytropos/"
     got = api.client.get(url + "parts/details").json()
     assert set(got) == {"gateway", "updates", "canary", "pace", "programs", "toggles", "hermes", "time"}
-    assert got["pace"] is None and got["gateway"]["stale"] is None and got["toggles"]["rtk"] == "rtk-rewrite"
+    assert got["pace"] is None and got["gateway"]["stale"] is None and got["toggles"] == {}
     missing = api.client.put(url + "parts/pace", json={"pacing": False})
     assert missing.status_code == 404 and missing.json() == {"detail": "whatsapp-human-pace is not installed in this profile"}
     plugin(api.home, "whatsapp-human-pace")

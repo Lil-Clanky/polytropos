@@ -158,6 +158,13 @@ Hermes's web dashboard, `hermes dashboard`, gets a tab **Polytropos** for the pr
 - **Memory.** Holographic's facts, which you can search and forget, how full `MEMORY.md` and `USER.md` are, and the notes folder, which you can index again.
 - **Settings.** The router's routes, which you can reorder, the default route, the classifier, channel hints, the steps, the routing log and the windows of the upstreams; whether stored memories go to cloud models; the memory guard and the sleep hold; and Polymetis's settings. A change applies from the next turn. Where an upstream is and which key it uses stay in `config.yaml`, so that no save from the browser can send a key elsewhere.
 
+<!-- p2-parts -->
+- **Parts.** Every part of the pack with its state, its version against the pin, where it lives and its actions: turn a plugin of the pack on or off, check for updates with links to the release notes, update the programs and FreeLLMAPI, restart a gateway that still runs older router code, stack-canary's verdicts on the models in the routes, whatsapp-human-pace's delays and how many chats wait, and what the optional programs added and need. The Overview lists the companions with their versions.
+- **Doctor.** Every check of the last run, grouped by part, with its fix as a button or a command to copy. Run the doctor again or check one part again, and read the run's output and exit code.
+
+Hermes's Plugins page gets a card with what Polytropos installed against the versions it pins, and its update buttons.
+<!-- end p2-parts -->
+
 Hermes's Analytics page gets a card with the split between local and cloud, which Hermes itself cannot show because every turn runs on the model `auto`. The Skills page gets a card on Polymetis, and the header a status dot. The tab reads files and asks the services on this machine, and FreeLLMAPI's key stays in the dashboard's server. See [Dashboard](docs/reference.md#dashboard).
 
 ## Memory
