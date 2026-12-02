@@ -4,9 +4,10 @@
 
 It starts two stand-in servers that play FreeLLMAPI and Ollama, builds a sandbox Hermes home with the pack's plugins
 linked from this checkout (edits to the tab's JavaScript and CSS show after a browser reload; Python edits need a
-restart of this script), writes a week of made-up router traces, and starts `hermes dashboard`. Every --every seconds
-it sends a real turn through Hermes and the router to the stand-ins, so the routing log moves. Nothing reaches the
-machine's own Hermes home, FreeLLMAPI or Ollama: the sandbox has its own HOME and HERMES_HOME. Ctrl+C stops it all.
+restart of this script), writes a week of made-up router traces, a notes folder and Holographic facts for the Memory
+view, and starts `hermes dashboard`. Every --every seconds it sends a real turn through Hermes and the router to the
+stand-ins, so the routing log moves. Nothing reaches the machine's own Hermes home, FreeLLMAPI or Ollama: the sandbox
+has its own HOME and HERMES_HOME. Ctrl+C stops it all.
 """
 
 import argparse
@@ -480,6 +481,54 @@ def polymetis(root: Path) -> Path | None:
     return folder
 
 
+NOTES = {  # the demo's notes folder: [[wikilinks]] (five to notes that do not exist), #tags, front matter, a Markdown link
+    "Home.md": "---\naliases: [my place]\ntags: [place]\n---\nI live on the Oudegracht in [[Utrecht]] and cycle to [[Work]] "
+               "on the bike from [[E-bike research|my e-bike notes]].\n",
+    "Work.md": "The office is at the [[Utrecht]] Science Park, 25 minutes by bike from [[Home]]. Team: [[Ana]], [[Joost]]. "
+               "#work\n",
+    "Utrecht.md": "City notes. The market is on Saturday, see [[Groceries]]. #place\n",
+    "Ana.md": "Ana leads [[Project Lisbon]] since October and prefers calls in the morning. #people\n",
+    "Joost.md": "Joost runs the [[Homelab]] at work. Birthday in March. #people\n",
+    "Project Lisbon.md": "---\ntags: [project, travel]\n---\nThree days in May with [[Ana]]. Money in [[Budget 2026]]. "
+                         "Days: [[Lisbon day 1]], [[Lisbon day 2]], [[Lisbon day 3]].\n",
+    "Trips/Lisbon day 1.md": "Alfama on foot, tram 28, dinner in Bairro Alto. Back to [[Project Lisbon]]. #travel\n",
+    "Trips/Lisbon day 2.md": "Belem and the queue at [[Pasteis de Belem]]. #travel #food\n",
+    "Trips/Lisbon day 3.md": "Sintra by train, back in time for the flight. See the [[Packing list]]. #travel\n",
+    "Packing list.md": "- passport\n- rain jacket\n- the charger stays home with the [[E-bike research|e-bike]]\n#travel\n",
+    "Budget 2026.md": "Travel 1,200 euro, [[E-bike research|e-bike]] 2,500 euro, [[Homelab]] 400 euro. #money\n",
+    "E-bike research.md": "Comparing the [[Cortina E-Common]], the [[VanMoof S5]] and the [[Gazelle Ultimate]] for 25 km a "
+                          "day in town. #research #bike\n",
+    "Homelab.md": "A Mac mini with [[Hermes]] and [[Ollama]]. See [[Local models]]. #tech\n",
+    "Hermes.md": "The agent. It routes with [[Polytropos]] and remembers with [[Holographic]]. #tech\n",
+    "Polytropos.md": "Sends each turn to a [[Local models|local model]] or to a free cloud model through [[FreeLLMAPI]]. "
+                     "#tech\n",
+    "FreeLLMAPI.md": "One key for the free tiers of Groq, Cerebras, Google and Mistral. #tech\n",
+    "Ollama.md": "llama3.2:3b for short chats, nomic-embed-text for search by meaning. #tech\n",
+    "Local models.md": "Which model does which job: see [[Ollama]]. qwen3:4b for tool calls. #tech\n",
+    "Holographic.md": "Keeps facts from chats, with trust, names and history. Related: [[Second brain]]. #tech #memory\n",
+    "Second brain.md": "How I keep notes: daily notes, a [[Reading list]] and [[Ideas]]. #memory\n",
+    "Reading list.md": "- The Pragmatic Programmer\n- [[Thinking in Systems]]\n#books\n",
+    "Ideas.md": "A Hermes skill that plans bike routes around [[Utrecht]]. #ideas\n",
+    "Groceries.md": "Saturday market: bread, cheese, fruit. #home\n",
+    "Recipes/Shakshuka.md": "Eggs, tomatoes and peppers, after the market (see [[Groceries]]). #food\n",
+    "Recipes/Pastel de nata.md": "Bake them at home after [[Project Lisbon]]. #food\n",
+    "Daily/2026-11-28.md": "Called [[Ana]] about the flights for [[Project Lisbon]]. #daily\n",
+    "Daily/2026-11-30.md": "Set up [[Polytropos]] on the [[Homelab]]. #daily\n",
+    "Daily/2026-12-01.md": "Test ride on the [[VanMoof S5]], notes in [[E-bike research]]. #daily\n",
+    "Daily/2026-12-02.md": "Dentist at 14:00. [[Joost]] asked about the [[Homelab]]. #daily\n",
+    "Inbox.md": "To sort: who wrote [[Thinking in Systems]]? Ask [[Ana]] about the hotel. Commute: [Work](Work.md)\n",
+}
+
+
+def seed_notes(folder: Path) -> None:
+    """The demo's notes folder, written once: a later edit in it stays."""
+    if folder.exists():
+        return
+    for rel, text in NOTES.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(text, encoding="utf-8")
+
+
 def make_home(root: Path, freellmapi: str, ollama: str, polymetis_checkout: Path | None = None) -> Path:
     """The sandbox home with the plugins linked from this checkout, so the tab's files are the ones you edit."""
     home = root / "hermes"
@@ -497,10 +546,14 @@ def make_home(root: Path, freellmapi: str, ollama: str, polymetis_checkout: Path
                 continue  # a real folder someone put there stays
         link.symlink_to(target, target_is_directory=True)
     enabled = ["polytropos"] + (["polymetis"] if "polymetis" in links else [])
+    seed_notes(root / "notes")  # the Memory view draws them as a graph, also without Holographic
+    # vault_index as vault.index_name names it, so a later `install --only memory --vault` keeps this index
+    vault = {"vault": str(root / "notes"),
+             "vault_index": "polytropos-" + hashlib.sha256(str(home).encode()).hexdigest()[:10]}
     config = {"model": {"provider": "polytropos-router", "default": "auto"},
               "plugins": {"enabled": enabled, "entries": {
                   "polytropos-router": router_settings(freellmapi, ollama),
-                  "polytropos": {"settings": {"awake": False}},
+                  "polytropos": {"settings": {"awake": False, **vault}},
                   "polymetis": {"settings": {"log": True}}}},
               "updates": {"check": False}}
     path = home / "config.yaml"
@@ -508,6 +561,9 @@ def make_home(root: Path, freellmapi: str, ollama: str, polymetis_checkout: Path
         old = yaml.safe_load(path.read_text()) or {}
         old.setdefault("plugins", {}).setdefault("entries", {}).setdefault("polytropos-router", {})
         old["plugins"]["entries"]["polytropos-router"]["upstreams"] = router_settings(freellmapi, ollama)["upstreams"]
+        mine = old["plugins"]["entries"].setdefault("polytropos", {}).setdefault("settings", {})
+        for key, value in vault.items():  # a home made before the notes folder gets it; one set in the tab stays
+            mine.setdefault(key, value)
         config = old
     path.write_text(yaml.safe_dump(config, sort_keys=False))
     (home / ".env").write_text("FREELLMAPI_API_KEY=sandbox-fake-key\n")
@@ -598,6 +654,68 @@ def seed_polymetis(home: Path, now: float) -> bool:
     return True
 
 
+FACTS = [  # (text, names, trust or None for Holographic's default, origin, ended); names match notes, so they bridge
+    ("I live in Utrecht, on the Oudegracht", ["Utrecht"], None, "said", False),
+    ("I cycle to work at the Utrecht Science Park, 25 minutes each way", ["Utrecht"], None, "said", False),
+    ("Ana leads Project Lisbon", ["Ana", "Project Lisbon"], None, "said", False),
+    ("Ana does not lead Project Lisbon", ["Ana", "Project Lisbon"], None, "said", False),  # contradicts the one above
+    ("Ana leads project Lisbon", ["Ana", "Project Lisbon"], None, "inferred", False),  # a near duplicate
+    ("Ana prefers calls in the morning", ["Ana"], None, "said", False),
+    ("Joost runs the Homelab at work", ["Joost", "Homelab"], None, "said", False),
+    ("Joost's birthday is in March", ["Joost"], None, "said", False),
+    ("Project Lisbon is three days in May", ["Project Lisbon"], None, "said", False),
+    ("The travel budget for Project Lisbon was 1,000 euro", ["Project Lisbon"], None, "said", True),  # ended
+    ("The travel budget for Project Lisbon is 1,200 euro", ["Project Lisbon"], None, "said", False),
+    ("The flight to Lisbon leaves from Amsterdam", ["Project Lisbon"], None, "said", False),
+    ("The user probably wants a VanMoof S5", ["VanMoof S5"], 0.25, "inferred", False),  # weak trust
+    ("I ride about 25 km a day in town", [], None, "said", False),
+    ("The e-bike budget is 2,500 euro", [], None, "said", False),
+    ("The Homelab is a Mac mini with Hermes and Ollama", ["Homelab", "Hermes", "Ollama"], None, "said", False),
+    ("Hermes routes turns with Polytropos", ["Hermes", "Polytropos"], None, "said", False),
+    ("Ollama runs llama3.2:3b for short chats", ["Ollama"], None, "said", False),
+    ("FreeLLMAPI holds the keys for the free cloud models", ["FreeLLMAPI"], None, "said", False),
+    ("I go to the Saturday market in Utrecht", ["Utrecht"], None, "said", False),
+    ("My dentist appointment is at 14:00 on 2 December", [], None, "said", False),
+    ("I am reading Thinking in Systems", [], 0.35, "inferred", False),
+    ("The old setup sent every turn to the cloud", ["Hermes"], None, "said", True),  # ended
+]
+
+SEED = """
+import json, sys
+from plugins.memory import import_provider_module
+store = import_provider_module("holographic", "store").MemoryStore(sys.argv[1])
+try:
+    for text, names, trust, origin, ended in json.loads(sys.argv[2]):
+        fid, made = store.add_fact_status(text, trust=trust, entities=names, source={"via": "demo", "origin": origin})
+        if made and ended:
+            store.end_fact(fid)
+finally:
+    store.close()
+"""
+
+
+def seed_memory(home: Path, env: dict, hermes: Path) -> None:
+    """Holographic as the sandbox's memory, set up as the tab's Set up memory does (embeddings from the Ollama
+    stand-in), and FACTS in its store, once. If that fails, the Memory view shows the notes only."""
+    if not (home / "plugins" / "holographic" / "plugin.yaml").is_file():
+        done = subprocess.run([str(hermes), "polytropos", "install", "--only", "memory", "--yes"], env=env,
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900)
+        if done.returncode:
+            print(f"Holographic was not set up, so the Memory view shows only the notes: {done.stdout.strip()[-300:]}")
+            return
+    db, python = home / "memory_store.db", hermes.parent / ("python.exe" if os.name == "nt" else "python")
+    if db.is_file():  # seeded before, or the agent wrote it: either way it stays
+        return
+    if not python.is_file():
+        print(f"No Python next to {hermes}, so Holographic starts without facts.")
+        return
+    # -I: without the working folder on sys.path, whose plugins/ folder would hide Hermes's own plugins package
+    done = subprocess.run([str(python), "-I", "-c", SEED, str(db), json.dumps(FACTS)], env=env, capture_output=True,
+                          text=True, timeout=300)
+    if done.returncode:
+        print(f"No facts were written into Holographic: {done.stderr.strip()[-300:]}")
+
+
 # --- running it
 
 def wrapper(root: Path, hermes: Path) -> Path:
@@ -625,6 +743,7 @@ def main() -> int:
                      args.polymetis.resolve() if args.polymetis else None)
     env = sandbox_env(home)
     env["PATH"] = f"{wrapper(root, args.hermes.resolve())}{os.pathsep}{env.get('PATH', '')}"
+    seed_memory(home, env, args.hermes.absolute())
     seed_traces(Path(env["HOME"]) / ".local" / "state" / "polytropos" / "router-traces.jsonl", str(home), time.time())
     (root / "logs").mkdir(exist_ok=True)
     log = open(root / "logs" / "dashboard.log", "ab")
