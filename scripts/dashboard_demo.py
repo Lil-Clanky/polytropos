@@ -53,6 +53,7 @@ class StandIns:
         self.used["openrouter"] = 186  # one pool nearly used up, so the tab shows what LOW looks like
         self.models = dict(LOCAL_MODELS)
         self.calls = itertools.count()
+        self.fl = FlDashboard(self)  # p2-freellmapi-ui: FreeLLMAPI's dashboard API, for the FreeLLMAPI view
         self.servers = [self._server(freellmapi_port, "freellmapi"), self._server(ollama_port, "ollama")]
 
     def _server(self, port: int, role: str) -> ThreadingHTTPServer:
@@ -105,6 +106,8 @@ class _Handler(BaseHTTPRequestHandler):
         role, si, path = self.server.role, self.server.stand_ins, self.path.split("?")[0].rstrip("/")
         if path == "/_seen":  # what the stand-ins got, to check what reached a "cloud" and a "local" model
             return self._send(200, [s for s in si.seen if s["role"] == role][-40:])
+        if fl_route(self, "GET"):  # p2-freellmapi-ui
+            return
         if role == "freellmapi":
             if path == "/livez":
                 return self._send(200, {"status": "ok", "version": "0.16.36", "uptime_s": 4242,
@@ -150,6 +153,8 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         role, si, path = self.server.role, self.server.stand_ins, self.path.split("?")[0].rstrip("/")
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if fl_route(self, "POST", body):  # p2-freellmapi-ui: before seen, which must never hold a pasted key
+            return
         si.seen.append({"role": role, "path": path, "body": body, "auth": self.headers.get("Authorization")})
         del si.seen[:-200]
         if path == "/v1/chat/completions":
@@ -172,6 +177,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         self._send(200, {})
+
+    # --- p2-freellmapi-ui
+    def do_PATCH(self):  # FreeLLMAPI's provider switch
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if not fl_route(self, "PATCH", body):
+            self._send(404, {"error": "not found"})
+    # --- end p2-freellmapi-ui
 
     def _chat(self, body: dict) -> None:
         role, si = self.server.role, self.server.stand_ins
@@ -244,6 +256,192 @@ def _tagged(name) -> str:
 def _vector(text: str) -> list[float]:
     seed = hashlib.sha256(text.encode()).digest()
     return [((seed[i % 32] + i) % 97) / 97 - 0.5 for i in range(64)]
+
+
+# --- p2-freellmapi-ui
+# FreeLLMAPI's dashboard API (server/src/routes/auth.ts, settings.ts, keys.ts and health.ts), /v1/usage and its root
+# page, as far as the FreeLLMAPI view asks them, shaped like tests/fake_freellmapi.py. Sessions come the way the desktop
+# app hands them to a loopback caller. A key pasted into the key helper is never kept, logged or sent back.
+FL_UNIFIED = "freellmapi-" + "5eed" * 12  # db/index.ts's shape; Connect saves it in the sandbox's .env
+FL_PLATFORMS = {  # platform: (FreeLLMAPI's label, needs no key, kind); a part of FreeLLMAPI's list
+    "groq": ("Groq", False, "chat"), "cerebras": ("Cerebras", False, "chat"),
+    "google": ("Google AI Studio", False, "chat"), "mistral": ("Mistral", False, "chat"),
+    "openrouter": ("OpenRouter", False, "chat"), "cloudflare": ("Cloudflare Workers AI", False, "chat"),
+    "zhipu": ("Zhipu AI (Z.ai)", False, "chat"), "cohere": ("Cohere", False, "chat"),
+    "nvidia": ("NVIDIA NIM", False, "chat"), "huggingface": ("HuggingFace Router", False, "chat"),
+    "kilo": ("Kilo Gateway (no key needed)", True, "chat"), "ovh": ("OVH AI Endpoints (no key needed)", True, "chat"),
+    "aihorde": ("AI Horde (no key needed, slow)", True, "chat"),
+    "tavily": ("Tavily (1,000 searches/month)", False, "search"),
+    "parallel": ("Parallel (no key needed)", True, "search")}
+FL_WINDOWS = {"groq": "rolling_window", "cerebras": "fixed_calendar", "google": "fixed_calendar",
+              "mistral": "provider_reported", "openrouter": "fixed_calendar"}  # each request pool's reset
+
+
+def _fl_iso(t: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
+
+
+class FlDashboard:
+    """The stand-in's FreeLLMAPI dashboard: sessions, key rows (as /v1/providers has them), the keyless offer and this
+    month's use."""
+
+    def __init__(self, stand_ins: "StandIns"):
+        self.si, self.lock, self.sessions = stand_ins, threading.Lock(), set()
+        checked, failing = _fl_iso(time.time() - 3600), {"cerebras": "rate_limited", "openrouter": "invalid"}
+        self.keys = [{"id": n, "platform": p, "label": label, "status": failing.get(p, "healthy"), "enabled": True,
+                      "keyless": False, "maskedKey": "****", "maskedProxyUrl": "",
+                      "lastHealthError": "401 from the provider" if p == "openrouter" else None,
+                      "lastCheckedAt": checked}
+                     for n, (p, label) in enumerate([("groq", "main"), ("groq", "spare"), ("cerebras", ""),
+                                                     ("google", ""), ("mistral", ""), ("openrouter", "")], 1)]
+        self.offer = ["ovh", "aihorde"]  # the keyless providers FreeLLMAPI offers to turn on
+        self.month = {k["id"]: random.randint(600, 5000) for k in self.keys}  # requests before the demo started
+
+    def handle(self, method: str, path: str, auth: str | None, body) -> tuple | None:
+        if path == "" and method == "GET":
+            page = "<h1>FreeLLMAPI stand-in</h1><p>FreeLLMAPI's own dashboard would be here.</p>"
+            return 200, page, None, "text/html"
+        if path == "/v1/usage" and method == "GET":
+            return 200, self.usage()
+        if not path.startswith("/api/"):
+            return None
+        body = body if isinstance(body, dict) else {}
+        with self.lock:
+            if path.startswith("/api/auth/"):
+                return self._auth(method, path, body)
+            if not (auth or "").startswith("Bearer ") or auth[7:] not in self.sessions:
+                return 401, {"error": {"message": "Authentication required", "type": "authentication_error"}}
+            return self._api(method, path, body) or (404, {"error": {"message": "Not found"}})
+
+    def _auth(self, method: str, path: str, body: dict) -> tuple:
+        if path == "/api/auth/status":
+            return 200, {"needsSetup": False, "authenticated": False, "email": None, "desktop": True}
+        if path == "/api/auth/desktop-session" and method == "POST":
+            token = os.urandom(16).hex()
+            self.sessions.add(token)
+            return 200, {"token": token}
+        if path == "/api/auth/login" and method == "POST":  # no password account: the desktop session is the way in
+            return 401, {"error": {"message": "Invalid email or password", "type": "authentication_error"}}
+        return 404, {"error": {"message": "Not found"}}
+
+    def _api(self, method: str, path: str, body: dict) -> tuple | None:
+        if path == "/api/settings/api-key" and method == "GET":
+            return 200, {"apiKey": FL_UNIFIED}
+        if path == "/api/settings/version" and method == "GET":
+            return 200, {"version": "0.16.36"}
+        if path == "/api/keys/providers" and method == "GET":
+            rows = [{"platform": p, "name": name, "kind": kind, "keyless": keyless,
+                     "configured": any(k["platform"] == p for k in self.keys),
+                     "keyCount": sum(k["platform"] == p for k in self.keys),
+                     "enabledKeyCount": sum(k["platform"] == p and k["enabled"] for k in self.keys)}
+                    for p, (name, keyless, kind) in FL_PLATFORMS.items()]
+            configured = sum(r["configured"] for r in rows)
+            return 200, {"providers": rows, "summary": {"total": len(rows), "configured": configured,
+                                                        "unconfigured": len(rows) - configured}}
+        if path == "/api/keys" and method == "GET":
+            return 200, self.keys
+        if path == "/api/keys" and method == "POST":
+            platform, key = body.get("platform"), str(body.get("key") or "").strip()
+            if platform not in FL_PLATFORMS:
+                return 400, {"error": {"message": "Invalid enum value"}}
+            if not key and not FL_PLATFORMS[platform][1]:
+                return 400, {"error": {"message": "key is required"}}
+            row = self._row(platform, str(body.get("label") or ""), keyless=not key)
+            return (201 if key else 200), {"id": row["id"], "platform": platform, "label": row["label"],
+                                           "maskedProxyUrl": "", "maskedKey": row["maskedKey"], "status": "unknown",
+                                           "enabled": True, "modelsAvailable": 4, "notice": None}
+        if path.startswith("/api/keys/platform/") and method == "PATCH":
+            platform, enabled = path.rpartition("/")[2], body.get("enabled")
+            if platform not in FL_PLATFORMS:
+                return 400, {"error": {"message": f"Invalid platform '{platform}'"}}
+            if not isinstance(enabled, bool):
+                return 400, {"error": {"message": "enabled must be a boolean"}}
+            rows = [k for k in self.keys if k["platform"] == platform]
+            for row in rows:
+                row["enabled"] = enabled
+            return 200, {"success": True, "enabled": enabled, "updatedKeys": len(rows)}
+        if path == "/api/keys/keyless-available" and method == "GET":
+            return 200, {"providers": [{"platform": p, "name": FL_PLATFORMS[p][0]} for p in self.offer]}
+        if path == "/api/keys/keyless-available/enable" and method == "POST":
+            enabled = list(self.offer)
+            for platform in enabled:
+                self._row(platform, "", keyless=True)
+            return 200, {"enabled": enabled}
+        if path == "/api/keys/keyless-available/dismiss" and method == "POST":
+            self.offer = []
+            return 200, {"ok": True}
+        if (match := re.fullmatch(r"/api/health/check/(\d+)", path)) and method == "POST":
+            row = next((k for k in self.keys if k["id"] == int(match.group(1))), None)
+            if row is None:  # services/health.ts: an id without a key row is status 'error', not a 404
+                return 200, {"keyId": int(match.group(1)), "status": "error"}
+            if row["status"] == "unknown":  # a key just added; the stand-in's providers take every key
+                row["status"] = "healthy"
+            row["lastCheckedAt"] = _fl_iso(time.time())
+            return 200, {"keyId": row["id"], "status": row["status"]}
+        if path == "/api/health" and method == "GET":
+            return 200, {"platforms": [], "keys": [], "quotaStates": self.quota_states(), "degradation": None,
+                         "keyStore": {"decryptable": True}}
+        return None
+
+    def _row(self, platform: str, label: str, *, keyless: bool) -> dict:
+        row = {"id": max((k["id"] for k in self.keys), default=0) + 1, "platform": platform, "label": label,
+               "status": "unknown", "enabled": True, "keyless": keyless, "maskedKey": "" if keyless else "****",
+               "maskedProxyUrl": "", "lastHealthError": None, "lastCheckedAt": None}
+        self.keys.append(row)
+        self.offer = [p for p in self.offer if p != platform]
+        return row
+
+    def quota_states(self) -> list[dict]:
+        """Every request pool of /v1/quota-forecast with its reset window, and the token pools the forecast leaves out:
+        Groq's per minute, Cerebras's with a balance FreeLLMAPI does not know, Mistral's refilling one."""
+        now = time.time()
+        day_end = _fl_iso(now - now % 86400 + 86400)
+        rows = [{"platform": p["platform"], "quotaPoolKey": p["pool"], "metric": "requests", "limit": p["limit"],
+                 "remaining": p["remaining"], "resetAt": day_end, "resetStrategy": FL_WINDOWS[p["platform"]]}
+                for p in self.si.quota()["pools"]]
+        used = self.si.used
+        return rows + [
+            {"platform": "groq", "quotaPoolKey": "groq::account", "metric": "tokens", "limit": 500_000,
+             "remaining": max(0, 500_000 - used["groq"] * 700), "resetAt": _fl_iso(now - now % 60 + 60),
+             "resetStrategy": "rolling_window"},
+            {"platform": "cerebras", "quotaPoolKey": "cerebras::account", "metric": "tokens", "limit": 1_000_000,
+             "remaining": None, "resetAt": day_end, "resetStrategy": "fixed_calendar"},
+            {"platform": "mistral", "quotaPoolKey": "mistral::account", "metric": "tokens", "limit": 1_000_000,
+             "remaining": max(0, 1_000_000 - used["mistral"] * 900), "resetAt": None, "resetStrategy": "token_bucket"}]
+
+    def usage(self) -> dict:
+        """This month's requests and tokens per provider and per key; today's stand-in traffic counts on each
+        provider's first key."""
+        now = time.gmtime()
+        year, month = (now.tm_year + 1, 1) if now.tm_mon == 12 else (now.tm_year, now.tm_mon + 1)
+        with self.lock:
+            first, by_key = {}, []
+            for k in self.keys:
+                lead = first.setdefault(k["platform"], k["id"]) == k["id"]
+                requests = self.month.get(k["id"], 0) + (self.si.used.get(k["platform"], 0) if lead else 0)
+                by_key.append({"keyId": k["id"], "platform": k["platform"], "label": k["label"],
+                               "enabled": k["enabled"], "requests": requests, "tokens": requests * 640,
+                               "requestCap": None, "tokenCap": 2_000_000 if k["id"] == 2 else None})
+        by_platform = [{"platform": p, "requests": sum(k["requests"] for k in by_key if k["platform"] == p),
+                        "tokens": sum(k["tokens"] for k in by_key if k["platform"] == p)} for p in first]
+        by_platform.append({"platform": "removed", "requests": 37, "tokens": 23_680})  # keys deleted this month
+        return {"object": "usage", "month": time.strftime("%Y-%m", now),
+                "resetsAt": f"{year:04d}-{month:02d}-01T00:00:00.000Z",
+                "requests": sum(r["requests"] for r in by_platform), "tokens": sum(r["tokens"] for r in by_platform),
+                "byPlatform": by_platform, "byKey": by_key}
+
+
+def fl_route(handler: BaseHTTPRequestHandler, method: str, body=None) -> bool:
+    """Answer a request to the FreeLLMAPI stand-in that FlDashboard knows; False for every other request."""
+    if handler.server.role != "freellmapi":
+        return False
+    path = handler.path.split("?")[0].rstrip("/")
+    answer = handler.server.stand_ins.fl.handle(method, path, handler.headers.get("Authorization"), body)
+    if answer is None:
+        return False
+    handler._send(*answer)
+    return True
+# --- end p2-freellmapi-ui
 
 
 # --- the sandbox home

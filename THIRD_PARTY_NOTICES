@@ -9,6 +9,12 @@ https://github.com/tashfeenahmed/freellmapi
 Used in: plugins/polytropos/freellmapi_providers.py (the generated block: the
 provider list, labels and signup links from client/src/components/keys/shared.tsx
 and client/src/lib/search.ts of the pinned release). No logos are copied.
+Also in plugins/polytropos/dashboard/src/58-freellmapi-ui-view.js,
+59-freellmapi-ui-keys.js and 60-freellmapi-ui-quota.js (and so in
+dashboard/dist/index.js): the wording and logic of the
+getting-started steps, the provider checklist and the quota outlook, from
+client/src/components/getting-started.tsx, keys/provider-checklist-section.tsx,
+keys/quota-outlook-section.tsx and keys/quota-balance.ts. Not its markup.
 
 MIT License
 
