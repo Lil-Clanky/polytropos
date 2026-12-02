@@ -12,6 +12,7 @@ const POLY = {
   menuRows: [],     // { id, order, Component({ view }) }: a line in the status bar item's menu, under the last route
   areas: [],        // anything else, as ctx.register takes it: { id, area, order, title, render, data }
   setup: [],        // (ctx) => void, run first: timers and listeners through ctx, so they stop with the plugin
+  styles: [],       // CSS text with poly-dk- (or the package's own) classes: one <style> while the plugin is on
 };
 
 /** Every part for ctx.registerMany, settings pages and setup aside. */

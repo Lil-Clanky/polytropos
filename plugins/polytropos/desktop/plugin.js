@@ -4,8 +4,9 @@ import * as HermesSDK from "@hermes/plugin-sdk";
 
 // --- desktop/src/00-head.js
 
-/* Polytropos in Hermes Desktop: a page, a status bar item, a settings page and two palette commands, on the same
-   /api/plugins/polytropos routes as the web dashboard's tab, through ctx.rest. Plain React through Hermes's plugin
+/* Polytropos in Hermes Desktop: the live route above the input, a page, a status bar item, a settings page, palette
+   commands and marks in the model menu and the chat list, on the same /api/plugins/polytropos routes as the web
+   dashboard's tab, through ctx.rest. Plain React through Hermes's plugin
    SDK, no JSX. scripts/build_desktop.py joins these files in name order into ../plugin.js and writes its imports and
    its export, so no file here imports or exports anything. All text is set as text, never as HTML. */
 
@@ -16,6 +17,63 @@ const { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect } = R
 const ID = "polytropos";  // the folder name: the Desktop pairs this half with the Python plugin and its API by it
 const PAGE = "/polytropos";
 const POLL_MS = 30000;
+
+// --- dashboard/src/12-format.js
+
+// --- formatting. A value the server did not send shows as "unknown": a word, which a screen reader says as one.
+
+function num(n) { return typeof n === "number" ? n.toLocaleString("en-US") : "unknown"; }
+function plural(n, one, many) { return num(n) + " " + (n === 1 ? one : many || one + "s"); }
+function tokens(n) {
+  if (typeof n !== "number") return "unknown";
+  return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
+}
+function bytes(n) {
+  if (typeof n !== "number") return "unknown";
+  return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.round(n / 1e6) + " MB";
+}
+function seconds(ms) { return typeof ms === "number" ? (ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s") : "unknown"; }
+function clock(t) {
+  const d = new Date(t * 1000), today = new Date();
+  const hm = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === today.toDateString() ? hm : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + " " + hm;
+}
+function ago(t) {
+  if (!t) return "never";
+  const s = Math.max(0, Date.now() / 1000 - t);
+  return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago";
+}
+function until(iso, now) {
+  if (!iso) return null;
+  const s = Math.round((Date.parse(iso) - now) / 1000);
+  if (!(s > 0)) return "now";
+  const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60);
+  return hh ? hh + " h " + mm + " min" : mm ? mm + " min " + (s % 60) + " s" : (s % 60) + " s";
+}
+function modelOf(slot) { return slot ? slot.slice(slot.indexOf("/") + 1) : ""; }
+function upstreamOf(slot) { return slot ? slot.slice(0, slot.indexOf("/")) : ""; }
+function pct(part, whole) { return whole ? Math.round((100 * part) / whole) : 0; }
+
+const SKIP = {
+  window: function (s) { return s && s.need ? "too big for its window: needs " + tokens(s.need) + ", window " + tokens(s.window) : "too big for its window"; },
+  guard: function () { return "the memory guard paused local models"; },
+  fit: function () { return "does not fit in free memory"; },
+  canary: function () { return "failed its tool check, so it went last"; },
+};
+const SKIP_LONG = {
+  window: "The request was larger than the local model's context window.",
+  guard: "Memory pressure was too high to run a local model safely.",
+  fit: "The model and its context would not fit next to what was loaded.",
+  canary: "The model failed stack-canary's tool-calling checks.",
+};
+function skipText(s) { return (SKIP[s.why] || function () { return s.why; })(s); }
+function routeReason(row) {
+  const r = row.reason || "";
+  if (r === "classifier") return "classifier" + (row.classifier_ms != null ? " · " + seconds(row.classifier_ms) : "");
+  if (r === "classifier_error") return "classifier gave no answer";
+  if (r.indexOf("hint:") === 0) return "channel hint: " + r.slice(5);
+  return "default route";
+}
 
 // --- desktop/src/10-registry.js
 
@@ -33,6 +91,7 @@ const POLY = {
   menuRows: [],     // { id, order, Component({ view }) }: a line in the status bar item's menu, under the last route
   areas: [],        // anything else, as ctx.register takes it: { id, area, order, title, render, data }
   setup: [],        // (ctx) => void, run first: timers and listeners through ctx, so they stop with the plugin
+  styles: [],       // CSS text with poly-dk- (or the package's own) classes: one <style> while the plugin is on
 };
 
 /** Every part for ctx.registerMany, settings pages and setup aside. */
@@ -55,6 +114,79 @@ function command(ctx, c) {
   return Object.assign({}, c, { id: ID + "." + c.id, run: () => c.run(ctx) });
 }
 
+// --- desktop/src/15-dk-style.js
+
+/* The half's own CSS: POLY.styles in one <style> element while the plugin is on. Only the Desktop's theme variables,
+   so light and dark themes and accents follow; every animation stops under reduced motion. Local is the Desktop's
+   green and cloud its accent, as the web dashboard's route map draws them. */
+
+POLY.styles.push(`
+.poly-dk-strip { display: flex; align-items: center; gap: 0; overflow-x: auto; scrollbar-width: none; padding: 4px 12px 2px;
+  font-size: 0.72rem; line-height: 1.3; color: var(--ui-text-secondary); }
+.poly-dk-strip::-webkit-scrollbar { display: none; }
+.poly-dk-node { display: inline-flex; align-items: center; gap: 5px; flex: none; white-space: nowrap; padding: 2px 8px;
+  border: 1px solid var(--ui-stroke-secondary, rgba(127, 127, 127, 0.35)); border-radius: 6px;
+  background: var(--ui-bg-elevated, transparent); color: var(--ui-text-primary);
+  animation: poly-dk-in 0.25s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.poly-dk-node-sub { color: var(--ui-text-tertiary); }
+.poly-dk-node-skip { border-style: dashed; color: var(--ui-text-tertiary); background: transparent; }
+.poly-dk-node-bad { border-color: color-mix(in srgb, var(--ui-red, #e5484d) 65%, transparent); }
+.poly-dk-node-local.poly-dk-node-answer { border-color: var(--ui-green, #3fb950); }
+.poly-dk-node-cloud.poly-dk-node-answer { border-color: var(--ui-accent, var(--color-primary, #6e56cf)); }
+.poly-dk-node-now { animation: poly-dk-in 0.25s cubic-bezier(0.22, 1, 0.36, 1) both, poly-dk-pulse 1.6s ease-in-out 0.3s infinite; }
+.poly-dk-node-local.poly-dk-node-answer.poly-dk-node-now { animation: poly-dk-in 0.25s both, poly-dk-glow 1.4s ease-out 0.2s; }
+.poly-dk-link { flex: none; width: 14px; height: 1px; background: var(--ui-stroke-secondary, rgba(127, 127, 127, 0.35)); }
+.poly-dk-link-skip { background: repeating-linear-gradient(to right, var(--ui-text-tertiary) 0 3px, transparent 3px 6px); }
+.poly-dk-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.poly-dk-local { color: var(--ui-green, #3fb950); }
+.poly-dk-cloud { color: var(--ui-accent, var(--color-primary, #6e56cf)); }
+.poly-dk-mixed { color: var(--ui-yellow, #d29922); }
+.poly-dk-bad { color: var(--ui-red, #e5484d); }
+.poly-dk-summary { display: flex; align-items: center; gap: 6px; padding: 2px 12px; font-size: 0.72rem;
+  color: var(--ui-text-tertiary); animation: poly-dk-fade 0.5s ease both; }
+.poly-dk-summary button { all: unset; cursor: pointer; padding: 0 4px; border-radius: 4px; color: var(--ui-text-tertiary); }
+.poly-dk-summary button:focus-visible, .poly-dk-toggle:focus-visible, .poly-dk-tab:focus-visible,
+.poly-dk-row:focus-visible { outline: 2px solid var(--color-ring, var(--ui-accent)); outline-offset: 1px; }
+.poly-dk-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 0.68rem; color: var(--ui-text-tertiary); }
+.poly-dk-toggle { all: unset; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px;
+  border-radius: 6px; font-size: 0.72rem; cursor: pointer; color: var(--ui-text-tertiary); }
+.poly-dk-toggle:hover { background: var(--ui-control-hover-background, rgba(127, 127, 127, 0.12)); }
+.poly-dk-toggle[aria-pressed="true"] { color: var(--ui-green, #3fb950); }
+.poly-dk-toggle[disabled] { opacity: 0.5; cursor: default; }
+.poly-dk-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--ui-stroke-tertiary, rgba(127, 127, 127, 0.25)); }
+.poly-dk-tab { all: unset; cursor: pointer; padding: 6px 10px; font-size: 0.8125rem; color: var(--ui-text-secondary);
+  border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.poly-dk-tab[aria-selected="true"] { color: var(--ui-text-primary); border-bottom-color: var(--ui-accent, currentColor); }
+.poly-dk-row { all: unset; display: grid; grid-template-columns: 4.5em 1fr auto; gap: 10px; align-items: baseline;
+  width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 6px; cursor: pointer; font-size: 0.8125rem; }
+.poly-dk-row:hover, .poly-dk-row[aria-expanded="true"] { background: var(--ui-row-hover-background, rgba(127, 127, 127, 0.08)); }
+.poly-dk-muted { color: var(--ui-text-tertiary); }
+.poly-dk-mono { font-family: var(--theme-font-mono, ui-monospace, monospace); font-size: 0.72rem; }
+.poly-dk-bar { height: 4px; border-radius: 2px; overflow: hidden; background: var(--ui-stroke-tertiary, rgba(127, 127, 127, 0.25)); }
+.poly-dk-bar > span { display: block; height: 100%; background: var(--ui-green, #3fb950); transition: width 0.4s ease; }
+.poly-dk-bar-low > span { background: var(--ui-yellow, #d29922); }
+.poly-dk-code { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.poly-dk-code code { font-family: var(--theme-font-mono, ui-monospace, monospace); font-size: 0.72rem; padding: 2px 6px;
+  border-radius: 4px; background: var(--ui-inline-code-background, rgba(127, 127, 127, 0.15)); overflow-wrap: anywhere; }
+.poly-dk-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@keyframes poly-dk-in { from { opacity: 0; transform: translateX(-4px); } to { opacity: 1; transform: none; } }
+@keyframes poly-dk-pulse { 50% { opacity: 0.55; } }
+@keyframes poly-dk-glow { from { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-green, #3fb950) 45%, transparent); }
+  to { box-shadow: 0 0 0 0 transparent; } }
+@keyframes poly-dk-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  [class*="poly-dk-"] { animation: none !important; transition: none !important; }
+}
+`);
+
+POLY.setup.push((ctx) => {
+  if (typeof document === "undefined" || !document.createElement || !document.head) return;
+  const el = document.createElement("style");
+  el.textContent = POLY.styles.join("\n");
+  document.head.appendChild(el);
+  ctx.onDispose(() => el.remove());
+});
+
 // --- desktop/src/20-api.js
 
 /* The Polytropos API through ctx.rest, and one shared view of it that the status bar, its menu and the page read. */
@@ -74,9 +206,12 @@ POLY.setup.push((ctx) => {
   ctx.onDispose(() => {
     if (live === ctx) { live = null; view.set(EMPTY); }
   });
-  const poll = () => { if (!document.hidden) refresh(watching > 0); };
+  // The health also while the window is hidden, so the notifications (75-dk-notify.js) reach a minimized Desktop;
+  // today's numbers and the last route only while they can be seen.
+  const poll = () => refresh(watching > 0 && !document.hidden);
   ctx.setInterval(poll, POLL_MS);
-  ctx.addEventListener(document, "visibilitychange", poll);
+  // back in view: the health, and the live turns at once (25-dk-live.js) instead of at their next tick
+  ctx.addEventListener(document, "visibilitychange", () => { if (!document.hidden) { poll(); DkWake(); } });
   // The half lives on when the Desktop switches profile or connection, and ctx.rest asks the one shown at each call:
   // start over, a tick later, once Hermes points its requests there.
   const restart = () => { view.set(EMPTY); ctx.setTimeout(poll, 0); };
@@ -160,21 +295,127 @@ function detailOf(body) {
   return typeof said === "string" ? said : said && typeof said.message === "string" ? said.message : "";
 }
 
+// --- desktop/src/25-dk-live.js
+
+/* What changes from turn to turn. The live turns (docs/dev/live.md) come from the router's session events, with
+   GET /live as the fallback: every second while a turn runs, every 10 seconds otherwise, and only while the window is
+   visible. Today's counts and the lowest free quota pools come from GET /desktop/glance at most once a minute, and
+   where each of the router's models runs from GET /desktop/models. All of it empties when the plugin stops or the
+   Desktop switches profile or connection. */
+
+const DkKeepSec = 600, DkStaleSec = 1800;  // as livefiles.py: a finished turn counts 10 minutes, a running one 30
+const DkEnds = ["done", "cut", "stopped", "failed"];
+const DkNone = { turns: [], skew: 0 };
+const DkLive = SDK.atom(DkNone);  // turns, running first, then newest started; skew: the server's clock minus ours, s
+const DkGlance = SDK.atom(null);   // { today, pools } from /desktop/glance, null until it answers
+const DkMarks = SDK.atom({});      // router model -> "local" | "cloud" | "mixed" | "none"
+let DkCtx = null;                  // ctx these stores belong to, null while the plugin is off
+let DkGen = 0;                     // the live poll's generation: a newer schedule retires the older one
+const DkAsked = { live: 0, glance: 0, marks: 0 };  // request numbers: an older answer never replaces a newer one
+let DkGlanceAt = 0;                // when /desktop/glance was asked, ms
+
+function DkNow() { return Date.now() / 1000 + DkLive.get().skew; }
+function DkKey(t) { return (t.session || "") + "\u0000" + t.turn; }
+function DkCounts(t, now) {
+  return typeof t.updated === "number" && now - t.updated < (t.running === true ? DkStaleSec : DkKeepSec);
+}
+function DkEnded(t) { return !!t && t.running !== true && DkEnds.indexOf(t.phase) >= 0; }
+
+/** Put turns into the store. Per turn the newest `updated` wins: events can come replayed, polls late. A turn keeps
+    the session id its event came under (`desk`), which can differ from the router's after a compaction. */
+function DkMerge(list, skew) {
+  const cur = DkLive.get(), next = skew === undefined ? cur.skew : skew;
+  const byKey = new Map(cur.turns.map((t) => [DkKey(t), t]));
+  let changed = next !== cur.skew;
+  list.forEach((t) => {
+    if (!t || typeof t !== "object" || typeof t.turn !== "string" || typeof t.updated !== "number") return;
+    const old = byKey.get(DkKey(t));
+    if (old && old.updated > t.updated) return;
+    if (old && old.updated === t.updated && old.phase === t.phase && (old.desk || !t.desk)) return;  // the same state
+    byKey.set(DkKey(t), old && old.desk && !t.desk ? Object.assign({}, t, { desk: old.desk }) : t);
+    changed = true;
+  });
+  const now = Date.now() / 1000 + next;
+  const turns = Array.from(byKey.values()).filter((t) => DkCounts(t, now))
+    .sort((a, b) => (b.running === true) - (a.running === true) || (b.started || 0) - (a.started || 0)).slice(0, 50);
+  if (changed || turns.length !== cur.turns.length) DkLive.set({ turns: turns, skew: next });
+}
+
+/** The turns of a chat, newest first: its ids as the composer or a row knows them. */
+function DkTurnsOf(lv, ids) {
+  return lv.turns.filter((t) => ids.indexOf(t.session) >= 0 || (t.desk && ids.indexOf(t.desk) >= 0))
+    .sort((a, b) => (b.started || 0) - (a.started || 0));
+}
+
+function DkRunningOf(lv) {
+  const now = Date.now() / 1000 + lv.skew;
+  return lv.turns.find((t) => t.running === true && DkCounts(t, now)) || null;
+}
+
+async function DkAsk(ctx, kind, path, take) {
+  const n = ++DkAsked[kind], scope = scopeKey();
+  let data = null;
+  try { data = await ctx.rest(path); } catch (error) { return; }  // the status bar says when the API is gone
+  if (DkCtx === ctx && n === DkAsked[kind] && scopeKey() === scope && data && typeof data === "object") take(data);
+}
+
+function DkPollLive(ctx) {
+  return DkAsk(ctx, "live", "/live", (data) => {
+    if (Array.isArray(data.turns)) DkMerge(data.turns, typeof data.now === "number" ? data.now - Date.now() / 1000 : undefined);
+  });
+}
+
+function DkPollGlance(ctx) {
+  DkGlanceAt = Date.now();
+  return DkAsk(ctx, "glance", "/desktop/glance", (data) => DkGlance.set(data));
+}
+
+function DkPollMarks(ctx) {
+  return DkAsk(ctx, "marks", "/desktop/models", (data) => { if (data.marks && typeof data.marks === "object") DkMarks.set(data.marks); });
+}
+
+/** The next live poll in `ms`; with it the glance, once its minute is up. */
+function DkSchedule(ctx, ms) {
+  const gen = ++DkGen;
+  ctx.setTimeout(async () => {
+    if (gen !== DkGen || DkCtx !== ctx) return;
+    if (!document.hidden) {
+      if (Date.now() - DkGlanceAt >= 60000) DkPollGlance(ctx);
+      await DkPollLive(ctx);
+    }
+    if (gen === DkGen && DkCtx === ctx) DkSchedule(ctx, DkRunningOf(DkLive.get()) ? 1000 : 10000);
+  }, ms);
+}
+
+/** Poll at once: the window came back into view. */
+function DkWake() { if (DkCtx) DkSchedule(DkCtx, 0); }
+
+POLY.setup.push((ctx) => {
+  const reset = () => { DkLive.set(DkNone); DkGlance.set(null); DkMarks.set({}); DkGlanceAt = 0; };
+  DkCtx = ctx;
+  reset();
+  ctx.onDispose(() => { if (DkCtx === ctx) { DkCtx = null; DkGen += 1; reset(); } });
+  if (typeof ctx.onEvent === "function") {
+    ctx.onEvent("plugin.polytropos.route", (event) => {
+      const t = event && event.payload;
+      if (DkCtx === ctx && t && typeof t === "object") DkMerge([Object.assign({}, t, { desk: event.session_id || null })]);
+    });
+  }
+  // a tick later, as 20-api.js does, once Hermes points ctx.rest at the profile now shown
+  const start = () => { ctx.setTimeout(() => { if (DkCtx === ctx) DkPollMarks(ctx); }, 0); DkSchedule(ctx, 0); };
+  const restart = () => { reset(); start(); };
+  ctx.onDispose(SDK.host.state.profile.listen(restart));
+  ctx.onDispose(SDK.host.state.connectionId.listen(restart));
+  start();
+});
+
 // --- desktop/src/30-words.js
 
 /* Words for what /status, /summary and /traces say, shared by the status bar, its menu and the page. Each state is
    said in words as well as by a dot's colour. */
 
 const TONE_WORD = { good: "ok", warn: "warning", bad: "problem", muted: "off" };
-
-function ago(t) {
-  const s = Math.max(0, Date.now() / 1000 - t);
-  return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago"
-    : Math.round(s / 86400) + " d ago";
-}
-function modelOf(slot) { return slot.slice(slot.indexOf("/") + 1); }
-function upstreamOf(slot) { return slot.slice(0, slot.indexOf("/")); }
-function pct(part, whole) { return whole ? Math.round((100 * part) / whole) : 0; }
+// ago, modelOf, upstreamOf, pct and the skip words come from the dashboard's 12-format.js (SHARED in build_desktop.py)
 
 /** The checks in /status, as the web dashboard's health tiles judge them. `short` is the status bar's text for a fault. */
 function checks(s) {
@@ -252,11 +493,109 @@ function versionsText(s) {
     + (v.polymetis ? ", Polymetis " + v.polymetis : "");
 }
 
+// --- desktop/src/35-dk-words.js
+
+/* Words and route nodes for a live turn or a routing-log row: the steps the web dashboard's route map draws (the route,
+   models passed over, failed tries, the model that answered), said with the same words from 12-format.js. */
+
+const DkPhaseWord = { started: "Starting", classifying: "Classifying", decided: "Routing", skip: "Passing over",
+                   trying: "Trying", routed: "Trying", failed: "Retrying", waiting: "Waiting", thinking: "Thinking on",
+                   answering: "Answering on", done: "Answered by", cut: "Cut off on", stopped: "Stopped on" };
+const DkNoModel = ["started", "classifying", "decided", "failed", "waiting"];
+const DkEndWord = { done: "answered", cut: "cut off", stopped: "stopped" };  // how the answering model's node ends
+const DkMarkWord = { local: "local", cloud: "cloud", mixed: "local + cloud", none: "no model" };
+const DkMarkLong = { local: "Runs on this machine", cloud: "Runs on cloud models",
+                       mixed: "Local or cloud, as the route decides", none: "No model in its route" };
+
+/** The model a turn or step names: the one behind FreeLLMAPI's auto when it said, else the slot's. */
+function DkModel(t) {
+  return modelOf(t.via && t.via.indexOf("/") > 0 ? t.via : t.slot || "");
+}
+
+/** "Trying qwen3:8b": what a running turn does now, for the status bar and screen readers. */
+function DkPhaseText(t) {
+  const word = DkPhaseWord[t.phase] || t.phase || "Starting", m = DkModel(t);
+  return DkNoModel.indexOf(t.phase) >= 0 || !m ? word : word + " " + m;
+}
+
+function DkReason(r) {
+  const why = r.reason || "";
+  return why.indexOf("model:") === 0 ? "asked for " + why.slice(6) : routeReason(r);
+}
+
+/** The nodes of a live turn's newest request, left to right: its route, then each model it passed over or tried. */
+function DkTurnNodes(t) {
+  const steps = Array.isArray(t.steps) ? t.steps : [];
+  let from = 0;
+  steps.forEach((s, i) => { if (s.kind === "started") from = i; });  // a tool loop: each request starts again
+  const nodes = [];
+  if (t.tier) nodes.push({ key: "r", kind: "route", title: t.tier + " route", sub: DkReason(t) });
+  const lastTry = () => { for (let i = nodes.length - 1; i >= 0; i--) if (nodes[i].slot) return nodes[i]; return null; };
+  steps.slice(from).forEach((s, i) => {
+    const d = s.detail || {};
+    if (s.kind === "classifying" && !t.tier) nodes.push({ key: "c", kind: "route", title: "Classifying", sub: modelOf(s.slot || "") });
+    else if (s.kind === "skip") nodes.push({ key: "s" + i, kind: "skip", title: modelOf(s.slot || ""), sub: skipText(Object.assign({ why: s.why }, d)) });
+    else if (s.kind === "trying") nodes.push({ key: "t" + i, kind: "try", slot: s.slot, local: s.local, title: modelOf(s.slot || ""), sub: "trying" });
+    else if (s.kind === "routed" && lastTry()) {
+      const n = lastTry();
+      n.sub = (d.via ? "via " + d.via : n.sub) + (d.hops_total ? ", after " + plural(d.hops_total, "failed try", "failed tries") : "");
+    } else if (s.kind === "failed" && !d.end && lastTry()) Object.assign(lastTry(), { kind: "fail", sub: s.why || "failed" });
+    else if (s.kind === "waiting") nodes.push({ key: "w" + i, kind: "wait", title: "Waiting", sub: (d.seconds || "a few") + " s, then once more" });
+    else if ((s.kind === "thinking" || s.kind === "answering") && lastTry()) Object.assign(lastTry(), { kind: "answer", sub: s.kind });
+    else if (DkEndWord[s.kind] && lastTry()) Object.assign(lastTry(), { kind: "answer", sub: DkEndWord[s.kind] });
+    else if (s.kind === "failed" && d.end) nodes.push({ key: "e", kind: "fail", title: "No model answered", sub: s.why || "error" });
+  });
+  return nodes;
+}
+
+/** The nodes of a routing-log row: as the web dashboard's route map, without the start node. */
+function DkRowNodes(row) {
+  const nodes = [{ key: "r", kind: "route", title: (row.tier || "?") + " route", sub: DkReason(row) }];
+  (row.skipped || []).forEach((s, i) => nodes.push({ key: "s" + i, kind: "skip", title: modelOf(s.slot || ""), sub: skipText(s) }));
+  (row.failed || []).forEach((f, i) => nodes.push({ key: "f" + i, kind: "fail", title: modelOf(f.slot || ""),
+    sub: f.why === "connection refused" ? "not running (connection refused)" : f.why || "failed" }));
+  nodes.push(row.slot ? { key: "a", kind: "answer", local: !!row.local, slot: row.slot,
+                          title: modelOf(row.served_by && row.served_by.indexOf("/") > 0 ? row.served_by : row.slot),
+                          sub: (row.local ? "local" : "cloud") + (row.duration_ms != null ? " · " + seconds(row.duration_ms) : "") }
+    : { key: "e", kind: "fail", title: "No model took it", sub: row.error || "error" });
+  return nodes;
+}
+
+/** The one line a finished turn folds to: { tone, text }. */
+function DkSummary(t) {
+  if (!t.slot || (t.phase === "failed" && t.running !== true)) {
+    const last = (t.steps || []).slice(-1)[0];
+    return { tone: "bad", text: "No model answered" + (last && last.why ? " (" + last.why + ")" : "") };
+  }
+  const u = t.usage || {}, parts = [DkModel(t), t.local ? "local" : "cloud"];
+  if (t.duration_ms != null) parts.push(seconds(t.duration_ms));
+  if (u.in != null || u.out != null) parts.push(tokens(u.in) + " in · " + tokens(u.out) + " out");
+  if (t.phase === "cut") parts.push("cut off");
+  if (t.phase === "stopped") parts.push("stopped");
+  return { tone: t.local ? "local" : "cloud", text: parts.join(" · ") };
+}
+
+/** "Groq: 12% of requests left, out in about 20 min". */
+function DkPoolText(p) {
+  const left = typeof p.remaining_pct === "number" ? Math.round(p.remaining_pct) + "% of " + (p.metric || "quota") + " left"
+    : "runs low";
+  return (p.name || p.platform || p.pool || "A pool") + ": " + left
+    + (p.minutes_left ? ", out in about " + p.minutes_left + " min" : "");
+}
+
+/** The web dashboard's Polytropos tab at a view, for the profile the Desktop shows (hermes dashboard, port 9119). */
+function DkDashboardUrl(viewId) {
+  const p = profileName();
+  return "http://127.0.0.1:9119/polytropos?view=" + encodeURIComponent(viewId)
+    + (p === "default" ? "" : "&profile=" + encodeURIComponent(p));
+}
+
 // --- desktop/src/40-status.js
 
-/* The status bar item: a dot and a few words for the overall state, and a menu with the health, today's local and
-   cloud split and the last route. It is a data item, so it looks and hides like the Desktop's own; a data item gets
-   no error boundary from the Desktop, so its label and menu each sit in a Guard. */
+/* The status bar item. While a turn runs it says what the router does now; otherwise the overall state and today's
+   local share. Its menu holds the health, today's split, the last route, the lowest free quota pools and the menu rows
+   of other packages. It is a data item, so it looks and hides like the Desktop's own; a data item gets no error
+   boundary from the Desktop, so its label and menu each sit in a Guard. */
 
 class Guard extends React.Component {
   constructor(props) { super(props); this.state = { failed: false }; }
@@ -267,25 +606,41 @@ class Guard extends React.Component {
 
 const ROW = { display: "flex", alignItems: "center", gap: 6 };
 
+/** Today's local share for the bar, from the glance: "" until the router counted a request today. */
+function DkShareText(g) {
+  const t = g && g.today;
+  return t && t.local + t.cloud > 0 ? " · " + pct(t.local, t.local + t.cloud) + "% local today" : "";
+}
+
 function StatusLabel() {
-  const state = overall(SDK.useValue(view));
-  return h("span", { style: ROW }, h(SDK.StatusDot, { tone: state.tone }), state.text);
+  const v = SDK.useValue(view), lv = SDK.useValue(DkLive), g = SDK.useValue(DkGlance);
+  const run = DkRunningOf(lv);
+  if (run) return h("span", { style: ROW }, h(SDK.StatusDot, { tone: "good" }), "Polytropos: " + DkPhaseText(run));
+  const state = overall(v);
+  return h("span", { style: ROW }, h(SDK.StatusDot, { tone: state.tone }),
+    state.text + (state.tone === "good" ? DkShareText(g) : ""));
 }
 
 function StatusMenu() {
-  const v = useFull(), s = v.status;
+  const v = useFull(), s = v.status, lv = SDK.useValue(DkLive), g = SDK.useValue(DkGlance);
+  const run = DkRunningOf(lv), pools = g && g.pools;
   return h(React.Fragment, null,
     h("div", { style: { display: "grid", gap: 6, padding: "10px 12px", fontSize: "0.75rem", color: "var(--ui-text-secondary)" } },
       h("div", { style: { fontWeight: 600, color: "var(--ui-text-primary)" } }, overall(v).text),
       v.problem ? h("div", null, v.problem.text) : null,
+      run ? h("div", { role: "status" }, "Now: " + DkPhaseText(run)) : null,
       s ? checks(s).map((c) => h("div", { key: c.title, style: ROW }, h(SDK.StatusDot, { tone: c.tone }),
         h("span", null, c.title + ": " + c.line))) : null,
       s ? h("div", null, "Today: " + todayText(v)) : null,
       s ? h("div", null, "Last route: " + lastText(v)) : null,
+      pools && pools.available === false ? h("div", null, "Free quota: " + pools.reason) : null,
+      pools && pools.available && pools.pools.length
+        ? h("div", null, "Lowest free quota: " + pools.pools.slice(0, 2).map(DkPoolText).join("; ")) : null,
       POLY.menuRows.slice().sort((a, b) => (a.order || 0) - (b.order || 0))
         .map((r) => h(Guard, { key: r.id, fallback: null }, h(r.Component, { view: v })))),
     h(SDK.DropdownMenuSeparator),
-    h(SDK.DropdownMenuItem, { onSelect: () => SDK.host.navigate(PAGE) }, "Open Polytropos"),
+    h(SDK.DropdownMenuItem, { onSelect: () => DkOpen("overview") }, "Open Polytropos"),
+    h(SDK.DropdownMenuItem, { onSelect: () => DkOpen("log") }, "Open the routing log"),
     h(SDK.DropdownMenuItem, { onSelect: () => live && runDoctor(live) }, "Run Polytropos doctor"));
 }
 
@@ -295,17 +650,80 @@ POLY.statusItems.push({
     id: "polytropos-status",
     variant: "menu",
     label: h(Guard, { fallback: "Polytropos" }, h(StatusLabel)),
-    title: "Polytropos routing health",
+    title: "Polytropos: routing now, health and today's local share",
     menuContent: () => h(Guard, { fallback: h("div", { style: { padding: "10px 12px" } }, "Polytropos could not show this.") },
       h(StatusMenu)),
     toggleLabel: "Polytropos",
   },
 });
 
+// --- desktop/src/45-dk-strip.js
+
+/* The route right above the input, one per composer (useComposerSession), so split tiles each follow their own chat.
+   While a turn runs it draws the steps left to right as the web dashboard's route map does: the route, models passed
+   over (dashed), failed tries (red), and the model that answers (green on this machine, the accent in the cloud). A few
+   seconds after the turn ends it folds to one line, which stays until the next turn or until it is closed. */
+
+const DkFoldMs = 4000;
+const DkSrWords = { skip: "Passed over: ", fail: "Failed: ", answer: "Answer from: " };
+const DkNodeClass = { skip: " poly-dk-node-skip", fail: " poly-dk-node-bad", answer: " poly-dk-node-answer" };
+
+/** The composer's chat: { sessionId (null on a fresh draft), storedSessionId }. */
+function DkSession() {
+  return SDK.useComposerSession ? SDK.useComposerSession() || {} : {};
+}
+
+function DkNodeList(props) {
+  const nodes = props.nodes;
+  return h("div", { className: "poly-dk-strip", role: "list", "aria-label": props.label },
+    nodes.map((n, i) => h(React.Fragment, { key: n.key },
+      i ? h("span", { className: "poly-dk-link" + (n.kind === "skip" ? " poly-dk-link-skip" : ""), "aria-hidden": "true" }) : null,
+      h("span", { role: "listitem", className: "poly-dk-node" + (DkNodeClass[n.kind] || "")
+          + (n.local === true ? " poly-dk-node-local" : n.local === false ? " poly-dk-node-cloud" : "")
+          + (props.live && i === nodes.length - 1 ? " poly-dk-node-now" : "") },
+        n.local != null ? h("span", { className: "poly-dk-dot " + (n.local ? "poly-dk-local" : "poly-dk-cloud"), "aria-hidden": "true" }) : null,
+        DkSrWords[n.kind] ? h("span", { className: "poly-dk-sr" }, DkSrWords[n.kind]) : null,
+        h("span", null, n.title),
+        n.local != null ? h("span", { className: "poly-dk-sr" }, n.local ? ", on this machine" : ", in the cloud") : null,
+        n.sub ? h("span", { className: "poly-dk-node-sub" }, n.sub) : null))));
+}
+
+function DkComposerStrip() {
+  const s = DkSession(), lv = SDK.useValue(DkLive);
+  const ids = [s.sessionId, s.storedSessionId].filter(Boolean);
+  const turn = ids.length ? DkTurnsOf(lv, ids)[0] || null : null;
+  const mark = turn ? DkKey(turn) + "@" + turn.updated : "";
+  const [folded, setFolded] = useState("");
+  const [closed, setClosed] = useState("");
+  const ended = DkEnded(turn);
+  useEffect(() => {
+    if (!ended) return undefined;
+    const id = setTimeout(() => setFolded(mark), DkFoldMs);
+    return () => clearTimeout(id);
+  }, [mark, ended]);
+  if (!turn) return null;
+  if (ended && (folded === mark || DkNow() - turn.updated > DkFoldMs / 1000)) {
+    if (closed === DkKey(turn)) return null;
+    const sum = DkSummary(turn);
+    return h("div", { className: "poly-dk-summary", role: "status" },
+      h("span", { className: "poly-dk-dot poly-dk-" + sum.tone, "aria-hidden": "true" }),
+      h("span", null, "Polytropos: " + sum.text),
+      h("button", { type: "button", "aria-label": "Hide this route summary", onClick: () => setClosed(DkKey(turn)) }, "×"));
+  }
+  const nodes = DkTurnNodes(turn);
+  return h("div", null,
+    h("span", { className: "poly-dk-sr", role: "status" }, "Polytropos: " + DkPhaseText(turn)),  // said once per step
+    nodes.length ? h(DkNodeList, { nodes: nodes, live: turn.running === true, label: "Route of this turn" })
+      : h("div", { className: "poly-dk-summary" }, "Polytropos: " + DkPhaseText(turn)));
+}
+
+POLY.composer.push({ id: "route", area: "composer.top", order: 10, render: () => h(DkComposerStrip) });
+
 // --- desktop/src/50-page.js
 
-/* The Polytropos page, with a row in the sidebar: the health from /status in the Desktop's own rows, today's split,
-   the last route, the doctor's last run and the versions. The rest stays in the web dashboard's tab for now. */
+/* The Polytropos page, with a row in the sidebar. Views as tabs: Now (the live turns), Overview (health, what needs
+   attention with its fixes, today, the doctor, the versions), the routing log with each request's route, the models,
+   and FreeLLMAPI's health and free quota. What only the web dashboard has gets an "Open in dashboard" button. */
 
 const STYLE = {
   page: { height: "100%", overflowY: "auto", color: "var(--ui-text-primary)" },
@@ -313,10 +731,20 @@ const STYLE = {
   header: { display: "flex", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", gap: 12 },
   title: { margin: 0, fontSize: "1.25rem", fontWeight: 600 },
   lead: { margin: "4px 0 0", maxWidth: 560, color: "var(--ui-text-secondary)" },
-  actions: { display: "flex", gap: 8 },
+  actions: { display: "flex", flexWrap: "wrap", gap: 8 },
   heading: { margin: "0 0 4px", fontSize: "0.8125rem", fontWeight: 600, color: "var(--ui-text-secondary)" },
   note: { margin: 0, fontSize: "0.75rem", color: "var(--ui-text-tertiary)" },
+  panel: { display: "grid", gap: 24 },
 };
+
+const DkTabDefs = [["now", "Now"], ["overview", "Overview"], ["log", "Routing log"], ["models", "Models"],
+                 ["freellmapi", "FreeLLMAPI"]];
+const DkTab = SDK.atom("overview");  // the page's view; palette commands set it before they open the page
+
+function DkOpen(tab) {
+  DkTab.set(tab);
+  SDK.host.navigate(PAGE);
+}
 
 /** The view, with today's numbers and the last route asked for now and at every poll while this is shown. */
 function useFull() {
@@ -329,7 +757,10 @@ function useFull() {
 }
 
 function Section(props) {
-  return h("section", null, h("h2", { style: STYLE.heading }, props.title), props.children);
+  return h("section", { "aria-label": props.title },
+    h("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 } },
+      h("h2", { style: STYLE.heading }, props.title), props.side || null),
+    props.children);
 }
 
 function ToneWord(props) {
@@ -337,27 +768,55 @@ function ToneWord(props) {
     h(SDK.StatusDot, { tone: props.tone }), TONE_WORD[props.tone]);
 }
 
+/** Tabs with the arrow keys, Home and End, as a tablist does. */
+function DkTabs() {
+  const tab = SDK.useValue(DkTab);
+  const move = (e) => {
+    const at = DkTabDefs.findIndex(([id]) => id === tab), last = DkTabDefs.length - 1;
+    const to = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    DkTab.set(DkTabDefs[to][0]);
+    const next = e.currentTarget.parentNode && e.currentTarget.parentNode.children[to];
+    if (next && next.focus) next.focus();
+  };
+  return h("div", { className: "poly-dk-tabs", role: "tablist", "aria-label": "Polytropos views" },
+    DkTabDefs.map(([id, label]) => h("button", { key: id, type: "button", role: "tab", id: "poly-dk-tab-" + id,
+      className: "poly-dk-tab", "aria-selected": tab === id ? "true" : "false", "aria-controls": "poly-dk-panel",
+      tabIndex: tab === id ? 0 : -1, onClick: () => DkTab.set(id), onKeyDown: move }, label)));
+}
+
+function DkOverview(props) {
+  const v = props.v, s = v.status;
+  if (!s) return v.problem ? null : h("p", { role: "status", style: STYLE.note }, "Checking Polytropos...");
+  return h(React.Fragment, null,
+    h(Section, { title: "Health" }, checks(s).map((c) =>
+      h(SDK.ListRow, { key: c.title, title: c.title, description: c.line, action: h(ToneWord, { tone: c.tone }) }))),
+    h(DkAttention),
+    h(Section, { title: "Today" },
+      h(SDK.ListRow, { title: "Requests", description: todayText(v) }),
+      h(SDK.ListRow, { title: "Last route", description: lastText(v) })),
+    h(Section, { title: "Doctor" }, h(SDK.ListRow, { title: "Last run", description: doctorText(s.doctor) })),
+    h(Section, { title: "Versions" }, h(SDK.ListRow, { title: "Installed", description: versionsText(s) })));
+}
+
 function PolyPage() {
-  const v = useFull(), s = v.status;
+  const v = useFull(), s = v.status, tab = SDK.useValue(DkTab);
+  const panel = { now: DkNowView, log: DkLogView, models: DkModelsView, freellmapi: DkFreeView }[tab] || DkOverview;
   return h("div", { style: STYLE.page },
     h("div", { style: STYLE.column },
       h("header", { style: STYLE.header },
         h("div", null,
           h("h1", { style: STYLE.title }, "Polytropos"),
-          h("p", { style: STYLE.lead }, "Sends each request to a local or a cloud model. The routing log, the models and "
-            + "the settings are in the Polytropos tab of Hermes's web dashboard.")),
+          h("p", { style: STYLE.lead }, "Sends each request to a local or a cloud model, and shows here where each one "
+            + "went. Settings, memory and skills are in the Polytropos tab of Hermes's web dashboard.")),
         h("div", { style: STYLE.actions },
           h(SDK.Button, { variant: "outline", size: "sm", onClick: () => refresh(true) }, "Refresh"),
           h(SDK.Button, { variant: "outline", size: "sm", onClick: () => live && runDoctor(live) }, "Run doctor"))),
       v.problem ? h("div", { role: "alert" }, h(SDK.ErrorState, { title: overall(v).text, description: v.problem.text })) : null,
-      !s && !v.problem ? h("p", { role: "status", style: STYLE.note }, "Checking Polytropos...") : null,
-      s ? h(Section, { title: "Health" }, checks(s).map((c) =>
-        h(SDK.ListRow, { key: c.title, title: c.title, description: c.line, action: h(ToneWord, { tone: c.tone }) }))) : null,
-      s ? h(Section, { title: "Today" },
-        h(SDK.ListRow, { title: "Requests", description: todayText(v) }),
-        h(SDK.ListRow, { title: "Last route", description: lastText(v) })) : null,
-      s ? h(Section, { title: "Doctor" }, h(SDK.ListRow, { title: "Last run", description: doctorText(s.doctor) })) : null,
-      s ? h(Section, { title: "Versions" }, h(SDK.ListRow, { title: "Installed", description: versionsText(s) })) : null,
+      h(DkTabs),
+      h("div", { id: "poly-dk-panel", role: "tabpanel", "aria-labelledby": "poly-dk-tab-" + tab, style: STYLE.panel },
+        h(panel, { v: v, status: s })),
       v.checked ? h("p", { style: STYLE.note }, "Checked at " + new Date(v.checked).toLocaleTimeString()
         + (v.problem && s ? ". The rows show the last answer." : ".")) : null));
 }
@@ -365,10 +824,237 @@ function PolyPage() {
 POLY.pages.push({ id: "page", path: PAGE, title: "Polytropos", render: () => h(PolyPage),
                   nav: { label: "Polytropos", codicon: "pulse", order: 60 } });
 
+// --- desktop/src/55-dk-views.js
+
+/* The page's views beside the overview, and the parts they share: a GET that follows the profile, a fix button that runs
+   an action as a job, a command to copy, and "Open in dashboard". */
+
+/** GET `path` while the component shows, again every `every` ms while the window is visible. { data, error (a
+    problemOf), loading, reload }. An answer for another profile or connection is dropped. */
+function DkUseRest(path, every) {
+  const scope = scopeKey();
+  const [state, setState] = useState({ scope: scope, data: null, error: null, loading: true });
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let gone = false, timer = null;
+    const ask = async () => {
+      const ctx = live;
+      if (!ctx || gone) return;
+      if (!document.hidden) {
+        try {
+          const data = await ctx.rest(path);
+          if (!gone && scopeKey() === scope) setState({ scope: scope, data: data == null ? null : data, error: null, loading: false });
+        } catch (error) {
+          if (!gone && scopeKey() === scope) setState((old) => ({ scope: scope, data: old.scope === scope ? old.data : null,
+                                                                  error: problemOf(error), loading: false }));
+        }
+      }
+      if (!gone && every) timer = setTimeout(ask, every);
+    };
+    ask();
+    return () => { gone = true; if (timer) clearTimeout(timer); };
+  }, [path, every, round, scope]);
+  const mine = state.scope === scope ? state : { data: null, error: null, loading: true };
+  return Object.assign({}, mine, { reload: () => setRound((n) => n + 1) });
+}
+
+/** A line for a GET's loading, error or empty state, or null when there is data to show. */
+function DkState(r, empty) {
+  if (r.error && !r.data) return h("p", { role: "alert", style: STYLE.note }, "Could not be read: " + r.error.text);
+  if (r.loading && !r.data) return h("p", { role: "status", style: STYLE.note }, "Checking...");
+  return empty ? h("p", { style: STYLE.note }, empty) : null;
+}
+
+async function DkCopy(text) {
+  try {
+    if (live && live.os && typeof live.os.writeClipboard === "function") { await live.os.writeClipboard(text); return true; }
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+/** A command to run by hand, with a copy button: the manual way when the Desktop cannot do it. */
+function DkCommand(props) {
+  const [said, setSaid] = useState("");
+  return h("span", { className: "poly-dk-code" }, h("code", null, props.command),
+    h(SDK.Button, { variant: "ghost", size: "sm", "aria-label": "Copy the command " + props.command,
+      onClick: async () => setSaid((await DkCopy(props.command)) ? "Copied" : "Select it to copy") }, said || "Copy"));
+}
+
+/** Open the web dashboard's Polytropos tab at a view; when the Desktop cannot open it, how to do it by hand. */
+function DkOpenDashboard(props) {
+  const [failed, setFailed] = useState(false);
+  const url = DkDashboardUrl(props.view);
+  const open = async () => {
+    let ok = false;
+    try { ok = !!(live && live.os && live.os.openExternal) && (await live.os.openExternal(url)) !== false; } catch (e) { ok = false; }
+    setFailed(!ok);
+  };
+  return h("span", { style: { display: "inline-grid", gap: 4, justifyItems: "end" } },
+    h(SDK.Button, { variant: "ghost", size: "sm", onClick: open, title: url }, props.label || "Open in dashboard"),
+    failed ? h("span", { role: "alert", style: STYLE.note }, "Start it with ", h(DkCommand, { command: "hermes dashboard" }),
+      " then open " + url) : null);
+}
+
+/** Run an action of GET /actions; a slow one runs as a job, polled until it ends. Its result, or an Error to show. */
+async function DkRunAction(id, args) {
+  const ctx = live;
+  if (!ctx) throw new Error("Polytropos is off");
+  const started = await ctx.rest("/actions/" + encodeURIComponent(id), { method: "POST", body: { args: args || {} } });
+  if (!started || !started.job) return started && started.result;
+  for (let i = 0; i < 1200; i++) {  // shortcut: stops watching after 30 minutes; the job runs on
+    await new Promise((done) => setTimeout(done, 1500));
+    const job = await ctx.rest("/jobs/" + started.job);
+    if (job && job.state === "failed") throw new Error(job.error || "The action failed");
+    if (!job || job.state !== "running") return job && job.result;
+  }
+  throw new Error("Still running: the web dashboard's job list shows how it ends");
+}
+
+/** A fix: an action's button (asking first when the action says so), or the command to run by hand. An action this
+    Polytropos does not have, from a package that is not here, shows its command or the dashboard instead. */
+function DkFix(props) {
+  const fix = props.fix, [state, setState] = useState({ phase: "idle", text: "" });
+  if (!fix) return null;
+  const list = props.actions && Array.isArray(props.actions.actions) ? props.actions.actions : null;
+  const act = fix.action && list ? list.find((a) => a.id === fix.action) : null;
+  if (!fix.action || (list && !act)) {
+    return fix.command ? h(DkCommand, { command: fix.command }) : fix.action ? h(DkOpenDashboard, { view: "overview", label: "Fix in dashboard" }) : null;
+  }
+  if (act && act.available === false) return h("span", { style: STYLE.note }, act.why || "Cannot run here now");
+  const run = async () => {
+    setState({ phase: "running", text: "" });
+    try {
+      await DkRunAction(fix.action, fix.args);
+      setState({ phase: "done", text: "" });
+      if (props.onDone) props.onDone();
+    } catch (error) {
+      setState({ phase: "failed", text: problemOf(error).code ? problemOf(error).text : String(error.message || error) });
+    }
+  };
+  const label = fix.label || (act && act.label) || "Fix";
+  if (state.phase === "confirm") {
+    return h("span", { role: "group", "aria-label": label, style: { display: "inline-flex", flexWrap: "wrap", gap: 6, alignItems: "center" } },
+      h("span", { style: STYLE.note }, act.confirm),
+      h(SDK.Button, { size: "sm", onClick: run }, label),
+      h(SDK.Button, { variant: "ghost", size: "sm", onClick: () => setState({ phase: "idle", text: "" }) }, "Cancel"));
+  }
+  if (state.phase === "running") return h("span", { role: "status", style: STYLE.note }, label + ": running...");
+  if (state.phase === "done") return h("span", { role: "status", style: STYLE.note }, label + ": done");
+  return h("span", { style: { display: "inline-grid", gap: 4, justifyItems: "end" } },
+    h(SDK.Button, { variant: "outline", size: "sm", disabled: !list,
+      onClick: () => (act && act.confirm ? setState({ phase: "confirm", text: "" }) : run()) }, label),
+    state.phase === "failed" ? h("span", { role: "alert", style: STYLE.note }, state.text) : null);
+}
+
+const DkLevelWord = { fail: "bad", warn: "warn", info: "muted" };
+
+function DkAttention() {
+  const r = DkUseRest("/attention", 15000), acts = DkUseRest("/actions");
+  const items = r.data && Array.isArray(r.data.items) ? r.data.items : null;
+  return h(Section, { title: "Needs attention" },
+    items ? (items.length ? items.map((it) => h(SDK.ListRow, { key: it.id, title: it.title, description: it.detail,
+      hint: h(ToneWord, { tone: DkLevelWord[it.level] || "muted" }),
+      action: h(DkFix, { fix: it.fix, actions: acts.data, onDone: r.reload }) }))
+      : h("p", { style: STYLE.note }, "Nothing needs attention."))
+      : DkState(r));
+}
+
+function DkNowView() {
+  const lv = SDK.useValue(DkLive);
+  return h(Section, { title: "Now" },
+    lv.turns.length ? lv.turns.slice(0, 12).map((t) => h("div", { key: DkKey(t), style: { padding: "6px 0" } },
+      h("p", { style: STYLE.note }, [t.platform || "chat", t.session ? "chat " + String(t.session).slice(-6) : null,
+        t.running === true ? DkPhaseText(t) : DkSummary(t).text,
+        t.started ? "started " + ago(t.started - lv.skew) : null].filter(Boolean).join(" · ")),
+      h(DkNodeList, { nodes: DkTurnNodes(t), live: t.running === true, label: "Route of this turn" })))
+      : h("p", { style: STYLE.note }, "No turn right now. Each turn shows here while it runs and for 10 minutes after. "
+        + "Turns of other apps, such as the TUI or a messaging channel, show while the router saves its routing log."));
+}
+
+const DkPageSize = 30;
+
+function DkLogView() {
+  const [skip, setSkip] = useState(0);
+  const [open, setOpen] = useState("");
+  const r = DkUseRest("/traces?limit=" + DkPageSize + "&skip=" + skip, skip ? 0 : 10000);
+  const rows = r.data && Array.isArray(r.data.rows) ? r.data.rows : null;
+  const key = (row, i) => (row.time || 0) + ":" + i;
+  return h(Section, { title: "Routing log", side: h(DkOpenDashboard, { view: "log", label: "Filters and details in dashboard" }) },
+    rows && rows.length ? h("div", { role: "list" }, rows.map((row, i) => h("div", { key: key(row, i), role: "listitem" },
+      h("button", { type: "button", className: "poly-dk-row", "aria-expanded": open === key(row, i) ? "true" : "false",
+          onClick: () => setOpen(open === key(row, i) ? "" : key(row, i)) },
+        h("span", { className: "poly-dk-muted" }, clock(row.time)),
+        h("span", null, row.slot ? h("span", { className: "poly-dk-dot " + (row.local ? "poly-dk-local" : "poly-dk-cloud"),
+          "aria-hidden": "true", style: { marginRight: 6 } }) : null,
+          row.slot ? modelOf(row.served_by && row.served_by.indexOf("/") > 0 ? row.served_by : row.slot)
+            + (row.local ? ", local" : ", cloud") : "No model took it"),
+        h("span", { className: "poly-dk-muted" }, (row.tier || "?") + " · " + DkReason(row))),
+      open === key(row, i) ? h(DkNodeList, { nodes: DkRowNodes(row), label: "Route of this request" }) : null)))
+      : DkState(r, rows ? "No requests in the routing log yet. With the routing log off, nothing is kept." : null),
+    rows && (skip || r.data.more) ? h("div", { style: STYLE.actions },
+      skip ? h(SDK.Button, { variant: "ghost", size: "sm", onClick: () => setSkip(Math.max(0, skip - DkPageSize)) }, "Newer") : null,
+      r.data.more ? h(SDK.Button, { variant: "ghost", size: "sm", onClick: () => setSkip(skip + DkPageSize) }, "Older") : null) : null);
+}
+
+function DkModelsView() {
+  const r = DkUseRest("/models", 60000), marks = SDK.useValue(DkMarks);
+  const local = r.data && Array.isArray(r.data.local) ? r.data.local : null;
+  const fl = (r.data && r.data.cloud) || {}, cloud = Array.isArray(fl.models) ? fl.models : [];
+  const names = Object.keys(marks);
+  return h(React.Fragment, null,
+    h(Section, { title: "The router's models", side: h(DkOpenDashboard, { view: "models" }) },
+      names.length ? names.map((name) => h(SDK.ListRow, { key: name, title: name, description: DkMarkLong[marks[name]] || marks[name] }))
+        : h("p", { style: STYLE.note }, "Checking. Without the router in this profile this stays empty.")),
+    h(Section, { title: "On this machine" },
+      local ? (local.length ? local.map((m) => h(SDK.ListRow, { key: (m.upstream || "") + "/" + (m.name || m.model),
+        title: m.name || m.model, description: [m.upstream, m.params, m.quantization, m.size ? bytes(m.size) : null,
+          m.cloud ? "runs in Ollama's cloud" : null, m.loaded ? "loaded" : null,
+          m.fits === false ? "does not fit next to what is loaded" : null, m.tools ? "tool check: " + m.tools : null,
+          Array.isArray(m.routes) ? (m.routes.length ? "in " + m.routes.join(", ") : "in no route") : null]
+          .filter(Boolean).join(" · ") }))
+        : h("p", { style: STYLE.note }, "No local model found, or Ollama is not running. Add one from the web dashboard's Models view."))
+        : DkState(r)),
+    h(Section, { title: "In the cloud" },
+      r.data ? h("p", { style: STYLE.note }, fl.available === false ? fl.reason || "FreeLLMAPI lists no models now."
+        : cloud.length ? plural(cloud.length, "model") + " through FreeLLMAPI, such as "
+          + cloud.slice(0, 6).map((m) => m.id).filter(Boolean).join(", ") + "." : "FreeLLMAPI lists no models now.") : DkState(r)));
+}
+
+function DkFreeView(props) {
+  const fl = (props.status && props.status.freellmapi) || {}, hl = fl.health;
+  const q = DkUseRest("/freellmapi/quota", 30000), acts = DkUseRest("/actions");
+  const resets = (p) => { const u = p.reset_at && until(p.reset_at, Date.now()); return !u ? "" : u === "now" ? ", resets now" : ", resets in " + u; };
+  const pools = q.data && Array.isArray(q.data.pools) ? q.data.pools.filter((p) => typeof p.remaining_pct === "number")
+    .sort((a, b) => a.remaining_pct - b.remaining_pct) : null;
+  const fixRow = checks(props.status || {})[1];
+  return h(React.Fragment, null,
+    h(Section, { title: "FreeLLMAPI", side: hl && hl.links && hl.links.dashboard ? h(SDK.Button, { variant: "ghost", size: "sm",
+        onClick: () => live && live.os && live.os.openExternal && live.os.openExternal(hl.links.dashboard) }, "Open FreeLLMAPI") : null },
+      hl ? h(SDK.ListRow, { title: hl.title || "Health", description: hl.detail,
+        hint: h(ToneWord, { tone: hl.state === "healthy" ? "good" : DkLevelWord[hl.level] || "warn" }),
+        action: hl.fix ? h(DkFix, { fix: hl.fix, actions: acts.data }) : null })
+        : props.status ? h(SDK.ListRow, { title: "Health", description: fixRow.line, action: h(ToneWord, { tone: fixRow.tone }) })
+          : h("p", { role: "status", style: STYLE.note }, "Checking...")),
+    h(Section, { title: "Free quota", side: h(DkOpenDashboard, { view: "quota" }) },
+      q.data && q.data.available === false ? h("p", { style: STYLE.note }, q.data.reason || "FreeLLMAPI does not say its quota now.")
+        : pools ? (pools.length ? pools.slice(0, 12).map((p) => h(SDK.ListRow, { key: p.pool || p.name,
+            title: p.name || p.platform, description: DkPoolText(p) + resets(p),
+            hint: p.low_balance || p.runs_out_soon ? h(ToneWord, { tone: "warn" }) : null,
+            below: h("div", { className: "poly-dk-bar" + (p.low_balance || p.runs_out_soon ? " poly-dk-bar-low" : ""),
+              role: "meter", "aria-label": (p.name || p.platform) + " quota left", "aria-valuemin": 0, "aria-valuemax": 100,
+              "aria-valuenow": Math.round(p.remaining_pct) }, h("span", { style: { width: Math.max(0, Math.min(100, p.remaining_pct)) + "%" } })) }))
+          : h("p", { style: STYLE.note }, "FreeLLMAPI reports no pools with a known balance."))
+          : DkState(q)));
+}
+
 // --- desktop/src/60-settings.js
 
-/* Settings, Plugins, Polytropos: which settings Hermes Desktop changes itself, and where the others live for now.
-   Hermes puts the plugin.yaml settings (the memory guard and keep awake) under this page by itself, as Agent settings. */
+/* Settings, Plugins, Polytropos: the router's main switches through the same settings API as the web dashboard (GET
+   /settings, PUT /settings/router), the routes to read, and where the other settings live. Hermes puts the
+   plugin.yaml settings (the memory guard and keep awake) under this page by itself, as Agent settings. */
 
 const WHERE = [
   ["Memory guard and keep awake",
@@ -376,19 +1062,84 @@ const WHERE = [
   ["FreeLLMAPI key",
    "Settings, Providers, API keys: the Polytropos router's card, which keeps it in the profile's .env. Polytropos "
    + "only shows whether it is set."],
-  ["Routes, classifier, routing log and memory for cloud models",
-   "The Settings section of the Polytropos tab in Hermes's web dashboard. Kept in config.yaml under "
+  ["Routes, classifier and context windows",
+   "The Settings view of the Polytropos tab in Hermes's web dashboard. Kept in config.yaml under "
    + "plugins.entries.polytropos-router."],
   ["Polymetis skill tips",
-   "The Settings section of the web dashboard's Polytropos tab. Kept under plugins.entries.polymetis.settings."],
+   "The Settings view of the web dashboard's Polytropos tab. Kept under plugins.entries.polymetis.settings."],
   ["Installing, updating and removing", "In a terminal: hermes polytropos install, update, doctor or uninstall."],
 ];
 
+// [setting, title, description, on (from the value), value (from on)]
+const DkSwitchDefs = [
+  ["show_steps", "Show the router's steps",
+   "Each reply's reasoning starts with the route it took: the model, local or cloud, and why.",
+   (v) => v === true, (on) => on],
+  ["save_traces", "Keep a routing log",
+   "The routing log, the live route of other apps' turns and the marks in the chat list read it. Off: nothing is kept.",
+   (v) => v === true, (on) => on],
+  ["memory_to_cloud", "Send stored memories to cloud models",
+   "Off: memories recalled from this machine stay out of requests to cloud models.",
+   (v) => v === "allow", (on) => (on ? "allow" : "strip")],
+  ["ponytail_local", "Ponytail's rules for local models",
+   "Off: requests to local models go without ponytail's rules, which small models follow poorly.",
+   (v) => v === "keep", (on) => (on ? "keep" : "strip")],
+];
+
+/** A switch row: the Desktop's ToggleRow, or a labelled checkbox on a Desktop without it. */
+function DkSwitch(props) {
+  if (SDK.ToggleRow) {
+    return h(SDK.ToggleRow, { id: "poly-dk-" + props.id, label: props.label, description: props.description,
+                              checked: props.checked, disabled: props.disabled, onChange: props.onChange });
+  }
+  return h("label", { style: { display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 0" } },
+    h("input", { type: "checkbox", checked: props.checked, disabled: props.disabled,
+                 onChange: (e) => props.onChange(e.target.checked) }),
+    h("span", null, h("span", { style: { display: "block" } }, props.label), h("span", { style: STYLE.note }, props.description)));
+}
+
+function DkRouterSettings() {
+  const r = DkUseRest("/settings");
+  const [saved, setSaved] = useState(null);  // the router's values as the last save answered
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const router = r.data && r.data.router;
+  const values = saved || (router && router.values);
+  if (!values) {
+    return router ? h("p", { role: "status", style: STYLE.note }, router.problem || "The Polytropos router is not installed in this profile.")
+      : DkState(r);
+  }
+  const save = async (key, value) => {
+    setBusy(key);
+    setError("");
+    try {
+      const answer = await live.rest("/settings/router", { method: "PUT", body: { [key]: value } });
+      setSaved((answer && answer.view && answer.view.router && answer.view.router.values) || Object.assign({}, values, { [key]: value }));
+    } catch (e) {
+      setError(problemOf(e).text);
+    }
+    setBusy("");
+  };
+  const routes = values.routes || {};
+  return h(React.Fragment, null,
+    h(Section, { title: "Router" },
+      DkSwitchDefs.filter(([key]) => key in values).map(([key, label, description, on, value]) => h(DkSwitch, {
+        key: key, id: key, label: label, description: description, checked: on(values[key]), disabled: !!busy,
+        onChange: (checked) => save(key, value(checked)) })),
+      busy ? h("p", { role: "status", style: STYLE.note }, "Saving...") : null,
+      error ? h("p", { role: "alert", style: STYLE.note }, "Not saved: " + error) : null,
+      router && router.problem ? h("p", { role: "alert", style: STYLE.note }, router.problem) : null),
+    h(Section, { title: "Routes", side: h(DkOpenDashboard, { view: "settings", label: "Edit in dashboard" }) },
+      Object.keys(routes).map((tier) => h(SDK.ListRow, { key: tier, title: tier + (tier === values.default_route ? " (default)" : ""),
+        description: (routes[tier] || []).map((slot) => modelOf(slot) + " on " + upstreamOf(slot)).join(", then ") || "No models" }))));
+}
+
 function SettingsPage() {
-  return h("div", null,
+  return h("div", { style: { display: "grid", gap: 20 } },
     h("p", { style: STYLE.lead }, "Hermes Desktop changes the memory guard, keep awake and the FreeLLMAPI key itself. "
-      + "The other settings live in the web dashboard or a terminal for now."),
-    WHERE.map(([title, where]) => h(SDK.ListRow, { key: title, title: title, description: where })));
+      + "The router's main switches are here; routes and the other settings live in the web dashboard or a terminal."),
+    h(DkRouterSettings),
+    h(Section, { title: "Elsewhere" }, WHERE.map(([title, where]) => h(SDK.ListRow, { key: title, title: title, description: where }))));
 }
 
 POLY.settings.push({ id: "settings", title: "Polytropos", icon: "pulse", render: SettingsPage });
@@ -399,10 +1150,256 @@ POLY.settings.push({ id: "settings", title: "Polytropos", icon: "pulse", render:
 
 POLY.palette.push(
   { id: "open", label: "Open Polytropos", keywords: ["polytropos", "router", "routing", "local", "cloud", "health"],
-    run: () => SDK.host.navigate(PAGE) },
+    run: () => DkOpen("overview") },
   { id: "doctor", label: "Run Polytropos doctor", keywords: ["polytropos", "doctor", "check", "setup"],
     run: runDoctor },
+  { id: "log", label: "Open Polytropos routing log", keywords: ["polytropos", "routing", "log", "traces", "route", "model"],
+    run: () => DkOpen("log") },
+  { id: "freellmapi", label: "Open FreeLLMAPI in Polytropos", keywords: ["freellmapi", "quota", "pools", "free", "cloud", "polytropos"],
+    run: () => DkOpen("freellmapi") },
 );
+
+// --- desktop/src/75-dk-notify.js
+
+/* Notifications when something needs the user: FreeLLMAPI went down, a free quota pool runs low, or the memory guard
+   paused local turns. Read from /status, which the half polls anyway. Said when it starts, at most once per kind per
+   10 minutes; a system notification while the window is in the background, the Desktop's own toast otherwise. */
+
+const DkNoteMs = 600000;
+const DkNoted = {};  // kind -> when it last went out, ms; module scope, so turning the plugin off and on repeats nothing
+let DkHeld = {};     // kind -> its condition held at the last /status
+
+function DkConditions(s) {
+  const fl = s.freellmapi || {}, hl = fl.health || {}, g = s.guard || {}, out = {};
+  if (fl.running === false || hl.state === "not_running") {
+    out.freellmapi = { title: "FreeLLMAPI is down", tab: "freellmapi",
+                       body: hl.detail || "Turns that need a cloud model fail until it runs again. The Polytropos page has the fix." };
+  }
+  const low = Array.isArray(hl.low_pools) ? hl.low_pools : [];
+  if (low.length) {
+    out.quota = { title: (low[0].name || low[0].platform || "A free pool") + " runs low on free quota", tab: "freellmapi",
+                  body: DkPoolText(low[0]) + "." + (low.length > 1 ? " " + plural(low.length - 1, "more pool") + " too." : "")
+                    + " Turns move to other providers when it is empty." };
+  }
+  if (g.allowed === false) {
+    out.guard = { title: "Local turns paused", tab: "overview",
+                  body: "The memory guard paused local models (" + (g.reason || "memory is short")
+                    + "). Turns use the other models of their route meanwhile." };
+  }
+  return out;
+}
+
+function DkSay(ctx, kind, note) {
+  const away = document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus());
+  if (away && ctx.os && typeof ctx.os.notify === "function") {
+    Promise.resolve(ctx.os.notify({ title: note.title, body: note.body, onActivate: () => DkOpen(note.tab) })).catch(() => {});
+  } else {
+    SDK.host.notify({ kind: "warning", id: "polytropos-" + kind, title: note.title, message: note.body });
+  }
+}
+
+function DkNotify(ctx, s) {
+  if (!s) return;
+  const now = DkConditions(s);
+  Object.keys(now).forEach((kind) => {
+    if (DkHeld[kind] || Date.now() - (DkNoted[kind] || 0) < DkNoteMs) return;
+    DkNoted[kind] = Date.now();
+    DkSay(ctx, kind, now[kind]);
+  });
+  DkHeld = {};
+  Object.keys(now).forEach((kind) => { DkHeld[kind] = true; });
+}
+
+POLY.setup.push((ctx) => {
+  DkHeld = {};
+  ctx.onDispose(view.listen((v) => { if (live === ctx) DkNotify(ctx, v.status); }));
+  ctx.onDispose(SDK.host.state.profile.listen(() => { DkHeld = {}; }));
+});
+
+// --- desktop/src/80-dk-composer.js
+
+/* The composer's model pill reads "Polytropos · <the model that answered last>" for the router's models, its model menu
+   marks the router's rows local or cloud, and "Keep this chat on this machine" switches the chat to the router's
+   `local` model and back to `auto`, as the Desktop's own model menu changes a chat's model (config.set with
+   --session). The Desktop keeps a pill label and a row mark until their contribution changes, so both are registered
+   again whenever what they say changes. */
+
+const DkProvider = "polytropos-router";
+const DkPseudoModels = ["auto", "local", "cloud", "simple", "complex"];  // the router's models before /desktop/models answers
+const DkKeep = SDK.atom({});  // runtime session id -> on or off, as this Desktop last set it
+const DkNoAtom = SDK.atom(null);
+
+function DkHostAtom(name) {
+  const state = SDK.host && SDK.host.state;
+  return (state && state[name]) || DkNoAtom;  // an older Desktop lacks some
+}
+
+function DkRouterModel(model, marks) {
+  return !!model && (Object.keys(marks).length ? Object.prototype.hasOwnProperty.call(marks, model) : DkPseudoModels.indexOf(model) >= 0);
+}
+
+/** The model that answered the focused chat last: its live turn, else its row's /desktop/sessions answer. */
+function DkLastModel() {
+  const ids = ["focusedSessionId", "focusedStoredSessionId", "activeSessionId"].map((n) => DkHostAtom(n).get()).filter(Boolean);
+  const t = ids.length ? DkTurnsOf(DkLive.get(), ids).find((x) => x.slot) : null;
+  if (t) return DkModel(t);
+  const info = DkRows.get()[DkHostAtom("focusedStoredSessionId").get()];
+  return info && info.last ? modelOf(info.last) : null;
+}
+
+function DkPillLabel(p, last, marks) {
+  if (!p || !DkRouterModel(p.model, marks)) return null;  // another provider's model: the Desktop's own label
+  const name = last || p.model;
+  return p.compact ? name : "Polytropos · " + name;
+}
+
+function DkDecorate(row, marks) {
+  if (!row || row.provider !== DkProvider || !marks[row.model]) return null;
+  return { badge: DkMarkWord[marks[row.model]] || marks[row.model] };
+}
+
+POLY.setup.push((ctx) => {
+  let pill = null, menu = null, shown = null;
+  const drop = (undo) => { if (typeof undo === "function") undo(); };
+  const put = () => {
+    const last = DkLastModel(), marks = DkMarks.get(), key = last + "|" + JSON.stringify(marks);
+    if (key === shown || live !== ctx) return;
+    shown = key;
+    drop(pill);
+    drop(menu);
+    pill = ctx.register({ id: "model-pill", area: "composer.modelPill", data: { label: (p) => DkPillLabel(p, last, marks) } });
+    menu = ctx.register({ id: "model-marks", area: "modelMenu.row", data: { decorate: (row) => DkDecorate(row, marks) } });
+  };
+  put();
+  [DkLive, DkMarks, DkRows, DkHostAtom("focusedSessionId"), DkHostAtom("focusedStoredSessionId")]
+    .forEach((store) => ctx.onDispose(store.listen(put)));
+});
+
+/** Switch a chat to the router's local model, or back to auto. */
+async function DkSetKeep(sessionId, on) {
+  try {
+    const answer = await SDK.host.request("config.set", { session_id: sessionId, key: "model",
+                                                          value: (on ? "local" : "auto") + " --provider " + DkProvider + " --session" });
+    if (answer && answer.confirm_required) {
+      SDK.host.notify({ kind: "info", title: "Polytropos", message: (answer.confirm_message || "Hermes asks to confirm this change.")
+        + " Choose the model in the model menu to go ahead." });
+      return;
+    }
+    DkKeep.set(Object.assign({}, DkKeep.get(), { [sessionId]: on }));
+    if (answer && answer.deferred) {
+      SDK.host.notify({ kind: "info", title: "Polytropos", message: on ? "This chat stays on this machine from its next turn."
+        : "Polytropos picks the model for this chat again from its next turn." });
+    }
+  } catch (error) {
+    SDK.host.notify({ kind: "error", title: "Polytropos", message: "The chat's model could not be changed: " + String((error && error.message) || error) });
+  }
+}
+
+function DkKeepLocal() {
+  const s = DkSession(), lv = SDK.useValue(DkLive), keep = SDK.useValue(DkKeep), marks = SDK.useValue(DkMarks);
+  const focused = SDK.useValue(DkHostAtom("focusedSessionId")), model = SDK.useValue(DkHostAtom("model"));
+  const [busy, setBusy] = useState(false);
+  if (!s.sessionId || !SDK.host || typeof SDK.host.request !== "function") return null;  // a fresh draft has no chat yet
+  const turn = DkTurnsOf(lv, [s.sessionId, s.storedSessionId].filter(Boolean))[0];
+  const mine = focused === s.sessionId && DkRouterModel(model, marks);
+  if (!turn && !mine) return null;  // a chat that is not on the router
+  const on = s.sessionId in keep ? keep[s.sessionId] : mine ? model === "local" : turn.model === "local";
+  const none = marks.local === "none" && !on;
+  return h("button", { type: "button", className: "poly-dk-toggle", "aria-pressed": on ? "true" : "false",
+    disabled: busy || none,
+    title: none ? "The routes hold no model on this machine. Add one in the web dashboard's Models view."
+      : on ? "This chat stays on this machine. Press to let Polytropos pick local or cloud again."
+        : "Keep this chat on this machine: Polytropos then uses only local models for it.",
+    onClick: async () => { setBusy(true); await DkSetKeep(s.sessionId, !on); setBusy(false); } },
+    h("span", { className: "poly-dk-dot " + (on ? "poly-dk-local" : "poly-dk-muted"), "aria-hidden": "true" }),
+    "Keep on this machine");
+}
+
+POLY.composer.push({ id: "keep-local", area: "composer.actions", order: 50, render: () => h(DkKeepLocal) });
+
+// --- desktop/src/82-dk-sessions.js
+
+/* Where each chat went, at the end of its row in the sidebar [123]: local, cloud, or the share that ran on this machine.
+   The rows on screen are asked together, at most 100 per request, from GET /desktop/sessions, which also counts the
+   sessions a compaction continued each chat in. Asked again when a turn ends. A chat the routing log does not know shows
+   nothing: unknown is not cloud. */
+
+const DkRows = SDK.atom({});  // stored session id -> { models, last, local_share, segments }
+const DkRowsOn = new Map();   // stored session id -> rows showing it
+const DkRowsWant = new Set();
+const DkRowsAsked = new Set();
+let DkRowsGen = 0;
+
+function DkRowsQueue(id) {
+  if (DkRowsAsked.has(id) || !live) return;
+  DkRowsWant.add(id);
+  const gen = ++DkRowsGen, ctx = live;
+  ctx.setTimeout(() => { if (gen === DkRowsGen && live === ctx) DkRowsFetch(ctx); }, 150);  // one request per burst
+}
+
+async function DkRowsFetch(ctx) {
+  const scope = scopeKey();
+  while (DkRowsWant.size) {
+    const ids = Array.from(DkRowsWant).slice(0, 100);
+    ids.forEach((id) => { DkRowsWant.delete(id); DkRowsAsked.add(id); });
+    let data = null;
+    try {
+      data = await ctx.rest("/desktop/sessions?ids=" + ids.map(encodeURIComponent).join(","));
+    } catch (error) {
+      ids.forEach((id) => DkRowsAsked.delete(id));  // asked again when the row shows again
+      return;
+    }
+    if (live !== ctx || scopeKey() !== scope) return;
+    const found = (data && data.sessions) || {}, next = Object.assign({}, DkRows.get());
+    ids.forEach((id) => { if (found[id]) next[id] = found[id]; else delete next[id]; });
+    DkRows.set(next);
+  }
+}
+
+/** Ask again for every row on screen: a turn ended, or the profile changed. */
+function DkRowsAgain(clear) {
+  DkRowsAsked.clear();
+  if (clear) DkRows.set({});
+  DkRowsOn.forEach((count, id) => DkRowsQueue(id));
+}
+
+function DkSessionBadge(props) {
+  const id = props && props.sessionId;
+  useEffect(() => {
+    if (!id) return undefined;
+    DkRowsOn.set(id, (DkRowsOn.get(id) || 0) + 1);
+    DkRowsQueue(id);
+    return () => {
+      const n = (DkRowsOn.get(id) || 1) - 1;
+      if (n) DkRowsOn.set(id, n); else DkRowsOn.delete(id);
+    };
+  }, [id]);
+  const info = SDK.useValue(DkRows)[id];
+  if (!info || typeof info.local_share !== "number") return null;
+  const share = info.local_share, kind = share >= 1 ? "local" : share <= 0 ? "cloud" : "mixed";
+  const said = kind === "local" ? "Ran on this machine" : kind === "cloud" ? "Ran on cloud models"
+    : Math.round(share * 100) + "% ran on this machine";
+  return h("span", { className: "poly-dk-badge", title: said + (info.last ? ". Last: " + modelOf(info.last) : ""),
+                     role: "img", "aria-label": "Polytropos: " + said },
+    h("span", { className: "poly-dk-dot poly-dk-" + kind }),
+    kind === "mixed" ? Math.round(share * 100) + "%" : kind);
+}
+
+POLY.areas.push({ id: "session-where", area: "sessionRow.trailing", data: { render: DkSessionBadge } });
+
+POLY.setup.push((ctx) => {
+  let ended = new Set();  // the ended turns seen so far, of those the store still has
+  DkRowsAgain(true);
+  ctx.onDispose(() => { DkRowsWant.clear(); DkRowsAsked.clear(); DkRows.set({}); });
+  ctx.onDispose(DkLive.listen((lv) => {
+    const keys = lv.turns.filter(DkEnded).map((t) => DkKey(t) + "@" + t.updated);
+    const fresh = keys.some((k) => !ended.has(k));
+    ended = new Set(keys);
+    if (fresh && live === ctx) DkRowsAgain(false);
+  }));
+  ctx.onDispose(SDK.host.state.profile.listen(() => DkRowsAgain(true)));
+  ctx.onDispose(SDK.host.state.connectionId.listen(() => DkRowsAgain(true)));
+});
 
 // --- desktop/src/90-plugin.js
 
@@ -418,7 +1415,8 @@ function activate(ctx) {
 const plugin = {
   id: ID,
   name: "Polytropos",
-  description: "Routing health, today's local and cloud split and the doctor of the Polytropos plugin.",
+  description: "Where each turn goes, live above the input; routing health, today's local share, the routing log, "
+    + "FreeLLMAPI's quota and the router's main settings.",
   register: activate,
 };
 

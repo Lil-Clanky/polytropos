@@ -92,7 +92,7 @@ assert.deepEqual(part(ctx, "sidebar.nav").data, { path: "/polytropos", label: "P
 const item = part(ctx, "statusBar.right").data;
 assert.equal(item.variant, "menu");
 assert.deepEqual(ctx.parts.filter((p) => p.area === "palette").map((p) => p.data.label),
-                 ["Open Polytropos", "Run Polytropos doctor"]);
+                 ["Open Polytropos", "Run Polytropos doctor", "Open Polytropos routing log", "Open FreeLLMAPI in Polytropos"]);
 assert.equal(ctx.pages.length, 1);
 assert.deepEqual(ctx.timers, [30000]);
 assert.deepEqual(ctx.listeners, ["visibilitychange"]);

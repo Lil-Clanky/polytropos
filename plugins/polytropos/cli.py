@@ -557,6 +557,16 @@ def _install(args, fx: Effects) -> int:
                                            needs="--only memory")) \
             and not _install_memory(args, home, state, fx, lock):
         failed += 1
+    # --- p2-desktop: the TUI widget [180], with every full install; uninstall removes it through the file changes
+    if not only:
+        from . import desktop_view
+        try:
+            print(desktop_view.install_widget(state, profile, home))
+            save_state(state)
+        except (OSError, ValueError) as err:
+            print(f"The TUI widget was not installed: {err}")
+            failed += 1
+    # --- end p2-desktop
     if failed:
         print("Some parts were not installed. Fix the errors above and run hermes polytropos install again.")
         return 1

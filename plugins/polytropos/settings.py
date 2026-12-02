@@ -18,6 +18,10 @@ LEVELS = ("none", "lean", "full")
 APPLY = ("tips", "local_tools")
 ROUTER_KEYS = ("routes", "default_route", "channel_hints", "classifier", "show_steps", "save_traces",
                "cloud_window_default", "memory_to_cloud")
+# --- p2-desktop: the Desktop's settings page switches ponytail's rules for local models (router setting ponytail_local)
+if "ponytail_local" not in ROUTER_KEYS:
+    ROUTER_KEYS += ("ponytail_local",)
+# --- end p2-desktop
 POLYMETIS_DEFAULTS = {"apply": [], "log": True, "min_score": 5.0, "max_tips": 2, "pin": [], "block": [],
                       "platform_levels": {}, "local_tools": ["clarify", "memory", "read_file", "search_files",
                                                              "terminal", "web_search", "write_file"],
@@ -102,6 +106,7 @@ def view(config: dict, *, models: list[str], polymetis_skills: list[str], polyme
                               "default_route": cfg.default_route, "channel_hints": dict(cfg.channel_hints),
                               "classifier": classifier, "show_steps": cfg.show_steps, "save_traces": cfg.save_traces,
                               "cloud_window_default": cfg.cloud_window_default, "memory_to_cloud": cfg.memory_to_cloud,
+                              "ponytail_local": getattr(cfg, "ponytail_local", "strip"),  # p2-desktop
                               "context_windows": {u["name"]: u["context_window"] for u in upstreams}},
                    "upstreams": upstreams, "custom_upstreams": isinstance(raw, dict) and "upstreams" in raw,
                    "problem": problem,

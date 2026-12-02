@@ -10,6 +10,7 @@ function activate(ctx) {
 const plugin = {
   id: ID,
   name: "Polytropos",
-  description: "Routing health, today's local and cloud split and the doctor of the Polytropos plugin.",
+  description: "Where each turn goes, live above the input; routing health, today's local share, the routing log, "
+    + "FreeLLMAPI's quota and the router's main settings.",
   register: activate,
 };
