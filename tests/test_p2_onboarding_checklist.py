@@ -207,23 +207,30 @@ def test_ponytail_shows_its_level_and_cost(home, monkeypatch):
     assert ponytail["level_action"] is None  # without ponytail.set_level the view shows the command
 
 
-def test_ponytail_level_is_each_profiles_own(home, tmp_path):
-    """One dashboard serves every profile: the level comes from the profile's .env, never from this process, whose
-    value came from the profile the dashboard started in. Only the folders of ponytail's config.json count from it."""
+def test_ponytail_level_is_each_profiles_own(home, tmp_path, monkeypatch):
+    """One dashboard serves every profile: the level comes from the profile's .env, and this process's own value counts
+    only for the profile the process runs for, as in the Ponytail view. The folders of ponytail's config.json count
+    from this process."""
+    from polytropos import ponytail_card
     work = tmp_path / "work"
     work.mkdir()
     (work / ".env").write_text("HERMES_MODEL=x\nPONYTAIL_DEFAULT_MODE='ultra'  # quieter\n", encoding="utf-8")
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.setattr(ponytail_card, "_process_home", lambda: home)
     xdg = tmp_path / "xdg"
     started_in = {"PONYTAIL_DEFAULT_MODE": "lite", "XDG_CONFIG_HOME": str(xdg), "PATH": "/usr/bin"}
-    assert onboarding.ponytail_env(work, started_in) == {"PONYTAIL_DEFAULT_MODE": "ultra", "XDG_CONFIG_HOME": str(xdg)}
-    assert onboarding.ponytail_env(home, started_in) == {"XDG_CONFIG_HOME": str(xdg)}
     _, by = steps(work, status(), environ=started_in)
     assert item(by, "ponytail")["level"] == "ultra" and item(by, "ponytail")["level_source"] == "PONYTAIL_DEFAULT_MODE"
-    _, by = steps(home, status(), environ=started_in)
+    assert item(by, "ponytail")["level_where"] == "the profile's .env"
+    _, by = steps(home, status(), environ=started_in)  # the process's own profile: its environment counts
+    assert (item(by, "ponytail")["level"], item(by, "ponytail")["level_where"]) == ("lite", "the environment Hermes runs in")
+    _, by = steps(other, status(), environ=started_in)  # another profile: never the process's value
     assert (item(by, "ponytail")["level"], item(by, "ponytail")["level_source"]) == ("full", "ponytail's default")
+    assert "level_where" not in item(by, "ponytail")
     (xdg / "ponytail").mkdir(parents=True)
     (xdg / "ponytail" / "config.json").write_text('{"defaultMode": "off"}', encoding="utf-8")
-    _, by = steps(home, status(), environ=started_in)
+    _, by = steps(other, status(), environ=started_in)
     assert item(by, "ponytail")["level"] == "off" and item(by, "ponytail")["level_source"].endswith("config.json")
 
 

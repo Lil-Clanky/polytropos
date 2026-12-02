@@ -6,14 +6,13 @@ the browser, so another device or browser tab does not show it again. The checkl
 
 import json
 import os
-import re
 import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from . import actions, board, doctor, filechanges, parts
+from . import actions, board, doctor, parts, ponytail_card
 from .freellmapi_providers import OFF_BY_DEFAULT, PRIVACY
 from .freellmapi_providers import name as provider_name
 
@@ -259,23 +258,7 @@ def _level_action() -> dict | None:
     return {"id": a.id, "label": a.label, "arg": arg, "restart": True} if arg else None
 
 
-def ponytail_env(home: Path, environ=os.environ) -> dict:
-    """What ponytail's level depends on, as this profile's gateway reads it when it starts: PONYTAIL_DEFAULT_MODE from
-    the profile's .env, where `hermes config set` and ponytail.set_level write it, and the folders of ponytail's
-    config.json. This process's own PONYTAIL_DEFAULT_MODE never counts: one dashboard serves every profile, and that
-    value came from the profile it started in."""
-    env = {name: environ[name] for name in ("XDG_CONFIG_HOME", "APPDATA") if environ.get(name)}
-    try:
-        value = filechanges.read(home / ".env", "PONYTAIL_DEFAULT_MODE")
-    except (OSError, ValueError):  # unreadable: as if unset, so config.json decides
-        value = None
-    word = re.match(r"\s*['\"]?([A-Za-z]+)", value) if isinstance(value, str) else None  # quoted, or a comment after
-    if word:
-        env["PONYTAIL_DEFAULT_MODE"] = word.group(1)
-    return env
-
-
-def _ponytail(part: dict, platform: str, environ, cfg: Any) -> dict:
+def _ponytail(home: Path, part: dict, platform: str, environ, cfg: Any) -> dict:
     if not part.get("installed"):
         return _step("ponytail", "ponytail", "todo", "Shorter replies and smaller code changes. Hermes refuses its "
                                                      "plugin.json, so Polytropos clones it into this profile at the "
@@ -286,14 +269,17 @@ def _ponytail(part: dict, platform: str, environ, cfg: Any) -> dict:
         return _step("ponytail", "ponytail", "todo", "ponytail is in this profile but turned off, so it changes no "
                                                      "reply. Restart the gateway after you turn it on.",
                      command="hermes plugins enable ponytail")
-    mode, source = doctor.ponytail_mode(platform, environ)
-    where = "to each turn that goes to the cloud; the router keeps it out of local requests" \
+    lv = ponytail_card.level(home, platform, environ)  # the Ponytail view's reading, and set_level's
+    mode = lv["mode"]
+    source = {"env": "PONYTAIL_DEFAULT_MODE", "file": lv["file"]["path"]}.get(lv["source"], "ponytail's default")
+    where = {"level_where": lv["env"]["where"]} if lv["env"] else {}
+    turns = "to each turn that goes to the cloud; the router keeps it out of local requests" \
         if getattr(cfg, "ponytail_local", "strip") == "strip" else "to each turn"
     return _step("ponytail", "ponytail", "ok",
-                 f"Level {mode}. Each level but off adds about {doctor.PONYTAIL_TOKENS} tokens {where}. ponytail's own "
+                 f"Level {mode}. Each level but off adds about {doctor.PONYTAIL_TOKENS} tokens {turns}. ponytail's own "
                  "benchmark finds no gain on small local models such as llama3.2.",
                  level=mode, levels=list(doctor.PONYTAIL_MODES), level_source=source, level_action=_level_action(),
-                 level_command="hermes config set PONYTAIL_DEFAULT_MODE {level}")
+                 level_command="hermes config set PONYTAIL_DEFAULT_MODE {level}", **where)
 
 
 def _rtk(home: Path, part: dict) -> dict:
@@ -327,7 +313,7 @@ def savers_step(home: Path, found: dict | None, platform: str, environ, cfg: Any
     title = "Token savers"
     if found is None:
         return _unknown("savers", title, "ponytail, rtk and graphify")
-    items = [_ponytail(found.get("ponytail") or {}, platform, environ, cfg), _rtk(home, found.get("rtk") or {}),
+    items = [_ponytail(home, found.get("ponytail") or {}, platform, environ, cfg), _rtk(home, found.get("rtk") or {}),
              _graphify(found.get("graphify") or {})]
     state = "ok" if all(i["state"] in ("ok", "na") for i in items) else "todo"
     return _step("savers", title, state, "Three helpers that cut what each turn costs. Each is optional.", items=items)
@@ -381,7 +367,8 @@ def checklist(home: Path, status: dict, *, found: dict | None = None, platform: 
               environ=os.environ) -> dict:
     """The saved answer with every step's live state: {"state", "marks", "updated", "platform", "steps", "counts"}.
     `status` is /status (as add_to_status filled it in), or {} when it failed; `found` the parts by id, else read;
-    `environ` this process's environment, of which only the folders of ponytail's config.json count."""
+    `environ` this process's environment: the folders of ponytail's config.json, and PONYTAIL_DEFAULT_MODE for the
+    profile this process runs for only."""
     saved = load(home)
     status = status if isinstance(status, dict) else {}
     card = status.get("freellmapi") if isinstance(status.get("freellmapi"), dict) else {}
@@ -392,7 +379,7 @@ def checklist(home: Path, status: dict, *, found: dict | None = None, platform: 
         except Exception:  # one broken part must not take the checklist down: that step says it could not check
             found = None
     cfg = board.router_config(home)
-    savers = savers_step(home, found, platform, ponytail_env(home, environ), cfg)
+    savers = savers_step(home, found, platform, environ, cfg)
     steps = [freellmapi_step(health, card, platform), connect_step(health), router_step(status, health),
              local_step(cfg, status), memory_step(status), savers, privacy_step(health),
              _step("desktop", "Hermes Desktop", "todo", DESKTOP, skip_label="I don't use Desktop")]

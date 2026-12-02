@@ -5373,7 +5373,7 @@ function OnbLevel(props) {
   const [level, setLevel] = useState(it.level);
   useEffect(function () { setLevel(it.level); }, [it.level]);
   const la = it.level_action, entry = la && ctx.byId[la.id];
-  const from = it.level_source === "PONYTAIL_DEFAULT_MODE" ? "set by PONYTAIL_DEFAULT_MODE in this profile's .env"
+  const from = it.level_source === "PONYTAIL_DEFAULT_MODE" ? "set by PONYTAIL_DEFAULT_MODE in " + (it.level_where || "this profile's .env")
     : it.level_source === "ponytail's default" ? "ponytail's default" : "from " + it.level_source;
   let apply = null;
   if (level !== it.level) {

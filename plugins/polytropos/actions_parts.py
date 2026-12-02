@@ -106,9 +106,9 @@ class _PartIds:
 @actions.action("doctor.part", "Check again", "polytropos", args={"part": _PartIds()}, available=_rerun_why)
 def _rerun(args: dict, job: jobs.Job) -> dict:
     """[50] Run the checks that report on one part, and put their results in place of theirs in the last run. Its
-    time stays the full run's; "rechecked" says when each part ran again. The checks run in the dashboard's process,
-    so one that reads an environment variable reads the dashboard's: ponytail's PONYTAIL_DEFAULT_MODE, which the full
-    run reads from the served profile's environment."""
+    time stays the full run's; "rechecked" says when each part ran again. The checks run in the dashboard's process;
+    ponytail's PONYTAIL_DEFAULT_MODE from that process's environment counts only for the profile it started in, as in
+    the full run, which reads the served profile's environment."""
     part, home = args.get("part"), job.home
     last = board.last_doctor(home)
     if part is None:

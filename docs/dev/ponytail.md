@@ -45,7 +45,8 @@ file keeps its byte-order mark, as Windows PowerShell writes ponytail's `config.
 - **ponytail's `config.json`**, the path the doctor names (`$XDG_CONFIG_HOME/ponytail/`, `%APPDATA%\ponytail\` on
   Windows, `~/.config/ponytail/`), read with a byte-order mark allowed, as ponytail reads it.
 - **`PONYTAIL_DEFAULT_MODE`** in the profile's `.env` (which Hermes loads for the gateway) or in the environment of the
-  dashboard's process. A valid value wins; an invalid one counts for nothing, as in ponytail.
+  dashboard's process, for the profile that process started in only: one dashboard serves every profile, and its
+  environment is the launch profile's. A valid value wins; an invalid one counts for nothing, as in ponytail.
 - **The daily tally**'s `ponytail_stripped` ([tally.md](tally.md)) for the turns left without ponytail's rules today.
   The router counts them only with `save_traces` on, so with it off the count is `null` and the card says unknown.
 - **The scan's own files**: `ponytail.json` (the marker word) and `ponytail-debt.json` (a count per project per day,
