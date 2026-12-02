@@ -91,6 +91,30 @@ def on_pre_llm_call(session_id, user_message, conversation_history, is_first_tur
     return None
 
 
+def on_llm_execution(request, next_call, provider=None, session_id="", turn_id="", platform="", **kwargs):
+    """``llm_execution`` middleware: name the session and turn of each router request in headers. The router takes
+    them out before it forwards the request (docs/dev/live.md); requests to other providers pass as they are.
+    Not ``llm_request`` middleware: for that, Hermes deep-copies every request of every provider."""
+    if provider != ROUTER or not session_id or not turn_id or not isinstance(request, dict):
+        return next_call()
+    headers = request.get("extra_headers")
+    headers = {**(headers if isinstance(headers, dict) else {}), bridge.SESSION_HEADER: str(session_id),
+               bridge.TURN_HEADER: str(turn_id), bridge.PLATFORM_HEADER: str(platform or "")}
+    return next_call({**request, "extra_headers": headers})
+
+
+def connect_router(ctx) -> None:
+    """Hand the router what it has no ctx for: the exact session and turn of each request, and this profile's
+    session events, which the Desktop shows."""
+    try:  # the live view must never cost the plugin its other parts
+        if hasattr(ctx, "register_middleware"):
+            ctx.register_middleware("llm_execution", on_llm_execution)
+        if hasattr(ctx, "emit_to_session"):
+            bridge.set_emitter(str(hermes_home()), ctx.emit_to_session)
+    except Exception as exc:
+        log.warning("router connection not set up: %s", type(exc).__name__)
+
+
 def on_pre_api_request(session_id, provider, base_url, **kwargs) -> None:
     with _records_lock:
         _records[session_id] = (provider, base_url, kwargs.get("model"))

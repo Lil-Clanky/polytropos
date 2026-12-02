@@ -59,10 +59,11 @@ class DecisionCache:
                 self._data.popitem(last=False)
 
 
-def decide(cfg: RouterConfig, messages: list, *, classify_fn: Callable[[str], str | None]) -> Decision:
+def decide(cfg: RouterConfig, messages: list, *, classify_fn: Callable[[str], str | None], turn=None) -> Decision:
+    """``turn``: the request's TurnInfo when the router knows it, else the hooks' guess from the message text."""
     found = last_user(messages)
     text = found[1] if found else ""
-    info = lookup_turn(text)
+    info = turn if turn is not None else lookup_turn(text)
     if info and info.platform in cfg.channel_hints:
         return Decision(cfg.channel_hints[info.platform], f"hint:{info.platform}")
     if cfg.classifier is None:

@@ -11,6 +11,9 @@ from dataclasses import dataclass
 
 MAX_ENTRIES = 512
 MAX_AGE = 3600.0
+# The polytropos plugin names each router request's session and turn in these headers (docs/dev/live.md); the router
+# takes every X-Polytropos-* header out before it forwards a request.
+SESSION_HEADER, TURN_HEADER, PLATFORM_HEADER = "X-Polytropos-Session", "X-Polytropos-Turn", "X-Polytropos-Platform"
 
 
 @dataclass(frozen=True)
@@ -57,6 +60,19 @@ def remember_turn(info: TurnInfo) -> None:
     with store.lock:
         store.entries.append(info)
         del store.entries[:-MAX_ENTRIES]
+
+
+def set_emitter(profile: str, emit) -> None:
+    """The polytropos plugin's ``ctx.emit_to_session`` for its profile: the router has no ctx of its own."""
+    store = _store()
+    with store.lock:
+        store.__dict__.setdefault("emitters", {})[profile] = emit
+
+
+def emitter(profile: str | None):
+    """What sends a session event for ``profile``, or None when the polytropos plugin gave none."""
+    emitters = getattr(_store(), "emitters", None)
+    return emitters.get(profile) if isinstance(emitters, dict) and profile else None
 
 
 def lookup_turn(last_user_text: str, *, now: float | None = None) -> TurnInfo | None:

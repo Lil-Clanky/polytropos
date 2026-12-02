@@ -51,6 +51,7 @@ def register(ctx) -> None:
     ctx.register_hook("pre_api_request", hooks.on_pre_api_request)
     ctx.register_hook("post_llm_call", hooks.on_post_llm_call)
     ctx.register_hook("on_session_end", hooks.on_session_end)
+    hooks.connect_router(ctx)
     if ctx.get_config("vault_index", None) and hasattr(ctx, "register_tool"):  # the memory part set up a vault
         from . import vault
         vault.register(ctx, str(ctx.get_config("vault_index")))
