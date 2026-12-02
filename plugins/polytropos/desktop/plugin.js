@@ -2751,15 +2751,46 @@ POLY.settings.push({ id: "settings", title: "Polytropos", icon: "pulse", render:
    section of GET /settings, saved with PUT /settings/polymetis, which checks each value as Polymetis does. Its switches
    and numbers change here; its lists (skills to pin or block, the tools for local models, the level per platform)
    show here and change in the web dashboard. Shown while Polymetis is installed in this profile, as the dashboard
-   does. Polymetis has no settings schema of its own that the Desktop or the TUI could show. */
+   does, with whether Hermes loads it and its mode [85] [88] from GET /polymetis/state, and Hermes's own enable or
+   disable through the actions polymetis.enable and polymetis.disable. The help texts are the web dashboard's [86]. */
 
-// [the word in `apply`, title, description], as the web dashboard says them
+// [the word in `apply`, title, description], as the web dashboard's Settings, Polymetis says them
 const DkApplyDefs = [
-  ["tips", "Give strong models a tip",
-   "One or two relevant skills, named in the turn. Off is shadow mode: deciding and logging only."],
-  ["local_tools", "Smaller requests for local models",
-   "Local models behind the router get only the tools listed below and the chosen skills."],
+  ["tips", "Tips",
+   "A hint in the user's message that names up to max_tips skills scoring at least min_score. Every model gets it, "
+   + "cloud and local; only a local request that smaller local requests shape drops it."],
+  ["local_tools", "Smaller local requests",
+   "A request the Polytropos router sends to a local model keeps only the tools listed below, skill_view and the "
+   + "session's own skills, or no skill index at the level none. Cloud models get Hermes's request as it is."],
 ];
+
+// The mode the saved switches give while Hermes loads Polymetis
+const DkPmMode = {
+  off: "Hermes does not load Polymetis, so it decides, logs and changes nothing. These settings still save, for when it is on.",
+  watch: "Mode: watch. It decides and logs each turn, and changes nothing a model gets.",
+  tips: "Mode: tips. Every model gets a hint that names the best skills.",
+  local: "Mode: smaller local requests. Local models behind the router get smaller requests.",
+  both: "Mode: tips and smaller local requests.",
+};
+
+/** On or off in this profile, the mode and any experiment, with Hermes's own enable or disable as a fix. `apply` is the
+    page's saved apply, so the mode follows a save here at once. */
+function DkPolymetisState(props) {
+  const st = DkUseRest("/polymetis/state", 30000), acts = DkUseRest("/actions", 15000);
+  const s = st.data;
+  if (!s) {
+    return st.error ? h("p", { role: "alert", style: STYLE.note }, "Could not read whether Polymetis is on: " + st.error.text)
+      : h("p", { role: "status", style: STYLE.note }, "Checking...");
+  }
+  const tips = props.apply.indexOf("tips") >= 0, local = props.apply.indexOf("local_tools") >= 0;
+  const mode = !s.enabled ? "off" : tips && local ? "both" : tips ? "tips" : local ? "local" : "watch";
+  const ab = s.ablation || {}, install = s.install || {};
+  return h(SDK.ListRow, { title: s.enabled ? "On in this profile" : "Off in this profile",
+    description: DkPmMode[mode] + (ab.configured && ab.state !== "ended" ? " Experiment: " + ab.state + "." : ""),
+    action: h(DkFix, { key: s.enabled ? "off" : "on", acts: acts, onDone: () => { st.reload(); acts.reload(); },
+      fix: s.enabled ? { action: "polymetis.disable", label: "Turn off Polymetis", command: install.disable }
+        : { action: "polymetis.enable", label: "Turn on Polymetis", command: install.enable } }) });
+}
 
 /** A number that is saved when the field is left or Enter is pressed, not at each key. */
 function DkNumberRow(props) {
@@ -2804,24 +2835,33 @@ function DkPolymetisSettings(props) {
     setBusy("");
   };
   return h(Section, { title: "Polymetis", side: h(DkOpenDashboard, { view: "settings", label: "Edit in dashboard" }) },
-    h("p", { style: STYLE.note }, "Changes apply mostly from the next session."),
+    h(DkPolymetisState, { apply: apply }),
+    h("p", { style: STYLE.note }, "Both switches off is watch mode: Polymetis decides and logs each turn, and changes "
+      + "nothing a model gets. The switches, the numbers, the tools and the log count from the next turn; pins and levels "
+      + "per platform from the next session. The experiment is set in the web dashboard's Polymetis view."),
     DkApplyDefs.map(([word, label, description]) => h(DkSwitch, { key: word, id: "polymetis-" + word, label: label,
       description: description, checked: apply.indexOf(word) >= 0, disabled: !!busy,
       onChange: (on) => save("apply", apply.filter((x) => x !== word).concat(on ? [word] : [])) })),
-    h(DkSwitch, { id: "polymetis-log", label: "Log Polymetis's choices", description: "The Polymetis view of the web dashboard reads them.",
+    h(DkSwitch, { id: "polymetis-log", label: "Log the decisions", description: "Each turn's decision, in Polymetis's log "
+      + "on this machine: the web dashboard's Polymetis view and hermes polymetis report read it. Off keeps what was logged.",
                   checked: values.log === true, disabled: !!busy, onChange: (on) => save("log", on) }),
-    h(DkNumberRow, { title: "Least match for a tip", description: "Below this score a turn gets no skill at all. From 0 to 1000.",
+    h(DkNumberRow, { title: "Least match for a tip", description: "Below it a turn gets no tip, and a new session starts at "
+      + "the level none, so its local requests carry no skills. Cloud models keep Hermes's whole index. From 0 to 1000.",
                      value: values.min_score, min: 0, max: 1000, step: 0.5, disabled: !!busy, onSave: (n) => save("min_score", n) }),
-    h(DkNumberRow, { title: "Skills per tip", description: "From 0 to 5.", value: values.max_tips, min: 0, max: 5, step: 1,
-                     disabled: !!busy, onSave: (n) => save("max_tips", n) }),
+    h(DkNumberRow, { title: "Skills per tip", description: "From 0 to 5. 0 sends no tip, even with Tips on.", value: values.max_tips,
+                     min: 0, max: 5, step: 1, disabled: !!busy, onSave: (n) => save("max_tips", n) }),
     busy ? h("p", { role: "status", style: STYLE.note }, "Saving...") : null,
     error ? h("p", { role: "alert", style: STYLE.note }, "Not saved: " + error) : null,
-    h(SDK.ListRow, { title: "Always offer", description: "Pinned skills come first: " + DkNames(values.pin, "none") + "." }),
-    h(SDK.ListRow, { title: "Never offer", description: "Blocked skills leave the index: " + DkNames(values.block, "none") + "." }),
-    h(SDK.ListRow, { title: "Tools for local models", description: DkNames(values.local_tools, "None") + "." }),
+    h(SDK.ListRow, { title: "Pinned", description: "Ranked first and kept in a lean local request. No tip below the least "
+      + "match, and nothing changes for cloud models: " + DkNames(values.pin, "none") + "." }),
+    h(SDK.ListRow, { title: "Blocked", description: "Never ranked or tipped, and left out of lean local requests. Hermes still "
+      + "lists them to cloud models; to drop one there, turn it off on Hermes's Skills page: " + DkNames(values.block, "none") + "." }),
+    h(SDK.ListRow, { title: "Tools for local models", description: "Kept by a smaller local request, besides skill_view: "
+      + DkNames(values.local_tools, "none") + "." }),
     h(SDK.ListRow, { title: "Level per platform", description: (Object.keys(levels).length
       ? Object.keys(levels).map((p) => p + ": " + levels[p]).join(", ") : "None set")
-      + ". none gives a platform no skills, lean a short list, full Hermes's own." }));
+      + ". none: no skills and no tips; lean: the session's own skills; full: Hermes's whole index. It changes requests "
+      + "only while smaller local requests are on. From the next session." }));
 }
 
 // --- desktop/src/70-palette.js
@@ -2937,7 +2977,6 @@ const PtBandStyle = {
   levels: { display: "inline-flex", alignItems: "center", gap: 2 },
   fact: { display: "inline-flex", alignItems: "center", gap: 6, fontVariantNumeric: "tabular-nums" },
   end: { display: "inline-flex", gap: 4, marginLeft: "auto" },
-  note: { flexBasis: "100%", color: "var(--ui-text-tertiary)" },
 };
 
 POLY.setup.push((ctx) => {
@@ -3031,13 +3070,19 @@ function PtBandView() {
   const address = own ? own.sessionId || "new" : null;  // without the composer's own session: the active composer
   const marked = Boolean(d.level && d.level !== "none");
   const level = marked ? d.level : d.default;
-  const run = (text) => { const done = PtBandSend(address, text); setSent(done ? { key: key, text: done } : null); };
+  const run = (text) => {
+    const done = PtBandSend(address, text);
+    setSent(done ? { key: key, text: done, level: text.startsWith("/ponytail ") } : null);
+  };
   return h("div", { role: "group", "aria-label": "ponytail", style: PtBandStyle.band },
     h("span", { style: PtBandStyle.name }, "ponytail"),
     h("span", { role: "group", "aria-label": "ponytail's level in this chat", style: PtBandStyle.levels },
       PtBandLevels.map((lv) => h(SDK.Button, { key: lv, size: "xs", variant: lv === level ? "secondary" : "ghost",
         "aria-pressed": lv === level, onClick: () => run("/ponytail " + lv) }, lv)),
-      marked ? null : h("span", { style: { marginLeft: 4 } }, level ? "(the default)" : "(no level read)")),
+      // a level picked here is the Hermes process's, so the hint says so before a click, not on hover
+      h("span", { style: { marginLeft: 4 } }, marked ? "(all chats)" : level ? "(the default, all chats)" : "(no level read)")),
+    h("span", { role: "status" }, sent && sent.key === key ? "Sent " + sent.text + "."
+      + (sent.level ? " It applies to every chat of this Hermes process until it restarts." : "") : ""),
     d.problem ? h("span", null, "Could not read the session store: " + d.problem)
       : !d.found ? h("span", null, "No session store yet")
       : h("span", { style: PtBandStyle.fact },
@@ -3048,12 +3093,11 @@ function PtBandView() {
       PtBandCount(d.open) + (d.open === 1 ? " caller open" : " callers open")) : null,
     h("span", { style: PtBandStyle.end },
       h(SDK.Button, { size: "xs", variant: "outline", onClick: () => run("/ponytail-review") }, "Review"),
-      h(SDK.Button, { size: "xs", variant: "outline", onClick: () => run("/ponytail-audit") }, "Audit")),
-    h("span", { style: PtBandStyle.note }, "A level picked here applies to every chat of this Hermes process until it restarts.",
-      h("span", { role: "status" }, sent && sent.key === key ? " Sent " + sent.text + "." : "")));
+      h(SDK.Button, { size: "xs", variant: "outline", onClick: () => run("/ponytail-audit") }, "Audit")));
 }
 
-POLY.composer.push({ id: "ponytail-band", area: "composer.top", render: () => h(Guard, { fallback: null }, h(PtBandView)) });
+// composer.top stacks by order: the setup banner (0), this band (5), then the route (10)
+POLY.composer.push({ id: "ponytail-band", area: "composer.top", order: 5, render: () => h(Guard, { fallback: null }, h(PtBandView)) });
 
 // --- desktop/src/80-achievements.js
 
@@ -3481,7 +3525,7 @@ function OnbBanner() {
                     onClick: quiet }, saving ? "Saving..." : "Don't remind me"));
 }
 
-POLY.composer.push({ id: "onboarding", area: "composer.top", render: () => h(OnbBanner) });
+POLY.composer.push({ id: "onboarding", area: "composer.top", order: 0, render: () => h(OnbBanner) });
 
 /** The welcome above the page's tabs while this profile's welcome is not answered: the web dashboard's lines, Set up,
     which opens Setup, and Later. They save what the web dashboard's welcome saves, so whichever place answers first,

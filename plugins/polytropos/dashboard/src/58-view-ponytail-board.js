@@ -21,10 +21,7 @@ function PtFormat(n, options) {
   try { return new Intl.NumberFormat(PtLocale(), options).format(n); } catch (e) { return String(n); }
 }
 function PtCount(n) { return typeof n === "number" ? PtFormat(n) : "unknown"; }
-function PtTokens(n) {
-  if (typeof n !== "number") return "unknown";
-  return n < 1000 ? PtFormat(n) : PtFormat(n, { notation: "compact", maximumFractionDigits: 1 });
-}
+function PtTokens(n) { return tokens(n); }  // as Overview and the routing log write them
 function PtMoney(n) {
   if (typeof n !== "number") return "unknown";
   if (n > 0 && n < 0.01) return "under " + PtFormat(0.01, { style: "currency", currency: "USD" });

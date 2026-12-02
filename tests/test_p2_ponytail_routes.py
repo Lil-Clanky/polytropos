@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from polytropos import settings
+from polytropos import ponytail_card, settings
 from test_p2_ponytail_board import make_store, session
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -62,7 +62,7 @@ def test_the_card_and_the_level_switch(client, tmp_home):
         False, True, "hermes -p default plugins enable ponytail")
     done = http.post(f"{BASE}/actions/ponytail.set_level", json={"args": {"level": "lite"}})
     assert done.status_code == 200 and done.json()["result"]["level"] == "lite"
-    path = tmp_home / ".config" / "ponytail" / "config.json"
+    path = ponytail_card.config_path()  # %APPDATA%\ponytail on Windows, ~/.config/ponytail elsewhere
     assert json.loads(path.read_text(encoding="utf-8")) == {"defaultMode": "lite"}
     assert http.get(f"{BASE}/ponytail/card").json()["level"]["source"] == "file"  # at once, not after a cache
     bad = http.post(f"{BASE}/actions/ponytail.set_level", json={"args": {"level": "max"}})

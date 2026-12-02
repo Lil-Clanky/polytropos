@@ -20,6 +20,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import board, filechanges, programs
+from .freellmapi_service import mask
 
 PLUGIN = "rtk-rewrite"  # rtk's Hermes plugin
 LEDGER_KEY = "RTK_DB_PATH"
@@ -297,7 +298,8 @@ def liveness(home: Path, exe: str | None, recorded: dict[str, dict], tracking: b
         return {"state": "idle", "text": "The agent ran no terminal commands in the last 24 hours.", "rewritable": 0}
     env, verdict = _env(home, ledger), {}
     for _, command in commands:
-        if command not in verdict and len(verdict) < LIVE_SAMPLE:
+        # never put a secret on a command line, where ps shows it: such a command counts as not rewritable
+        if command not in verdict and len(verdict) < LIVE_SAMPLE and mask(command) == command:
             verdict[command] = would_rewrite(exe, command, env)
     days = Counter(datetime.fromtimestamp(t, timezone.utc).date().isoformat() for t, c in commands if verdict.get(c))
     rewritable = sum(days.values())

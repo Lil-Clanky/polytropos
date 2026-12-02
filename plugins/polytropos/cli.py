@@ -173,10 +173,10 @@ def _value(value) -> str:
     return value if isinstance(value, str) else json.dumps(value)
 
 
-def _run(fx: Effects, command: list[str], env: dict | None = None) -> bool:
+def _run(fx: Effects, command: list[str], env: dict | None = None, cwd: Path | None = None) -> bool:
     """Run a command and say whether it worked. A command that cannot start says why."""
     try:
-        return fx.run(command, check=False, env=env).returncode == 0
+        return fx.run(command, check=False, env=env, cwd=cwd).returncode == 0
     except OSError as err:
         print(f"{command[0]} could not run: {err}")
         return False
@@ -966,6 +966,8 @@ def _undo_integration(item: dict, home: Path, fx: Effects) -> bool:
     elif ran[1:] == ["init", "--agent", "hermes"]:
         command = [*ran, "--uninstall"]  # rtk's own undo removes its Hermes plugin and its config entry
         env = {**programs.child_env(), "HERMES_HOME": str(home)}  # rtk works on $HERMES_HOME, else on ~/.hermes
+    elif ran == ["graphify", "hook", "install"]:  # Keep fresh on commit, in a repository: never delete that folder
+        return _undo_graphify_hook(added, fx)
     elif added.is_relative_to(home):
         shutil.rmtree(added, ignore_errors=True)
         return True
@@ -976,6 +978,21 @@ def _undo_integration(item: dict, home: Path, fx: Effects) -> bool:
     if not (done := _run(fx, command, env)):
         print(f"Undoing {shlex.join(ran)} failed. Run this command yourself: {shlex.join(command)}")
     return done
+
+
+def _undo_graphify_hook(repo: Path, fx: Effects) -> bool:
+    """graphify's own uninstall of its git hooks and merge driver, while graphify is still here: uninstall undoes the
+    integrations before it removes the programs. It keeps the user's own hook lines."""
+    if not repo.is_dir():
+        return True
+    if shutil.which("graphify") is None:
+        print(f"graphify's git hooks stay in {repo}: remove its lines from the files in .git/hooks and its merge driver "
+              "from .git/config and .gitattributes there yourself.")
+        return True
+    if not _run(fx, ["graphify", "hook", "uninstall"], programs.child_env(), cwd=repo):
+        print(f"Undoing graphify's hooks failed. Run this in {repo} yourself: graphify hook uninstall")
+        return False
+    return True
 
 
 def _remove_freellmapi(fl: FreeLLM) -> None:

@@ -161,6 +161,7 @@ def ledger(home: Path, root: str, word: str) -> dict:
 
 def forget(home: Path) -> None:
     word = marker(home)
+    board.forget(("ponytail-projects", str(home)))
     try:
         roots = ponytail_board.project_roots(home)
     except ponytail_board.StoreError:
@@ -171,9 +172,9 @@ def forget(home: Path) -> None:
 def view(home: Path) -> dict:
     """GET /ponytail/projects: per project its ledger, its trend, and its last review and audit."""
     word, problem = marker(home), None
-    try:
-        roots = ponytail_board.project_roots(home)
-        last = ponytail_board.verdicts(home)
+    try:  # a year of user messages to read: kept as long as the scans, which Refresh redoes
+        roots, last = board.cached(("ponytail-projects", str(home)),
+                                   lambda: (ponytail_board.project_roots(home), ponytail_board.verdicts(home)), ttl=TTL)
     except ponytail_board.StoreError as error:
         roots, last, problem = [], {}, str(error)
     with ThreadPoolExecutor(max_workers=4) as pool:

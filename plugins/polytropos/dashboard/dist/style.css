@@ -1050,7 +1050,8 @@
 .poly-pt-chart-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; }
 .poly-pt-chart-foot .poly-pt-legend { margin-top: 0; }
 
-/* the chats beside the activity */
+/* the chats beside the activity, stacked when the board (not the window) is too narrow for the chats' columns */
+.poly-pt-board { container-type: inline-size; }
 .poly-pt-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .poly-pt-search { width: 200px; max-width: 100%; }
 .poly-pt-chat { min-width: 180px; max-width: 360px; white-space: normal; }
@@ -1102,6 +1103,8 @@
 
 @media (max-width: 1100px) {
   .poly-pt-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 1300px) {
   .poly-pt-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {

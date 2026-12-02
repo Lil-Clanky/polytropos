@@ -9,7 +9,7 @@ const PartsScopeWords = { profile: "This profile", user: "Every profile of this 
 const PartsViewLinks = {
   polytropos: [["settings", "Settings"]], "polytropos-router": [["settings", "Router settings"], ["log", "Routing log"]],
   freellmapi: [["freellmapi", "FreeLLMAPI"], ["models", "Free cloud models"]], ollama: [["models", "Local models"]],
-  polymetis: [["settings", "Polymetis settings"], ["skills", "Skill choices"]], holographic: [["memory", "Memory"]],
+  polymetis: [["settings", "Polymetis settings"], ["skills", "Polymetis"]], holographic: [["memory", "Memory"]],
   "embedding-model": [["memory", "Memory"]], qmd: [["memory", "Notes search"]], "stack-canary": [["models", "Models"]],
 };
 const PartsHermesPages = { "/plugins": "Hermes's Plugins page", "/mcp": "Hermes's MCP page" };

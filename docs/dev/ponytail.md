@@ -45,8 +45,9 @@ file keeps its byte-order mark, as Windows PowerShell writes ponytail's `config.
 - **ponytail's `config.json`**, the path the doctor names (`$XDG_CONFIG_HOME/ponytail/`, `%APPDATA%\ponytail\` on
   Windows, `~/.config/ponytail/`), read with a byte-order mark allowed, as ponytail reads it.
 - **`PONYTAIL_DEFAULT_MODE`** in the profile's `.env` (which Hermes loads for the gateway) or in the environment of the
-  dashboard's process. A valid value wins; an invalid one counts for nothing, as in ponytail.
-- **The daily tally**'s `ponytail_stripped` ([tally.md](tally.md)) for the turns left without ponytail's rules today.
+  dashboard's process, for the profile that process started in only: one dashboard serves every profile, and its
+  environment is the launch profile's. A valid value wins; an invalid one counts for nothing, as in ponytail.
+- **The daily tally**'s `ponytail_stripped` ([tally.md](tally.md)) for the requests left without ponytail's rules today.
   The router counts them only with `save_traces` on, so with it off the count is `null` and the card says unknown.
 - **The scan's own files**: `ponytail.json` (the marker word) and `ponytail-debt.json` (a count per project per day,
   90 days) in `<profile>/plugin-data/polytropos/`.
@@ -90,9 +91,9 @@ with 400 for a bad input and 500 with the part that failed and the exception's c
 
 | Route | Answer |
 |---|---|
-| `GET /ponytail/board?days=7\|30\|90\|365` | `{days, today, since, period_since, found, problem, projects, daily, sessions, more, facts, levels, cost, claude_code}`. `daily` has a row per day and project with `chats, busy_s, turns, tokens_in, tokens_out, cost, unpriced, estimated`, from `since`: twice the period (for the change against the days before) or the 84 days of the honeycomb, whichever is longer; `unpriced` counts the sessions that used a model without a price, `estimated` those priced by Hermes's estimate. `sessions` the newest 100 chats with `level`, `tests`, `reuse`, `open` (callers open, `null` before a count), `cost_kind`. `claude_code` is `null` without band files, else `{folder, files, skipped, rows}` with `open` per row. Kept 30 s; `Cache-Control: no-store` (chat titles). |
-| `GET /ponytail/card` | `{install, level, levels, commands, benchmark, local, platforms, findings}`. `install`, `level` and `local` are read for each request, the rest kept 10 s. `install` is `{installed, version, commit, how, enabled, switch, command, pin, at_pin}`: `enabled` whether Hermes loads ponytail here; `switch` true when this profile is the dashboard process's own (`hermes_constants.get_process_hermes_home()`, else the process's `HERMES_HOME`), the one Hermes's plugin switch writes; `command` `hermes -p <profile> plugins enable\|disable ponytail`. All three are `null` while ponytail is not installed. `findings` are the doctor's ponytail results with their fix as an action or a command, as `/attention` gives them. |
-| `GET /ponytail/projects?fresh=1` | `{marker, default_marker, pattern, projects, keep_days, problem}`; per project `{root, label, chats, hermes, debt, trend, review, audit}`, where `hermes` says it is a project in Hermes and `label` is then its name. A scan is kept 5 minutes; `fresh=1` scans again. |
+| `GET /ponytail/board?days=7\|30\|90\|365` | `{days, today, since, period_since, found, problem, projects, daily, sessions, more, facts, levels, cost, claude_code}`. `daily` has a row per day and project with `chats, busy_s, turns, tokens_in, tokens_out, cost, unpriced, estimated`, from `since`: twice the period (for the change against the days before) or the 84 days of the honeycomb, whichever is longer; `unpriced` counts the sessions that used a model without a price, `estimated` those priced by Hermes's estimate. `sessions` the newest 100 chats with `level`, `tests`, `reuse`, `open` (callers open, `null` before a count), `cost_kind`. `claude_code` is `null` without band files, else `{folder, files, skipped, rows}` with `open` per row. Kept 3 minutes, as the view polls it every minute; `Cache-Control: no-store` (chat titles). |
+| `GET /ponytail/card` | `{install, level, levels, commands, benchmark, local, platforms, findings}`. `install`, `level` and `local` are read for each request, the rest kept 90 s, as the view polls it every 30 s. `install` is `{installed, version, commit, how, enabled, switch, command, pin, at_pin}`: `enabled` whether Hermes loads ponytail here; `switch` true when this profile is the dashboard process's own (`hermes_constants.get_process_hermes_home()`, else the process's `HERMES_HOME`), the one Hermes's plugin switch writes; `command` `hermes -p <profile> plugins enable\|disable ponytail`. All three are `null` while ponytail is not installed. `findings` are the doctor's ponytail results with their fix as an action or a command, as `/attention` gives them. |
+| `GET /ponytail/projects?fresh=1` | `{marker, default_marker, pattern, projects, keep_days, problem}`; per project `{root, label, chats, hermes, debt, trend, review, audit}`, where `hermes` says it is a project in Hermes and `label` is then its name. A scan is kept 5 minutes, and so are the projects' roots and their last review and audit, read from a year of messages; `fresh=1` reads and scans again. |
 | `PUT /ponytail/marker` | Body `{"marker": "<word>"}` or `{"marker": null}` for ponytail's own (`shortcut`, with the older `ponytail`). A word is 1 to 32 letters, digits, `_` or `-`, starting with a letter. |
 | `GET /ponytail/band?session=<id>` | `{installed, enabled, session, level, default, tokens_today: {in, out}, tests, reuse, reused, created, open, found, problem}`. `session` is a session id (`[A-Za-z0-9_.:-]{1,128}`); the answer names its chat. `enabled` is `null` while ponytail is not installed. `tokens_today` are those of the profile's sessions active today (started or last active since local midnight), each session whole, since Hermes keeps tokens per session. |
 
@@ -157,7 +158,8 @@ minute, the card every 30 s, the projects every 2 minutes. `ponytail_local` save
 
 ## The Desktop band
 
-`POLY.composer` entry `ponytail-band` in `composer.top`. It reads its session with `SDK.useComposerSession()` (each
+`POLY.composer` entry `ponytail-band` in `composer.top`, `order: 5`: under the setup banner (`order: 0`) and above the
+route (`order: 10`). It reads its session with `SDK.useComposerSession()` (each
 composer, a tile's too, answers for its own chat), else the focused session, else none, and asks
 `/ponytail/band?session=<storedSessionId>` when shown and every 30 s while shown and the window is visible; nothing at
 register. The level buttons, Review and Audit send `/ponytail <level>`, `/ponytail-review` and `/ponytail-audit` with
@@ -165,7 +167,9 @@ register. The level buttons, Review and Audit send `/ponytail <level>`, `/ponyta
 notification says what to type. It shows nothing while ponytail is not installed, before the first answer, and on a
 404 or with no backend, which the status bar item reports. While ponytail is installed but turned off in the profile
 (`enabled: false`) it shows one line that says so and how to turn it on, without buttons that would do nothing.
-Callers open show as `N callers open` with a warning dot.
+Callers open show as `N callers open` with a warning dot. The band stays one line: the level group says "all chats",
+and after a level button sent its command, the status beside it adds that the level applies to every chat of this
+Hermes process until it restarts.
 
 ## Decisions
 

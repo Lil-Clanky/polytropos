@@ -56,6 +56,19 @@ def test_the_profiles_env_file_wins_as_the_gateway_loads_it(home, tmp_home):
     assert pc.env_override(home, {}) == {"mode": "lite", "where": "the profile's .env"}
 
 
+def test_the_process_environment_counts_only_for_the_profile_it_runs_for(home, tmp_home):
+    """One dashboard serves every profile, and its environment is the launch profile's: another profile counts only
+    its own .env, then config.json."""
+    assert pc._same(home, pc._process_home())  # tmp_home's HERMES_HOME
+    work = home / "profiles" / "work"
+    work.mkdir(parents=True)
+    assert pc.env_override(work, {"PONYTAIL_DEFAULT_MODE": "lite"}) is None
+    assert pc.level(work, "linux", environ={"PONYTAIL_DEFAULT_MODE": "lite"}, home=tmp_home)["source"] == "default"
+    assert pc.env_override(home, {"PONYTAIL_DEFAULT_MODE": "lite"})["where"] == "the environment Hermes runs in"
+    (work / ".env").write_text("PONYTAIL_DEFAULT_MODE=ultra\n", encoding="utf-8")
+    assert pc.env_override(work, {"PONYTAIL_DEFAULT_MODE": "lite"}) == {"mode": "ultra", "where": "the profile's .env"}
+
+
 def test_the_rules_of_one_level_as_ponytail_filters_them(home):
     text = pc.filter_for(SKILL, "full")
     assert "name: ponytail" not in text and "Full rules" in text and "a full example" in text and '"kept"' in text

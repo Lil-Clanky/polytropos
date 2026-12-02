@@ -75,7 +75,7 @@ Extra fields per step:
 
 | Step | Fields |
 |---|---|
-| `savers` | `items`: three steps of their own shape, `ponytail`, `rtk` and `graphify`. An installed ponytail adds `level`, `levels`, `level_source` (`PONYTAIL_DEFAULT_MODE`, the config.json path, or `ponytail's default`), `level_command` (with `{level}`) and `level_action` |
+| `savers` | `items`: three steps of their own shape, `ponytail`, `rtk` and `graphify`. An installed ponytail adds `level`, `levels`, `level_source` (`PONYTAIL_DEFAULT_MODE`, the config.json path, or `ponytail's default`), `level_where` (with `PONYTAIL_DEFAULT_MODE`: where it is set), `level_command` (with `{level}`) and `level_action` |
 | `privacy` | `providers`: `{id, name, logs, trains, human_review, note, off_by_default, on}` for each provider of `freellmapi_providers.PRIVACY`; `on` is known only for `OFF_BY_DEFAULT` and only with the unified key. `skip_label` |
 | `desktop` | `skip_label` |
 | `done` | `open` (steps not ready) and `last_turn` (`router.last_trace`) |
@@ -85,11 +85,12 @@ Extra fields per step:
 it, `null`, and the view offers `level_command`. The level applies from the next turn without a restart: ponytail reads
 its config.json on every turn, as docs/dev/ponytail.md says under The action.
 
-The level is the one this profile's gateway reads when it starts. `ponytail_env(home, environ)` gives
-`doctor.ponytail_mode` its environment: `PONYTAIL_DEFAULT_MODE` from `<home>/.env` (the value's first word, without
-quotes or a comment after it), where `hermes config set` writes it, and `XDG_CONFIG_HOME` and
-`APPDATA` from this process, which find ponytail's config.json, where `ponytail.set_level` writes `defaultMode`. This process's own `PONYTAIL_DEFAULT_MODE` never counts:
-one dashboard serves every profile, and that value came from the profile it started in. A ponytail that is installed but
+The level is the one this profile's gateway reads when it starts, read once as the Ponytail view and
+`ponytail.set_level` read it: `ponytail_card.level(home, platform, environ)`. `PONYTAIL_DEFAULT_MODE` from `<home>/.env`
+(without quotes or a comment after it), where `hermes config set` writes it, wins; this process's own
+`PONYTAIL_DEFAULT_MODE` counts only for the profile the process started in (one dashboard serves every profile, and its
+environment is that profile's); then ponytail's config.json, which `XDG_CONFIG_HOME` and `APPDATA` from this process
+find. A ponytail that is installed but
 turned off (`enabled: false` in the parts list) is `todo` with `hermes plugins enable ponytail`.
 
 ## The steps and their actions
@@ -183,12 +184,10 @@ and the Polytropos page's Setup tab and welcome (`DkSetupView`, `DkOnbWelcome`, 
 
 - Under reduced motion every animation of the tab is off, but Hermes's own dialog backdrop still fades in for about
   150 ms: it is Hermes's element, outside `.poly`.
-- ponytail's level comes from the profile's `.env` and ponytail's config.json. A gateway that has
+- ponytail's level comes from the profile's `.env`, the dashboard's own environment for the profile it started in,
+  and ponytail's config.json. A gateway that has
   `PONYTAIL_DEFAULT_MODE` in its environment from elsewhere (a shell export, a service file) uses that, and a gateway
-  that has not restarted since a change uses the old level; neither shows here. `parts.py` (`_ponytail`, the parts
-  list's note) still reads the level from the dashboard's own environment; `doctor.ponytail_mode(sys.platform,
-  onboarding.ponytail_env(home))` would make it the profile's, but `onboarding` imports `parts`, so the helper would move
-  to `doctor.py` first. Left to that file's owner.
+  that has not restarted since a change uses the old level; neither shows here.
 - The Desktop's line can be up to 5 minutes behind what was done in the web dashboard.
 - Taking the `desktop` mark away in the web dashboard while the Desktop half runs is undone at its next check, and if
   that check is the first after a start, the Polytropos page opens once more.

@@ -229,6 +229,15 @@ def test_a_stop_shows_when_rewritable_commands_left_no_record(home, fake_rtk):
     assert live["cause"] in live["text"]
 
 
+def test_a_command_with_a_key_is_never_asked_of_rtk(home, fake_rtk):
+    enable_plugin(home)
+    secret = "curl -H 'Authorization: Bearer sk-abcdefghijklmnop' https://example.invalid"
+    state_db(home, [(NOW - 600, secret), (NOW - 500, "git status")])
+    rtk_panel.liveness(home, "/fake/rtk", {}, True, False, NOW)
+    asked = [argv[2] for argv, _ in fake_rtk.calls if argv[1] == "rewrite"]
+    assert asked == ["git status"] and not any("sk-abcdefghijklmnop" in " ".join(argv) for argv, _ in fake_rtk.calls)
+
+
 def test_the_likely_cause_of_a_stop(monkeypatch):
     monkeypatch.setattr(rtk_panel.shutil, "which", lambda name: None)
     assert "rtk is not on PATH here" in rtk_panel.stop_cause()
@@ -385,6 +394,19 @@ def test_the_projects_hermes_knows_and_their_graphs(home, tmp_home):
     assert by_name["delta"]["root"] == str(deep.resolve()) and not by_name["delta"]["listed"]  # found above a session's folder
     assert graphify_panel.find(home, alpha["id"]) == with_graph.resolve()
     assert graphify_panel.find(home, "000000000000") is None
+
+
+def test_git_runs_with_the_short_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREELLMAPI_API_KEY", "k")
+    seen = {}
+
+    def run(argv, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    monkeypatch.setattr(graphify_panel.subprocess, "run", run)
+    monkeypatch.setattr(graphify_panel.shutil, "which", lambda name: "/fake/git")
+    graphify_panel._git_run(tmp_path, "rev-parse")
+    assert "FREELLMAPI_API_KEY" not in seen["env"] and "PATH" in seen["env"]
 
 
 def test_the_graph_for_the_dashboard_keeps_the_best_connected(tmp_path):

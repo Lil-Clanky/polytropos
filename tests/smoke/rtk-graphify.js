@@ -3,9 +3,10 @@
 
 const MINE = ["install.rtk", "install.graphify", "rtk.ledger.on", "rtk.ledger.off", "rtk.history", "rtk.exclude.add",
   "rtk.exclude.remove", "rtk.telemetry.off", "rtk.repair", "graphify.build", "graphify.hook.on", "graphify.hook.off",
-  "graphify.hint.on", "graphify.hint.off", "graphify.log.on", "graphify.log.off"];
+  "graphify.hint.on", "graphify.hint.off", "graphify.log.on", "graphify.log.off", "parts.enable", "parts.disable"];
 const CONFIRM = { "rtk.ledger.on": "Polytropos sets RTK_DB_PATH in this profile's .env.", "graphify.hook.on": "graphify adds hooks.",
-  "graphify.hint.on": "Polytropos adds a short marked section to AGENTS.md.", "graphify.log.on": "graphify writes each query.", "rtk.repair": "rtk ignores its whole config.toml." };
+  "graphify.hint.on": "Polytropos adds a short marked section to AGENTS.md.", "graphify.log.on": "graphify writes each query.", "rtk.repair": "rtk ignores its whole config.toml.",
+  "parts.disable": "This turns the plugin off in this profile." };
 
 function day(NOW, back) { return new Date((NOW - back * 86400) * 1000).toISOString().slice(0, 10); }
 
@@ -175,11 +176,16 @@ module.exports = {
     assert(H.textOf(tree).indexOf("Graph of polytropos") < 0, "Close closes it");
     H.ok("rtk-graphify: the Token savers view, its numbers, an exclusion, a build and a graph card");
 
-    // the actions that ask first, and the plugin switch without Hermes's API
-    assert(v.text.indexOf("plugins enable rtk-rewrite") < 0, "an enabled plugin needs no command");
-    v = await view({ "GET /actions": actions(true), "GET /rtk": rtk(NOW, { profile: "work", plugin: { name: "rtk-rewrite", installed: true, enabled: false },
-      live: { state: "off", text: "rtk's Hermes plugin is not enabled in this profile, so it rewrites nothing here." } }) }, "savers, plugin off");
-    assert(v.text.indexOf("hermes -p work plugins enable rtk-rewrite") >= 0 && v.text.indexOf("Off in this profile") >= 0, "a disabled plugin offers the command for its profile");
+    // the plugin switch: the Parts actions, which switch the profile on screen; the command without them
+    assert(v.text.indexOf("plugins enable rtk-rewrite") < 0 && H.findAll(v.tree, H.button("Turn off rtk's Hermes plugin")).length === 1,
+      "an enabled plugin offers Turn off, not a command");
+    const off = { profile: "work", plugin: { name: "rtk-rewrite", installed: true, enabled: false },
+      live: { state: "off", text: "rtk's Hermes plugin is not enabled in this profile, so it rewrites nothing here." } };
+    v = await view({ "GET /actions": actions(true), "GET /rtk": rtk(NOW, off) }, "savers, plugin off");
+    assert(H.findAll(v.tree, H.button("Turn on rtk's Hermes plugin")).length === 1 && v.text.indexOf("plugins enable rtk-rewrite") < 0
+      && v.text.indexOf("Off in this profile") >= 0, "a disabled plugin offers Turn on for the profile on screen");
+    v = await view({ "GET /actions": actions(false), "GET /rtk": rtk(NOW, off) }, "savers, plugin off, no switch");
+    assert(v.text.indexOf("hermes -p work plugins enable rtk-rewrite") >= 0, "without the action, the command for its profile");
 
     // rtk stopped, a broken config, the ledger on
     v = await view({ "GET /actions": actions(true), "GET /rtk": rtk(NOW, { scope: "profile",
@@ -235,7 +241,7 @@ module.exports = {
     assert(text.indexOf("150,000") >= 0 && text.indexOf("75,000") >= 0, "local and cloud tokens from the tally");
     assert(text.indexOf("2 requests sent no token counts") >= 0, "requests without counts are named");
     assert(text.indexOf("graphify answered 17 queries of the agent from code graphs in the last 30 days") >= 0, "the graph queries");
-    const card = H.textOf(H.findOne(slot, function (n) { return n.props.role === "region" && n.props["aria-label"] === "Tokens"; }, "the tokens card"));
+    const card = H.textOf(H.findOne(slot, function (n) { return n.props.role === "region" && n.props["aria-label"] === "Polytropos tokens"; }, "the tokens card"));
     assert(card.indexOf("saved") < 0 && card.indexOf("free tier") < 0, "the router's tokens are not called saved, nor free");
     assert(text.indexOf("$") < 0, "never a dollar");
     const quiet = H.load({ routes: { "GET /tally": 404, "GET /rtk": 404 } });

@@ -82,7 +82,7 @@ function PmArms(props) {
   const now = ["normal", "ablation"].filter(function (k) { return open[k]; }).map(function (k) { return PmNum(open[k], 0) + " " + PM_ARM_WORD[k]; });
   let body;
   if (!rep.data) body = rep.error ? h(ErrorState, { error: rep.error, title: "Could not read the report", onRetry: rep.reload }) : h(Skeleton, { lines: 2, label: "Reading the report" });
-  else if (rep.data.source === "polytropos") body = h("p", { className: "poly-muted" }, "This Polymetis is older and keeps no groups, so there is nothing to compare. Update it: hermes plugins update polymetis");
+  else if (rep.data.source === "polytropos") body = h("p", { className: "poly-muted" }, "This Polymetis is older and keeps no groups, so there is nothing to compare. Update it: " + PmUpdate(s));
   else if (!cmp) body = h("p", { className: "poly-muted" }, "No experiment ran in the last " + PmCount(props.days, "day") + ", so there is nothing to compare yet.");
   else {
     const sub = cmp.subagents;

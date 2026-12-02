@@ -603,7 +603,10 @@ the router's `parse_config`), and `view()` returns it. `show_steps` and `save_tr
 
 With Polymetis installed in the profile (`polymetis.installed` in `GET /settings`) the page has a Polymetis section
 (`62-dk-polymetis.js`, [91]): the words `tips` and `local_tools` of `apply` and `log` as switches, and `min_score` (0
-to 1000) and `max_tips` (0 to 5) as numbers, saved when the field is left or Enter is pressed. Each change is one
+to 1000) and `max_tips` (0 to 5) as numbers, saved when the field is left or Enter is pressed. Its first row says
+whether Hermes loads Polymetis in this profile and the mode the saved switches give (GET /polymetis/state), with Turn
+on or Turn off through the actions polymetis.enable and polymetis.disable, or their commands when the action list
+lacks them. The help texts are the web dashboard's [86]. Each change is one
 `PUT /settings/polymetis` with one key, which checks it as Polymetis does; the page then shows the values of the
 answer, and a 400's `detail.message` under the section. The lists (`pin`, `block`, `local_tools` and
 `platform_levels`) show read-only, with Edit in dashboard. Hermes's TUI shows a plugin's settings only from the

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from polytropos import actions, actions_polymetis_ui as pm_actions, polymetis_panel as panel
+from test_cli_jobs import wait
 from test_p2_polymetis_ui_panel import NEW, OLD, profile
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -106,6 +107,15 @@ def test_actions_are_listed_with_why_they_cannot_run(home):
     assert listed["polymetis.install"]["why"] == "Polymetis is installed in this profile already"
     assert listed["polymetis.enable"]["why"] == "Polymetis is on already" and listed["polymetis.disable"]["available"]
     assert listed["polymetis.clear_decisions"]["available"]
+
+
+def test_a_refused_hermes_command_fails_the_switch(home, monkeypatch):
+    profile(home)
+    monkeypatch.setattr(pm_actions.jobs, "hermes_command",
+                        lambda argv: [sys.executable, "-c", "print('refused'); raise SystemExit(3)"])
+    view = wait(home, actions.start("polymetis.disable", {}, home)["job"])
+    assert view["state"] == "failed" and "ended with exit code 3" in view["error"]
+    assert view["lines"][0] == "$ hermes plugins disable polymetis" and "refused" in view["lines"]
 
 
 def test_actions_run_hermes_own_commands(home, monkeypatch):

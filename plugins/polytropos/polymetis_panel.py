@@ -29,6 +29,8 @@ REPO = "Lil-Clanky/polymetis"
 INSTALL = f"hermes plugins install {REPO} --enable"
 ENABLE = "hermes plugins enable polymetis"
 DISABLE = "hermes plugins disable polymetis"
+UPDATE = "hermes plugins update polymetis"
+PACK_UPDATE = "hermes plugins pack install --force polytropos/hermes-pack.yaml"  # the README's pack install
 DAY = 86400.0
 MESSAGE_MAX = 4000  # characters of a message to try
 LOG_PAGE = 50  # the routing log's first page: 51-view-log.js asks /traces?limit=50
@@ -411,11 +413,12 @@ _requests_cache: dict[str, tuple[tuple, dict]] = {}
 
 def requests_by_turn(home: Path) -> dict[str, list[dict]]:
     """[99] The router's trace lines of this profile by the hash Polymetis logs as turn_id, kept until the routing
-    log changes. `on_first_page`: among the newest LOG_PAGE lines, which the routing log opens with, so it can open
+    log or the router's config changes. `on_first_page`: among the newest LOG_PAGE lines, which the routing log opens with, so it can open
     that row."""
     from ._shared import paths
     path = paths.state_dir() / board.TRACES
-    signature = (_stat(path), _stat(path.with_name(path.name + ".1")))
+    # the router's config too: each request's local mark follows its upstreams and models
+    signature = (_stat(path), _stat(path.with_name(path.name + ".1")), _stat(Path(home) / "config.yaml"))
     with _records_lock:
         hit = _requests_cache.get(str(home))
         if hit and hit[0] == signature:
@@ -443,6 +446,14 @@ def _live_routes(home: Path) -> dict[str, dict]:
         return {}
     return {_turn_hash(t["turn"]): {k: t.get(k) for k in ("phase", "running", "tier", "slot", "local", "via", "updated")}
             for t in found if isinstance(t, dict) and _s(t.get("turn"))}
+
+
+def _served(reqs: list[dict]) -> list[str]:
+    """Up to 3 models that answered a turn's requests, in order: FreeLLMAPI's served_by when it names a model (the
+    one behind auto, from X-Routed-Via), else the router's slot; as the tally counts them."""
+    names = [q["served_by"] if isinstance(q.get("served_by"), str) and "/" in q["served_by"] else q.get("slot")
+             for q in reqs]
+    return list(dict.fromkeys(n for n in names if _s(n)))[:3]
 
 
 def _matches(r: dict, f: dict) -> bool:
@@ -484,7 +495,11 @@ def decisions(home: Path, filters: dict | None = None, *, days: int = 7, skip: i
     for r in page:
         row = {k: r.get(k) for k in LOG_FIELDS if k in r}
         row["live"], row["key"] = bool(r.get("live")), _key(r)
-        row["requests"] = joined.get(r.get("turn_id"), [])[:10] if _s(r.get("turn_id")) else None
+        reqs = joined.get(r.get("turn_id"), []) if _s(r.get("turn_id")) else None
+        row["requests"] = reqs[:10] if reqs is not None else None
+        served = _served(reqs or [])
+        if served and not row["live"]:  # Polymetis logs the response's model: `auto` for every router turn
+            row["answered_by"] = served
         if r.get("live"):
             row["route"] = routes.get(r.get("turn_id"))
         out.append(_plain(row))
@@ -667,7 +682,7 @@ def explain(home: Path, message: str, platform: str = "", overrides: dict | None
         raise Unavailable("Polymetis is not installed in this profile, or its code cannot be read")
     feats = features(mods)
     if not feats["explain"] and not feats["rank"]:
-        raise Unavailable("This Polymetis cannot rank a message for a panel. Update it: hermes plugins update polymetis")
+        raise Unavailable(f"This Polymetis cannot rank a message for a panel. Update it: {update_command(home)}")
     data = data_dir(home)
     by_platform = index(data)
     rows = by_platform.get(platform) if platform else None
@@ -708,6 +723,20 @@ def _explain_by_hand(mods: dict, message: str, rows: list[dict], found: Any, pla
 
 
 # --- the whole state, for the view's top, the cards and the doctor
+
+def update_command(home: Path) -> str:
+    """How Polymetis moves to newer code. Hermes's update refuses a pinned plugin, and the pack install pins each one,
+    so a pinned Polymetis moves with the pack file of this Polytropos release."""
+    from .doctor import install_records  # doctor imports this module
+    try:
+        record = next((r for name, r in install_records(home).values() if name == PLUGIN), None)
+    except (OSError, ValueError):
+        record = None
+    # as parts._followed: Hermes's update moves a catalog install or one without a pin
+    pinned = (record is not None and record.get("pinned") is True
+              and not (record.get("catalog") or record.get("catalog_name")))
+    return PACK_UPDATE if pinned else UPDATE
+
 
 def is_enabled(cfg: dict) -> bool:
     """Hermes loads Polymetis when plugins.enabled lists it and plugins.disabled does not."""
@@ -807,7 +836,8 @@ def state(home: Path, now: float | None = None) -> dict:
     stat = _stat(log_path) if log_path else (None,)
     files = index(data)
     version = board.plugin_version(root)
-    return {**base, "enabled": enabled, "version": version, "importable": mods is not None, "features": features(mods),
+    return {**base, "enabled": enabled, "version": version, "importable": mods is not None, "update": update_command(home),
+            "features": features(mods),
             "settings": _plain(shown), "effective": effective, "mode": mode(enabled, apply),
             "problems": _problems(problems, entries, gateway, values or {}),
             "ablation": _ablation(values or {}, effective, problems, gateway, bool(pids), now),
@@ -908,7 +938,7 @@ def check_polymetis(ctx) -> list:
     if not s["importable"]:
         out.append(CheckResult("warn", "Polymetis's code cannot be read by Polytropos",
                                "The Polymetis view cannot check its settings or try a message. Reinstall it",
-                               "hermes plugins update polymetis", id="code"))
+                               s["update"], id="code"))
     for p in s["problems"]:
         if p["key"] == "ablation.until" and "quotes" in p["message"]:
             out.append(CheckResult("fail", "Polymetis's experiment end date is not in quotes",

@@ -3361,6 +3361,8 @@ function PmSize(n) {
 /** A list or a mapping the server sent, or an empty one. */
 function PmList(value) { return Array.isArray(value) ? value : []; }
 function PmMapping(value) { return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
+/** The command that moves Polymetis to newer code, as GET /polymetis/state gives it: the pack install for a pinned one. */
+function PmUpdate(s) { return (s && s.update) || "hermes plugins update polymetis"; }
 
 /** Names in a sentence: a, b and c. */
 function PmWords(names) {
@@ -3597,7 +3599,7 @@ function PmNotes(props) {
   if (s.importable === false) {
     notes.push(h("div", { key: "code", className: "poly-note" },
       h("p", null, "Polytropos cannot read Polymetis's code in this profile, so the check of its settings, Try a message and the report's own numbers are missing. Reinstall it."),
-      h(CopyCommand, { command: "hermes plugins update polymetis" })));
+      h(CopyCommand, { command: PmUpdate(s) })));
   }
   const errors = PmList(s.errors);
   return h(React.Fragment, null,
@@ -4094,8 +4096,8 @@ function PmSettings(props) {
           h(ViewLink, { view: "skills" }, "Polymetis view"), "."),
         h(Field, { id: "poly-apply-tips", label: "Tips", help: "A hint in the user's message that names up to max_tips skills scoring at least min_score. Every model gets it, cloud and local; only a local request that smaller local requests shape drops it." },
           h(Switch, { id: "poly-apply-tips", label: "Tips", on: apply.indexOf("tips") >= 0, onChange: function (v) { set("apply", PmApply(apply, "tips", v)); } })),
-        h(Field, { id: "poly-apply-local", label: "Smaller requests for local models", help: "A request the Polytropos router sends to a local model keeps only the tools below, skill_view and the session's own skills, or no skill index at the level none. Cloud models get Hermes's request as it is." },
-          h(Switch, { id: "poly-apply-local", label: "Smaller requests for local models", on: localOn, onChange: function (v) { set("apply", PmApply(apply, "local_tools", v)); } }),
+        h(Field, { id: "poly-apply-local", label: "Smaller local requests", help: "A request the Polytropos router sends to a local model keeps only the tools below, skill_view and the session's own skills, or no skill index at the level none. Cloud models get Hermes's request as it is." },
+          h(Switch, { id: "poly-apply-local", label: "Smaller local requests", on: localOn, onChange: function (v) { set("apply", PmApply(apply, "local_tools", v)); } }),
           localOn && (router.installed === false || router.default === false) ? h("p", { className: "poly-pm-warn" }, router.installed === false
             ? "The Polytropos router is not installed in this profile, so this changes no request."
             : "The router is not this profile's default model, so no request goes through it and this changes nothing yet. The Polymetis view can make it the default.") : null),
@@ -5143,7 +5145,7 @@ function PmArms(props) {
   const now = ["normal", "ablation"].filter(function (k) { return open[k]; }).map(function (k) { return PmNum(open[k], 0) + " " + PM_ARM_WORD[k]; });
   let body;
   if (!rep.data) body = rep.error ? h(ErrorState, { error: rep.error, title: "Could not read the report", onRetry: rep.reload }) : h(Skeleton, { lines: 2, label: "Reading the report" });
-  else if (rep.data.source === "polytropos") body = h("p", { className: "poly-muted" }, "This Polymetis is older and keeps no groups, so there is nothing to compare. Update it: hermes plugins update polymetis");
+  else if (rep.data.source === "polytropos") body = h("p", { className: "poly-muted" }, "This Polymetis is older and keeps no groups, so there is nothing to compare. Update it: " + PmUpdate(s));
   else if (!cmp) body = h("p", { className: "poly-muted" }, "No experiment ran in the last " + PmCount(props.days, "day") + ", so there is nothing to compare yet.");
   else {
     const sub = cmp.subagents;
@@ -5396,7 +5398,7 @@ function OnbLevel(props) {
   const [level, setLevel] = useState(it.level);
   useEffect(function () { setLevel(it.level); }, [it.level]);
   const la = it.level_action, entry = la && ctx.byId[la.id];
-  const from = it.level_source === "PONYTAIL_DEFAULT_MODE" ? "set by PONYTAIL_DEFAULT_MODE in this profile's .env"
+  const from = it.level_source === "PONYTAIL_DEFAULT_MODE" ? "set by PONYTAIL_DEFAULT_MODE in " + (it.level_where || "this profile's .env")
     : it.level_source === "ponytail's default" ? "ponytail's default" : "from " + it.level_source;
   let apply = null;
   if (level !== it.level) {
@@ -5524,7 +5526,7 @@ const PartsScopeWords = { profile: "This profile", user: "Every profile of this 
 const PartsViewLinks = {
   polytropos: [["settings", "Settings"]], "polytropos-router": [["settings", "Router settings"], ["log", "Routing log"]],
   freellmapi: [["freellmapi", "FreeLLMAPI"], ["models", "Free cloud models"]], ollama: [["models", "Local models"]],
-  polymetis: [["settings", "Polymetis settings"], ["skills", "Skill choices"]], holographic: [["memory", "Memory"]],
+  polymetis: [["settings", "Polymetis settings"], ["skills", "Polymetis"]], holographic: [["memory", "Memory"]],
   "embedding-model": [["memory", "Memory"]], qmd: [["memory", "Notes search"]], "stack-canary": [["models", "Models"]],
 };
 const PartsHermesPages = { "/plugins": "Hermes's Plugins page", "/mcp": "Hermes's MCP page" };
@@ -5937,10 +5939,7 @@ function PtFormat(n, options) {
   try { return new Intl.NumberFormat(PtLocale(), options).format(n); } catch (e) { return String(n); }
 }
 function PtCount(n) { return typeof n === "number" ? PtFormat(n) : "unknown"; }
-function PtTokens(n) {
-  if (typeof n !== "number") return "unknown";
-  return n < 1000 ? PtFormat(n) : PtFormat(n, { notation: "compact", maximumFractionDigits: 1 });
-}
+function PtTokens(n) { return tokens(n); }  // as Overview and the routing log write them
 function PtMoney(n) {
   if (typeof n !== "number") return "unknown";
   if (n > 0 && n < 0.01) return "under " + PtFormat(0.01, { style: "currency", currency: "USD" });
@@ -6566,7 +6565,7 @@ function PtInjected(props) {
       "Unknown when that file cannot be read."));
 }
 
-/** [49] The turns today whose request to a local model went without ponytail's rules, and the router's setting. */
+/** [49] The requests to a local model today that went without ponytail's rules, and the router's setting. */
 function PtLocal(props) {
   const l = props.local;
   const [busy, setBusy] = useState(false);
@@ -6584,7 +6583,7 @@ function PtLocal(props) {
   const count = !l.traces ? null : l.stripped_today;
   return h("div", { className: "poly-pt-local" },
     h("p", { className: "poly-pt-local-count" }, "Left out on ", h("strong", null, count == null ? "an unknown number of" : PtCount(count)),
-      " local " + (count === 1 ? "turn" : "turns") + " today."),
+      " local " + (count === 1 ? "request" : "requests") + " today."),
     !l.traces ? h("p", { className: "poly-muted poly-small" }, "The router counts this only while its routing log is on (save_traces).") : null,
     h("div", { className: "poly-inline" },
       h(Label, { htmlFor: "poly-pt-local" }, "ponytail's rules for local models"),
@@ -6806,7 +6805,7 @@ POLY.help.push(
   { view: "ponytail", term: "Tests", text: "The last test run after the last change of code in a chat, counted by Polytropos's ponytail hook: passed, failed, stale when code changed after it, or not run. The hook keeps no command output." },
   { view: "ponytail", term: "Reuse", text: "Of the functions a chat's changes defined or called, the share that already existed, as ponytail's band counts it. It needs at least three names. The hook keeps short hashes of names, no file content." },
   { view: "ponytail", term: "Cost", text: "$0 for turns that FreeLLMAPI or Ollama answered and for turns a plan includes; otherwise the cost Hermes recorded, marked about when Hermes estimated it. A turn without a recorded price has no price: Polytropos never makes one up." },
-  { view: "ponytail", term: "Left out on local turns", text: "Turns today whose request to a local model went without ponytail's rules, because the router's ponytail_local is strip. The router counts them only while its routing log is on." },
+  { view: "ponytail", term: "Left out on local requests", text: "Requests to a local model today that went without ponytail's rules, because the router's ponytail_local is strip. A turn with tool calls makes several requests. The router counts them only while its routing log is on." },
   { view: "ponytail", term: "Shortcut debt", text: "Comments that mark a deliberate shortcut, such as # shortcut: <the limit>, <when to upgrade>. No trigger means the comment says no when or what to upgrade to." },
   { view: "ponytail", term: "Claude Code lane", text: "Sessions of Claude Code from the files ponytail's band keeps in ~/.config/ponytail/band, read only. Polytropos shows them only when the files exist." },
 );
@@ -6815,7 +6814,7 @@ POLY.help.push(
 // --- Token savers (p2-rtk-graphify): rtk, which shortens what the agent's commands print before the model reads it,
 // and graphify, which answers questions about a project's code from a graph instead of many files. The numbers come
 // from GET /rtk, /rtk/projects and /graphify, with a graph's /graphify/graph, /report and /explain; the controls run the
-// actions of actions_rtk_graphify.py, and Hermes's own plugin switch for rtk's Hermes plugin. Contract:
+// actions of actions_rtk_graphify.py, and the Parts actions parts.enable and parts.disable for rtk's Hermes plugin. Contract:
 // docs/dev/rtk-graphify.md.
 
 const RgDays = [7, 30, 90];
@@ -6895,34 +6894,25 @@ function RgLive(props) {
     h("p", null, h("strong", null, look[1] + ": "), l.text || ""));
 }
 
-/** rtk's Hermes plugin in this profile: Hermes's own switch when its SDK has one, else the command for this profile. */
+/** rtk's Hermes plugin in this profile, switched by the Parts view's actions parts.enable and parts.disable: they run
+    Hermes's own switch on the server, for the profile on screen. SDK.api.enableAgentPlugin would not do, as its route
+    writes the profile the dashboard was started with. Without the action (a Hermes before 0.23.2), the command. */
 function RgPluginSwitch(props) {
-  const p = props.plugin || {}, sdkApi = SDK.api;
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState(null);
+  const p = props.plugin || {};
+  const [note, setNote] = useState(null);  // what the last switch said: it stays when the button swaps
   if (!p.installed) {
     return h(RgAction, { id: "install.rtk", label: "Install rtk and its Hermes plugin", byId: props.byId, acts: props.acts, onDone: props.onDone });
   }
-  const can = !!(sdkApi && typeof sdkApi.enableAgentPlugin === "function" && typeof sdkApi.disableAgentPlugin === "function");
-  if (!can) {
+  const turn = p.enabled ? "parts.disable" : "parts.enable", entry = props.byId[turn];
+  if (!entry || entry.available !== true) {
     const profile = RgProfile.test(props.profile || "") ? "-p " + props.profile + " " : "";
     return p.enabled ? h("span", null, "On") : h(CopyCommand, { command: "hermes " + profile + "plugins enable " + RgPlugin, note: "then restart the gateway" });
   }
-  function flip(on) {
-    setBusy(true);
-    Promise.resolve(on ? sdkApi.enableAgentPlugin(RgPlugin) : sdkApi.disableAgentPlugin(RgPlugin)).then(function (res) {
-      setBusy(false);
-      setNote(res && res.restart_required ? "Restart the gateway, so the change takes effect." : null);
-      notify(on ? "rtk's Hermes plugin is on" : "rtk's Hermes plugin is off");
-      props.onDone();
-    }, function (e) {
-      setBusy(false);
-      notify(problem(e), "error");
-    });
-  }
   return h("span", { className: "poly-inline" },
-    h(Switch, { on: !!p.enabled, disabled: busy, label: "Rewrite this profile's commands with rtk", onChange: flip }),
     h("span", null, p.enabled ? "On" : "Off"),
+    h(RgAction, { key: turn, id: turn, args: { part: "rtk" }, label: p.enabled ? "Turn off rtk's Hermes plugin" : "Turn on rtk's Hermes plugin",
+      variant: p.enabled ? "ghost" : "outline", byId: props.byId, acts: props.acts,
+      onDone: function (res, err) { setNote(err ? null : (res && res.message) || null); props.onDone(); } }),
     note ? h("span", { className: "poly-muted", role: "status" }, note) : null);
 }
 
@@ -7811,8 +7801,8 @@ function PmQuery(days, f, skill) {
 function PmNames(v) { return PmList(v).filter(function (n) { return typeof n === "string" && n; }); }
 function PmWord(code) { return String(code || "unknown").replace(/_/g, " "); }
 
-/** The models that answered a turn: Polymetis logs up to 3, the first and those the router fell back to. A running
-    turn has none yet; a finished one without any names the model it asked for. */
+/** The models that answered a turn, up to 3: the router's requests of it where the routing log has them, else
+    Polymetis's log. A running turn has none yet; a finished one without any names the model it asked for. */
 function PmAnswered(r) {
   const names = PmNames(r.answered_by);
   return names.length ? names.join(", ") : r.live ? null : r.model || null;
@@ -7941,7 +7931,7 @@ function PmDecisions(props) {
               h("td", null, PmNames(r.used_skills).join(", ") || "none"),
               h("td", { className: "poly-mono" }, PmAnswered(r) || (r.live ? "not yet" : "unknown")),
               h("td", null, r.live ? h("span", { className: "poly-pm-running" }, h(StatusDot, { state: "ok" }), (r.route && PM_PHASE[r.route.phase]) || "running") : PmWord(r.outcome))),
-            on ? h("tr", { className: "poly-row-map poly-pm-detail-row" }, h("td", { colSpan: 7, id: id }, h(PmDecisionDetail, { row: r, openRow: props.openRow }))) : null);
+            on ? h("tr", { className: "poly-row-map poly-pm-detail-row" }, h("td", { colSpan: 7, id: id }, h(PmDecisionDetail, { row: r, openRow: props.openRow, state: s }))) : null);
         })),
       h("div", { className: "poly-more poly-pm-more" },
         h("span", { className: "poly-muted", role: "status" }, "Showing " + PmNum(shown.rows.length, 0) + " of " + PmCount(shown.total, "decision") +
@@ -7988,12 +7978,17 @@ function PmDecisionDetail(props) {
       ["Settings then", "apply " + (PmNames(r.apply).join(" and ") || "nothing (Watch)") + (r.min_score != null ? ", min_score " + PmNum(r.min_score) : "") +
         (r.max_tips != null ? ", max_tips " + PmNum(r.max_tips, 0) : "") + (pins.length ? ", pins " + pins.join(", ") : "")],
     ] }),
-    h(Section, { title: "Requests in the routing log" }, h(PmRequests, { row: r, openRow: props.openRow })));
+    h(Section, { title: "Requests in the routing log" }, h(PmRequests, { row: r, openRow: props.openRow, state: props.state })));
 }
 
 function PmRequests(props) {
   const reqs = props.row.requests;
-  if (reqs == null) return h("p", { className: "poly-muted" }, "This Polymetis writes no turn id, so its turns cannot be matched to the routing log. Update it: hermes plugins update polymetis");
+  if (reqs == null) {
+    const f = (props.state && props.state.features) || {};
+    return h("p", { className: "poly-muted" }, f.turn_id
+      ? "This turn was logged before Polymetis wrote turn ids, so it cannot be matched to the routing log."
+      : "This Polymetis writes no turn id, so its turns cannot be matched to the routing log. Update it: " + PmUpdate(props.state));
+  }
   if (!reqs.length) {
     return h("p", { className: "poly-muted" }, props.row.live ? "No request of this turn in the routing log yet."
       : "No request of this turn is in the routing log: it went to a model without the Polytropos router, or before the router logged turns.");
@@ -9183,7 +9178,7 @@ function PmTry(props) {
   return h(Card, { title: "Try a message", className: "poly-pm-try" },
     h("p", { className: "poly-muted" }, "Polymetis ranks the skills for a message as it would at a turn: the scores, the level a new session would get, and the tip. " +
       "The message goes to this dashboard's server only, which ranks it with Polymetis's code and keeps nothing; no model sees it."),
-    !can ? h(EmptyState, null, "Polytropos cannot read Polymetis's code in this profile, so it cannot rank a message. Reinstall it: hermes plugins update polymetis") : h(React.Fragment, null,
+    !can ? h(EmptyState, null, "Polytropos cannot read Polymetis's code in this profile, so it cannot rank a message. Reinstall it: " + PmUpdate(s)) : h(React.Fragment, null,
       h("div", { className: "poly-form" },
         h(Field, { id: "poly-pm-try-text", label: "Message", help: "As a user would write it, up to 4000 characters." },
           h("textarea", { id: "poly-pm-try-text", className: "poly-input poly-pm-textarea", rows: 3, maxLength: 4000, value: text,
@@ -9288,7 +9283,7 @@ function PmReport(props) {
     : h(React.Fragment, null,
       rep.error ? h(Problem, { text: "Could not read the report again (" + rep.error + "). This shows the last answer." }) : null,
       d.source === "polytropos" ? h("p", { className: "poly-notes poly-notes-calm" }, "This Polymetis has no report of its own, so Polytropos counted these numbers from its log by the same rules. " +
-        "A newer Polymetis adds the comparison of the experiment and its proposal: hermes plugins update polymetis") : null,
+        "A newer Polymetis adds the comparison of the experiment and its proposal: " + PmUpdate(props.state)) : null,
       h("div", { className: "poly-stats" },
         h(Stat, { value: sm.sessions, label: "chats" }), h(Stat, { value: sm.turns, label: "turns" }),
         h(Stat, { value: tips.sent, label: "turns with a tip sent" }), h(Stat, { value: loaded.turns, label: "turns that loaded a skill" })),
@@ -9806,7 +9801,7 @@ function RgSavingsCard(props) {
   const unknown = ((tok.local && tok.local.unknown) || 0) + ((tok.cloud && tok.cloud.unknown) || 0);
   const log = props.graphs && props.graphs.log && props.graphs.log.on ? props.graphs.log : null;
   const queries = log ? (props.graphs.projects || []).reduce(function (a, p) { return a + ((p.usage && p.usage.queries) || 0); }, 0) : 0;
-  return h(Card, { title: "Tokens", label: "Tokens", extra: h(ViewLink, { view: "savers" }, "Token savers ", h(Icon, { name: "arrow" })) },
+  return h(Card, { title: "Polytropos tokens", label: "Polytropos tokens", extra: h(ViewLink, { view: "savers" }, "Token savers ", h(Icon, { name: "arrow" })) },
     h("p", { className: "poly-muted" }, "Tokens, not money, in the last " + plural(props.days, "day") + "."),
     h("div", { className: "poly-stats" },
       rtk ? h(Stat, { value: rtk.period.saved, label: "estimated tokens rtk cut from command output, " + (rtk.scope === "profile" ? "this profile" : "all agents on this machine") }) : null,

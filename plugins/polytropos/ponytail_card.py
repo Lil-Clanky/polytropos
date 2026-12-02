@@ -68,14 +68,16 @@ def _env_text(raw: str) -> str:
 
 def env_override(hermes_home: Path, environ=os.environ) -> dict | None:
     """PONYTAIL_DEFAULT_MODE where this profile's chats see it: the profile's .env, which Hermes loads for the gateway,
-    or the environment this process runs in. A valid value wins over config.json; an invalid one counts for nothing."""
+    or, for the profile this process runs for, the environment it runs in. A valid value wins over config.json; an
+    invalid one counts for nothing."""
     try:
         raw = filechanges.read(Path(hermes_home) / ".env", ENV)
     except (OSError, ValueError):
         raw = None
     if isinstance(raw, str) and (mode := _norm(_env_text(raw))):
         return {"mode": mode, "where": "the profile's .env"}
-    if mode := _norm(environ.get(ENV)):
+    # one dashboard serves every profile, and its environment is the one of the profile it started in
+    if _same(hermes_home, _process_home()) and (mode := _norm(environ.get(ENV))):
         return {"mode": mode, "where": "the environment Hermes runs in"}
     return None
 
@@ -201,8 +203,8 @@ def install(hermes_home: Path, lock: dict | None = None) -> dict:
 
 
 def local(hermes_home: Path) -> dict:
-    """[49] The router's ponytail_local setting, and the turns today whose request to a local model went without
-    ponytail's rules."""
+    """[49] The router's ponytail_local setting, and the requests to a local model today that went without ponytail's
+    rules: a turn with tool calls makes several."""
     from . import tally
     home = Path(hermes_home)
     installed = board._plugin_folder(home, "polytropos-router") is not None

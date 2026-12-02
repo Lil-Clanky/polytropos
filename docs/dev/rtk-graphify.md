@@ -52,6 +52,8 @@ Tests: `tests/test_p2_rtk_graphify_*.py` and `tests/smoke/rtk-graphify.js`.
   `idle` (no command to rewrite), `unknown` (no rtk, tracking off, no `state.db`, or fewer than 3), `off` (the plugin
   is not installed or not enabled in this profile). The check reads the agent's terminal calls from the profile's
   `state.db` (read-only), asks `rtk rewrite <command>` for at most 20 distinct commands, and is cached for 5 minutes.
+  A command that holds a key-like value (`freellmapi_service.mask` changes it) is not asked of rtk, so it never
+  reaches a process's command line, and counts as one rtk does not rewrite.
   A `stopped` text ends with its likely cause: no rtk on the gateway's PATH, or the plugin's 5 s limit for `rtk
   rewrite` (`RTK_HERMES_TIMEOUT`). Without the ledger another agent's records count too, so a stop can hide behind
   them; a `stopped` is never wrong that way. With the ledger on, the machine's file counts as well until the gateway
@@ -177,11 +179,16 @@ blank line stays, at the end the gap goes too, so an untouched file comes back a
 never written empty. A section that lost its end mark is left alone and the user is told. `graphify.hint.off` undoes
 its record, or takes out a section that has none. `filechanges.fill(path, values)` sets the keys a file lacks, without
 a record. graphify's hooks are graphify's own: its uninstall keeps the user's hook lines and removes the merge driver it
-registered.
+registered. `graphify.hook.on` records `{"ran": ["graphify", "hook", "install"], "added": <the repository's top>}` in
+the profile's `integrations` when the hook was not on before, and `graphify.hook.off` drops it. `hermes polytropos
+uninstall` undoes that record with `graphify hook uninstall` in the repository, before it removes graphify; without
+graphify it names the repository, and it never deletes the folder.
 
-Hermes's own switch turns rtk's Hermes plugin on and off: the view calls `SDK.api.enableAgentPlugin("rtk-rewrite")` or
-`disableAgentPlugin`, and shows the command `hermes -p <profile> plugins enable rtk-rewrite` on a Hermes whose SDK
-lacks them.
+The view turns rtk's Hermes plugin on and off with the Parts actions `parts.enable` and `parts.disable`
+(`{"part": "rtk"}`, actions_parts.py). They run Hermes's own switch on the server, for the request's profile. The view
+does not call `SDK.api.enableAgentPlugin`: that route runs in `_config_profile_scope(None)` and writes the profile the
+dashboard was started with, whichever profile the page shows. Without the action (a Hermes before 0.23.2, or no entry
+in GET /actions), the view shows `hermes -p <profile> plugins enable rtk-rewrite`.
 
 ## Doctor
 
@@ -196,7 +203,7 @@ lacks them.
 
 ## The tokens card
 
-On Hermes's Analytics page, under the routing card: rtk's estimate and the share of output it cut, the tokens of the
+On Hermes's Analytics page, under the routing card, titled Polytropos tokens: rtk's estimate and the share of output it cut, the tokens of the
 router's requests on this machine and to cloud models (`GET /tally`), and, with the query log on, how many queries
 graphify answered from code graphs in 30 days. Tokens, never money, and none of them called saved but rtk's.
 

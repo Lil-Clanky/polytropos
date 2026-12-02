@@ -34,6 +34,7 @@ PROJECT = Pattern(r"[0-9a-f]{12}", "a project id from GET /graphify")
 COMMAND = Pattern(r"[A-Za-z0-9_.+/-]{1,40}(?: [A-Za-z0-9_.+/=:-]{1,40}){0,3}",
                   "a command or its first words, such as git log")
 RESTART = "Restart the gateway, so the agent's terminal gets the change."
+HOOK_RAN = ["graphify", "hook", "install"]  # the integration record of Keep fresh on commit; cli.py undoes it
 
 
 def _home() -> Path:
@@ -285,14 +286,33 @@ def _git_root(job, args) -> Path:
                         "model, and registers a merge driver for graph.json in .git/config and .gitattributes. Your own "
                         "hook lines stay. Turning it off takes all of that out again.")
 def _hook_on(args, job):
-    _graphify(job, _git_root(job, args), "hook", "install")
+    root = _git_root(job, args)
+    git = graphify_panel._git(root)
+    had = graphify_panel._hook_on(git)
+    _graphify(job, root, "hook", "install")
+    if had is not True:  # recorded, so uninstall takes the hooks out; a hook the user had before stays theirs
+        item = {"ran": HOOK_RAN, "added": str(git["top"])}
+
+        def add(st):
+            items = st.profiles.setdefault(str(job.home), {}).setdefault("integrations", [])
+            if item not in items:
+                items.append(item)
+        _record(add)
     return {"hook": True}
 
 
 @actions.action("graphify.hook.off", "Stop rebuilding on commit", "graphify", available=_needs("graphify"),
                 args={"project": PROJECT})
 def _hook_off(args, job):
-    _graphify(job, _git_root(job, args), "hook", "uninstall")
+    root = _git_root(job, args)
+    _graphify(job, root, "hook", "uninstall")
+    item = {"ran": HOOK_RAN, "added": str(graphify_panel._git(root).get("top"))}
+
+    def drop(st):
+        items = st.profiles.get(str(job.home), {}).get("integrations", [])
+        if item in items:
+            items.remove(item)
+    _record(drop)
     return {"hook": False}
 
 

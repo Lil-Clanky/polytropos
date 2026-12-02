@@ -310,6 +310,26 @@ def test_build_and_hooks_run_graphify_without_keys(home, project, monkeypatch):
         actions.REGISTRY["graphify.hook.off"].run({"project": project.id}, job)
 
 
+def test_keep_fresh_on_commit_is_recorded_for_uninstall(home, project, monkeypatch):
+    FakeChild.seen, FakeChild.code = [], 0
+    monkeypatch.setattr(rg.subprocess, "Popen", FakeChild)
+    job = SimpleNamespace(home=home, say=lambda line: None)
+    hook = project.root / ".git" / "hooks" / "post-commit"
+    monkeypatch.setattr(graphify_panel, "_git", lambda root: {"top": project.root, "head": None, "hook": hook})
+
+    def integrations():
+        return st.load_state().profiles.get(str(home), {}).get("integrations", [])
+    actions.REGISTRY["graphify.hook.on"].run({"project": project.id}, job)
+    actions.REGISTRY["graphify.hook.on"].run({"project": project.id}, job)
+    assert integrations() == [{"ran": ["graphify", "hook", "install"], "added": str(project.root)}]  # once
+    actions.REGISTRY["graphify.hook.off"].run({"project": project.id}, job)
+    assert integrations() == []
+    hook.parent.mkdir(parents=True)
+    hook.write_text(graphify_panel.HOOK_MARK + "\n", encoding="utf-8")  # on before: the user's, uninstall leaves it
+    actions.REGISTRY["graphify.hook.on"].run({"project": project.id}, job)
+    assert integrations() == []
+
+
 def test_the_query_log_switch(home):
     run("graphify.log.on")
     assert graphify_panel.log_on(home) and graphify_panel.log_path(home).parent.is_dir()
@@ -345,13 +365,14 @@ def test_the_routes(tmp_home, monkeypatch):
     app.include_router(api.router, prefix="/api/plugins/polytropos")
     client = TestClient(app)
     base = "/api/plugins/polytropos"
-    for bad in ("0", "401", "x", "-1"):
+    for bad in ("0", "401", "x", "-1", "%C2%B2"):  # the last is "²": a digit to str.isdigit, not to int()
         r = client.get(f"{base}/rtk?days={bad}")
         assert r.status_code == 422 and r.json() == {"error": "days must be a whole number from 1 to 400"}
     view = client.get(f"{base}/rtk?days=7").json()
     assert view["installed"] is False and view["period"]["days"] == 7 and view["scope"] == "machine"
-    for bad in ("0", "x"):
-        assert client.get(f"{base}/rtk/projects?days={bad}").status_code == 422
+    for bad in ("0", "x", "%C2%B2"):
+        r = client.get(f"{base}/rtk/projects?days={bad}")
+        assert r.status_code == 422 and r.json() == {"error": "days must be a whole number from 1 to 400"}
     assert client.get(f"{base}/rtk/projects?days=7").json()["projects"] == []
     assert client.get(f"{base}/graphify").json()["projects"] == []
     for route in ("graph", "report", "explain"):

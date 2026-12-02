@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from polytropos import actions, filechanges, ponytail, state
+from polytropos import actions, filechanges, ponytail, ponytail_card, state
 from polytropos.state import load_state
 
 
@@ -19,7 +19,7 @@ def home(tmp_home, monkeypatch):
 
 
 def config(tmp_home):
-    return tmp_home / ".config" / "ponytail" / "config.json"
+    return ponytail_card.config_path()  # where the switch writes on this platform, under tmp_home
 
 
 def entry(home):

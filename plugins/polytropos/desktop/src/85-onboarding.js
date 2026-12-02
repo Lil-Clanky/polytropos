@@ -122,7 +122,7 @@ function OnbBanner() {
                     onClick: quiet }, saving ? "Saving..." : "Don't remind me"));
 }
 
-POLY.composer.push({ id: "onboarding", area: "composer.top", render: () => h(OnbBanner) });
+POLY.composer.push({ id: "onboarding", area: "composer.top", order: 0, render: () => h(OnbBanner) });
 
 /** The welcome above the page's tabs while this profile's welcome is not answered: the web dashboard's lines, Set up,
     which opens Setup, and Later. They save what the web dashboard's welcome saves, so whichever place answers first,
