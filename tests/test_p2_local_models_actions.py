@@ -113,7 +113,15 @@ def test_add_ollama_says_how_to_start_or_install_ollama(hermes, monkeypatch):
         alm.add_ollama({}, Job(hermes))
 
 
+def test_add_local_writes_the_port_freellmapi_uses_now(hermes, monkeypatch):
+    """The router module took FreeLLMAPI's port when it was imported; the desktop app may have moved since."""
+    monkeypatch.setattr(board.paths, "freellmapi_port", lambda: 31416)
+    alm.add_ollama({"model": "none"}, Job(hermes))
+    assert router_section(hermes)["upstreams"]["freellmapi"]["base_url"] == "http://127.0.0.1:31416/v1"
+
+
 def test_add_llamacpp_uses_hermes_server_and_writes_no_key(hermes, monkeypatch):
+    monkeypatch.setattr(board.paths, "freellmapi_port", lambda: 31416)
     server = {"url": "http://127.0.0.1:18434", "answers": True,
               "models": [{"id": "qwen3-4b", "state": "loaded", "window": 16384}]}
     monkeypatch.setattr(lm, "hermes_server", lambda: server)
@@ -121,6 +129,7 @@ def test_add_llamacpp_uses_hermes_server_and_writes_no_key(hermes, monkeypatch):
     assert (result["upstream"], result["slot"], result["window"]) == ("llamacpp", "llamacpp/qwen3-4b", 16384)
     up = router_section(hermes)["upstreams"]["llamacpp"]
     assert up == {"base_url": "http://127.0.0.1:18434/v1", "local": True, "runtime": "llamacpp", "context_window": 16384}
+    assert router_section(hermes)["upstreams"]["freellmapi"]["base_url"] == "http://127.0.0.1:31416/v1"
     monkeypatch.setattr(lm, "hermes_server", lambda: None)
     with pytest.raises(JobError, match="not running"):
         alm.add_llamacpp({}, Job(hermes))
@@ -313,7 +322,8 @@ def api(tmp_home, monkeypatch):
 def test_routes_answer_from_the_boards_and_check_the_model_name(api, monkeypatch):
     lmod = api.api.localmodels
     monkeypatch.setattr(lmod, "local_board", lambda cfg, config: {"runtimes": [], "models": [], "problems": []})
-    monkeypatch.setattr(lmod, "cloud_board", lambda cfg, key, everything, get: {"available": True, "all": everything})
+    monkeypatch.setattr(lmod, "cloud_board",
+                        lambda cfg, key, everything, get, root: {"available": True, "all": everything})
     monkeypatch.setattr(lmod, "machine", lambda home: {"platform": "linux", "home": str(home)})
     monkeypatch.setattr(lmod, "download_advice", lambda home, model, root, window: {"model": model, "window": window})
     assert api.client.get("/api/local-models").json() == {"runtimes": [], "models": [], "problems": []}

@@ -537,3 +537,11 @@ def test_linux_sleep_check(tmp_path):
     assert logind.status == "warn" and logind.fix == sleepcheck.MASK
     assert sleepcheck.check(ctx_for(tmp_path, "linux", {"busctl": 's "ignore"\n'})[0])[0].status == "ok"
     assert sleepcheck.check(ctx_for(tmp_path, "darwin", {})[0]) == []
+
+
+def test_cloud_board_asks_freellmapi_at_the_root_it_is_given():
+    """The dashboard passes the port FreeLLMAPI uses now; the router default keeps the port of its import."""
+    seen = []
+    lm.cloud_board(router(), "k", get=lambda url, key, timeout: (seen.append(url), (None, None))[1], results=dict,
+                   root="http://127.0.0.1:31415")
+    assert seen == ["http://127.0.0.1:31415/v1/models"]

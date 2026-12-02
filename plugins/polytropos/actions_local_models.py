@@ -101,7 +101,7 @@ def add_ollama(args: dict, job) -> dict:
     try:
         section = lm.plan(raw, name=name, entry={"base_url": f"{root}/v1", "local": True, "runtime": "ollama",
                                                  "context_window": window}, slot=slot,
-                          freellmapi=board.freellmapi_url(cfg))
+                          freellmapi=board.freellmapi_base(job.home))
     except lm.Refused as refused:
         raise JobError(str(refused)) from None
     changed = _save(job, section, f"The router uses the Ollama at {root} as {name}, with a {window:,}-token "
@@ -142,7 +142,7 @@ def add_llamacpp(args: dict, job) -> dict:
     try:
         section = lm.plan(raw, name=name, entry={"base_url": f"{found['url']}/v1", "local": True,
                                                  "runtime": "llamacpp", "context_window": window}, slot=slot,
-                          freellmapi=board.freellmapi_url(cfg))
+                          freellmapi=board.freellmapi_base(job.home))
     except lm.Refused as refused:
         raise JobError(str(refused)) from None
     changed = _save(job, section, f"The router uses Hermes's local model server as {name}, with a {window:,}-token "

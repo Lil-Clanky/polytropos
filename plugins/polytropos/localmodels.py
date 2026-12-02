@@ -403,10 +403,11 @@ def _kind(model_id: str, name: str) -> str:
 
 
 def cloud_board(cfg: Any, key: str | None, *, everything: bool = False, get: board.Get = board.http_get,
-                results: Callable[[], dict] = canary.load_local_results) -> dict:
+                results: Callable[[], dict] = canary.load_local_results, root: str | None = None) -> dict:
     """FreeLLMAPI's catalog with its details: name, window, owner, tool support and readiness, and the routes each
-    model is in. Without everything: the models a request can use now, and those a route holds anyway."""
-    status, body = get(f"{board.freellmapi_url(cfg)}/v1/models", key, 3.0)
+    model is in. Without everything: the models a request can use now, and those a route holds anyway. root is
+    FreeLLMAPI's root as board.freellmapi_base reads it now; cfg's default upstream keeps the port of its import."""
+    status, body = get(f"{root or board.freellmapi_url(cfg)}/v1/models", key, 3.0)
     if status != 200 or not isinstance(body, dict):
         return {"available": False, "reason": board._reason(status, key), "models": [], "counts": {}, "total": 0}
     places, tested, rows = board._routes_of(cfg), results(), []

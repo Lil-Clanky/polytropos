@@ -663,7 +663,8 @@ def cloud_models_view(all: bool = Query(False)):
     """FreeLLMAPI's catalog with its details. Without all: the models a request can use now, and those a route holds."""
     home = _home()
     return localmodels.cached(home, ("lm-cloud", str(home), all), lambda: localmodels.cloud_board(
-        board.router_config(home), _key(), everything=all, get=fl.models_get(str(home))), ttl=30.0)
+        board.router_config(home), _key(), everything=all, get=fl.models_get(str(home)), root=_fl_base(home)),
+        ttl=30.0)
 
 
 @router.get("/machine")

@@ -83,7 +83,8 @@ change that leaves `config.yaml` as it was, such as a download or a delete.
 does not list them. `status` is `disabled` for a model FreeLLMAPI turned off (its `unavailable_reason`; its
 `execution_status` says `needsKey` then too), else FreeLLMAPI's `execution_status`, else its `unavailable_reason`. `small` is a window
 under 64,000 tokens. `counts` counts the models only, by status, over the whole catalog; `total` counts every row.
-Without `all=true`, `models` holds the ready rows and those a route holds.
+Without `all=true`, `models` holds the ready rows and those a route holds. The catalog comes from FreeLLMAPI at the port
+it uses now (`board.freellmapi_base`), not the router default's port from when the dashboard imported it.
 
 ### GET /machine
 
@@ -128,8 +129,9 @@ match, a number must be one of its list.
 The page never sends `force`: a model that will not fit gets the command to run instead. It sends `window` with
 `ollama.pull`, the one the fit was checked at. Writing the router section
 goes through the router's own `parse_config` first, under Hermes's config lock, and is recorded in `state.json` like
-setup's changes. A section without `upstreams` gets FreeLLMAPI's upstream, routes and classifier written out, since
-an `upstreams` section replaces the router's defaults.
+setup's changes. A section without `upstreams` gets FreeLLMAPI's upstream, at the port FreeLLMAPI uses now
+(`board.freellmapi_base`), routes and classifier written out, since an `upstreams` section replaces the router's
+defaults.
 
 ## Hermes's llama.cpp key
 
