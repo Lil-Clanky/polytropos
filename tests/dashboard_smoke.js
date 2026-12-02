@@ -361,17 +361,26 @@ function sdkToast(React) {
 }
 
 /** Load the bundle as Hermes would. options: components (the SDK's, else none), sdkVersion, broken (SDK component
-    names that throw), url, basePath, asideWidth, navigation (the browser has the Navigation API), fixtures (options
+    names that throw), url, basePath, asideWidth, footer ({ width, siblings }: the sidebar footer's width and the widths
+    of the switchers beside the slot), navigation (the browser has the Navigation API), fixtures (options
     of fixtures()) and routes (answers to replace: "pending" never answers, a number fails with that status). */
 function load(options) {
   const opts = Object.assign({ components: true, sdkVersion: "1.1.0", broken: [], url: "/polytropos", basePath: "", asideWidth: 256 }, options);
   const env = { calls: [], listeners: {}, registered: { name: null, page: null, slots: {} }, reloads: 0, asideWidth: opts.asideWidth, basePath: opts.basePath };
   const mini = miniReact(function (tag) {
     const aside = { tagName: "ASIDE", getBoundingClientRect: function () { return { top: 0, left: 0, width: env.asideWidth, height: 800 }; } };
-    return { tagName: String(tag).toUpperCase(), offsetHeight: 20, parentElement: aside,
+    const d = { tagName: String(tag).toUpperCase(), offsetHeight: 20, parentElement: aside,
       style: { setProperty: function () {} }, classList: { add: function () {}, remove: function () {} },
       closest: function (selector) { return selector === "aside" ? aside : null; },
       getBoundingClientRect: function () { return { top: 0, left: 0, width: 200, height: 20 }; }, focus: function () {} };
+    if (opts.footer) {  // Hermes's sidebar footer: a row of the element and the switchers beside it, 12 px padding, 8 px gaps
+      const foot = { clientWidth: opts.footer.width, computed: { paddingLeft: "12px", paddingRight: "12px" } };
+      d.parentElement = { parentElement: foot, computed: { columnGap: "8px" }, children: [d].concat(opts.footer.siblings.map(function (w) {
+        return { getBoundingClientRect: function () { return { width: w }; } };
+      })) };
+      d.querySelector = function (s) { return s === ".poly-header-name" ? { scrollWidth: 57, clientWidth: 40 } : null; };  // a name cut by 17 px
+    }
+    return d;
   });
   const React = mini.React;
   const routes = Object.assign(fixtures(opts.fixtures), opts.routes || {});
@@ -413,6 +422,7 @@ function load(options) {
     document: { hidden: false, documentElement: { lang: "en" }, addEventListener: function () {}, removeEventListener: function () {},
       createRange: function () { return { selectNodeContents: function () {} }; } },
     getSelection: function () { return { removeAllRanges: function () {}, addRange: function () {} }; },
+    getComputedStyle: function (n) { return n.computed || {}; },
     CSS: { registerProperty: function () {} },
     ResizeObserver: class { constructor(cb) { this.cb = cb; } observe() { this.cb([]); } disconnect() {} },
     PopStateEvent: class { constructor(type, init) { this.type = type; this.state = init && init.state; } },
@@ -649,6 +659,11 @@ async function withComponents() {
   clean(narrow, tree, label + " collapsed sidebar");
   const dot = findOne(tree, hasClass("poly-header-pill"), "the header pill");
   assert(hasClass("poly-header-compact")(dot) && textOf(dot) === "", "a collapsed sidebar shows only the dot, named by its label");
+  for (const [width, compact] of [[216, true], [600, false]]) {  // the name needs 217 px; the switchers and gaps take 170
+    const foot = load({ footer: { width: width, siblings: [70, 60] } }), r = foot.root();
+    const pill = findOne(await r.settle([foot.h(foot.registered.slots["header-right"])]), hasClass("poly-header-pill"), "the header pill");
+    assert.strictEqual(hasClass("poly-header-compact")(pill), compact, "a sidebar footer " + width + " px wide: " + (compact ? "only the dot, where the name would be cut" : "the name"));
+  }
   ok(label + ": slots, the period switch, the header in a collapsed sidebar");
 }
 
