@@ -73,14 +73,20 @@ function OnbStep(props) {
       s.items ? h("ul", { className: "poly-onb-items" }, s.items.map(function (item) { return h(OnbItem, { key: item.id, item: item, ctx: ctx }); })) : null,
       s.providers ? h(OnbProviders, { providers: s.providers }) : null,
       s.id === "done" ? h(OnbFinish, { step: s, ctx: ctx }) : h(OnbDo, { step: s, ctx: ctx, onRestart: function () { setRestart(true); } }),
-      restart ? h(OnbRestart) : null,
+      restart ? h(OnbRestart, { onDone: ctx.recheck }) : null,
       h(OnbMarks, { step: s, ctx: ctx })));
 }
 
+/** Whether this tab has a view: another package's views come with that package. */
+function OnbHasView(id) { return POLY.views.some(function (v) { return v.id === id; }); }
+
 /** What completes a step: its actions as buttons when GET /actions lists them as able to run here, else the command
-    to copy. While GET /actions loads the buttons stay off; after an action's job ends the checklist checks again. */
+    to copy, which also shows once one of them failed. A step without actions whose link is a view of this tab is
+    completed there, so its command shows only while the tab lacks that view. While GET /actions loads the buttons
+    stay off; after an action's job ends the checklist checks again. */
 function OnbDo(props) {
   const s = props.step, ctx = props.ctx;
+  const [failed, setFailed] = useState(false);  // the last run of one of its actions failed: the manual way shows too
   if (s.state === "skipped" || s.state === "na") return null;
   const wanted = s.actions || [];
   const loading = !ctx.actions.data && !ctx.actions.error;
@@ -88,15 +94,23 @@ function OnbDo(props) {
   const out = (loading ? wanted : runnable).map(function (a) {
     return h(ActionButton, { key: a.id, action: ctx.byId[a.id], label: a.label, variant: s.state === "ok" ? "outline" : "primary",
       why: loading ? noEntry(ctx.actions) : null,
-      onDone: function (result, error) { if (!error && a.restart && props.onRestart) props.onRestart(); ctx.recheck(); } });
+      onDone: function (result, error) {
+        setFailed(!!error);
+        if (!error && a.restart && props.onRestart) props.onRestart();
+        ctx.recheck();
+      } });
   });
-  if (!loading && !runnable.length) {  // the manual way
+  const manual = !loading && !runnable.length;
+  if (manual) {
     wanted.forEach(function (a) {
       const e = ctx.byId[a.id];
       if (e) out.push(h("p", { key: "why-" + a.id, className: "poly-onb-why" }, a.label + " cannot run here: " + (e.why || "this server does not allow it now.")));
     });
     if (wanted.length && ctx.actions.error && !ctx.actions.missing) out.push(h("p", { key: "why", className: "poly-onb-why" }, noEntry(ctx.actions)));
-    if (s.command) out.push(h(CopyCommand, { key: "command", command: s.command, note: s.command_note }));
+  }
+  const inView = !wanted.length && !!s.link && !!s.link.view && OnbHasView(s.link.view);
+  if (s.command && !inView && (manual || failed)) {
+    out.push(h(CopyCommand, { key: "command", command: s.command, note: failed && !manual ? (s.command_note ? "or by hand, " + s.command_note : "or by hand") : s.command_note }));
   }
   if (s.link) out.push(h(OnbLink, { key: "link", link: s.link }));
   return out.length ? h("div", { className: "poly-onb-do" }, out) : null;
@@ -105,7 +119,7 @@ function OnbDo(props) {
 /** A step's link: a view of the tab when this tab has it, else the page it names (FreeLLMAPI's own dashboard). */
 function OnbLink(props) {
   const l = props.link;
-  if (l.view && POLY.views.some(function (v) { return v.id === l.view; })) {
+  if (l.view && OnbHasView(l.view)) {
     return h("p", { className: "poly-onb-link" }, h(ViewLink, { view: l.view }, l.label, " ", h(Icon, { name: "arrow" })));
   }
   if (!l.href || !/^https?:\/\//.test(l.href)) return null;
@@ -115,9 +129,50 @@ function OnbLink(props) {
     l.loopback_only ? h("span", { className: "poly-muted poly-onb-link-note" }, " It opens only in a browser on the machine that runs FreeLLMAPI.") : null);
 }
 
-function OnbRestart() {
-  return h("div", { className: "poly-onb-restart", role: "status" },
-    h("span", null, "Restart the gateway to load the change:"), h(CopyCommand, { command: "hermes gateway restart" }));
+/** After an action whose change the gateway loads when it starts: Restart gateway through Hermes's own API, after a
+    question (it stops the chats that are running), followed the way Hermes's pages follow it, then the checklist
+    checks again. On a Hermes whose SDK lacks that API, the command. */
+function OnbRestart(props) {
+  const hermes = SDK.api;  // Hermes's API client: its restart is this profile's gateway
+  const [run, setRun] = useState({ phase: "idle", asking: false, error: null });
+  const alive = useRef(true), timer = useRef(null), polls = useRef(0);
+  useEffect(function () { alive.current = true; return function () { alive.current = false; clearTimeout(timer.current); }; }, []);
+  const said = h("span", null, "The gateway loads the change when it starts again.");
+  if (!hermes || typeof hermes.restartGateway !== "function") {
+    return h("div", { className: "poly-onb-restart", role: "status" }, said,
+      h(CopyCommand, { command: "hermes gateway restart", note: "where the gateway runs; it stops the chats that are running" }));
+  }
+  function finish(error) {
+    if (!alive.current) return;
+    setRun({ phase: error ? "failed" : "done", asking: false, error: error });
+    notify(error ? "The gateway did not restart" : "Gateway restarted", error ? "error" : "success");
+    if (props.onDone) props.onDone();
+  }
+  function follow() {  // Hermes's own pages ask for the action's state every 1.5 s until it ends
+    if (typeof hermes.getActionStatus !== "function") { finish(null); return; }
+    if (++polls.current > 80) { finish("Hermes did not say whether the gateway restarted. Its System page shows the gateway's state."); return; }
+    hermes.getActionStatus("gateway-restart", 5).then(function (s) {
+      if (!alive.current) return;
+      if (s && s.running) { timer.current = setTimeout(follow, 1500); return; }
+      const code = s ? s.exit_code : null;
+      finish(code == null || code === 0 ? null : "The restart ended with exit code " + code + ".");
+    }, function () { if (alive.current) timer.current = setTimeout(follow, 1500); });
+  }
+  function start() {
+    polls.current = 0;
+    setRun({ phase: "busy", asking: false, error: null });
+    Promise.resolve().then(function () { return hermes.restartGateway(); }).then(follow, function (e) { finish(problem(e)); });
+  }
+  const busy = run.phase === "busy";
+  return h("div", { className: "poly-onb-restart" }, said,
+    h("div", { className: "poly-action" },
+      h(Button, { disabled: busy, "aria-busy": busy, onClick: function () { if (!busy) setRun({ phase: run.phase, asking: true, error: run.error }); } },
+        busy ? h("span", { className: "poly-spinner", "aria-hidden": "true" }) : null, busy ? "Restarting the gateway…" : "Restart gateway"),
+      run.phase === "done" ? h("span", { className: "poly-action-done", role: "status" }, "Restarted") : null,
+      run.error ? h("p", { className: "poly-action-error", role: "alert" }, run.error) : null),
+    h(ConfirmDialog, { open: run.asking, title: "Restart the gateway?", destructive: true, confirmLabel: "Restart gateway", cancelLabel: "Cancel",
+      description: "The gateway stops and starts again, so it loads the change. Chats that are running stop, and connected channels reconnect afterwards.",
+      onConfirm: start, onCancel: function () { setRun({ phase: run.phase, asking: false, error: run.error }); } }));
 }
 
 /** One of the token savers, with its own state and action. */
@@ -129,9 +184,41 @@ function OnbItem(props) {
     h("div", { className: "poly-onb-item-head" },
       h("strong", null, it.title), h(Badge, { tone: OnbTone[it.state] || "plain" }, OnbWord[it.state] || it.state)),
     it.detail ? h("p", { className: "poly-onb-detail" }, it.detail) : null,
+    it.id === "rtk" && it.state === "ok" ? h(OnbRtkSaved) : null,
+    it.id === "graphify" && it.state === "ok" ? h(OnbGraphs) : null,
     it.levels ? h(OnbLevel, { item: it, ctx: ctx, onRestart: restarted }) : null,
     h(OnbDo, { step: it, ctx: ctx, onRestart: restarted }),
-    restart ? h(OnbRestart) : null);
+    restart ? h(OnbRestart, { onDone: ctx.recheck }) : null);
+}
+
+// rtk's savings and graphify's projects come from the routes of the Token savers view (p2-rtk-graphify): nothing shows
+// while this server lacks them, and a failure says so in a line.
+
+function OnbNoRead(props) {
+  return props.poll.error && !props.poll.missing ? h("p", { className: "poly-muted poly-onb-saved" }, props.what + ": " + props.poll.error) : null;
+}
+
+/** What rtk saved so far, and whose turns that counts. */
+function OnbRtkSaved() {
+  const r = usePoll("/rtk?days=7", 60000), d = r.data;
+  if (!d) return h(OnbNoRead, { poll: r, what: "Could not read rtk's savings" });
+  if (!d.installed) return null;
+  if (d.error) return h("p", { className: "poly-muted poly-onb-saved" }, "rtk gave no count: " + d.error);
+  const total = d.total || {};
+  const share = typeof total.pct === "number" ? ", " + Math.round(total.pct) + "% of the command output it shrank" : "";
+  const whose = d.scope === "profile" ? "This profile's own count: its per-profile ledger is on."
+    : "The count covers every agent on this machine, unless the per-profile ledger in Token savers is on.";
+  return h("p", { className: "poly-onb-saved" }, "Saved so far: " + tokens(total.saved) + " tokens" + share + ". ", h("span", { className: "poly-muted" }, whose));
+}
+
+/** How many of the projects Hermes knows for this profile have a code graph. */
+function OnbGraphs() {
+  const g = usePoll("/graphify", 60000), d = g.data;
+  if (!d) return h(OnbNoRead, { poll: g, what: "Could not list the projects" });
+  const projects = d.projects || [];
+  if (!projects.length) return h("p", { className: "poly-muted poly-onb-saved" }, "Hermes knows no project folder for this profile yet.");
+  const mapped = projects.filter(function (p) { return !!p.graph; }).length;
+  return h("p", { className: "poly-onb-saved" }, num(mapped) + " of " + plural(projects.length, "project") + " that Hermes knows for this profile " + (mapped === 1 ? "has" : "have") + " a code graph.");
 }
 
 /** ponytail's level: a choice, then ponytail.set_level when this server runs it, else the command to copy. */
@@ -140,7 +227,7 @@ function OnbLevel(props) {
   const [level, setLevel] = useState(it.level);
   useEffect(function () { setLevel(it.level); }, [it.level]);
   const la = it.level_action, entry = la && ctx.byId[la.id];
-  const from = it.level_source === "PONYTAIL_DEFAULT_MODE" ? "set by PONYTAIL_DEFAULT_MODE"
+  const from = it.level_source === "PONYTAIL_DEFAULT_MODE" ? "set by PONYTAIL_DEFAULT_MODE in this profile's .env"
     : it.level_source === "ponytail's default" ? "ponytail's default" : "from " + it.level_source;
   let apply = null;
   if (level !== it.level) {

@@ -566,6 +566,8 @@
 .poly-onb-link { margin: 8px 0 0; }
 .poly-onb-link-note { font-size: 0.8rem; }
 .poly-onb-restart { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-top: 8px; font-size: 0.84rem; }
+.poly-onb-restart .poly-action, .poly-onb-restart .poly-cmd { flex-basis: 100%; }
+.poly-onb-saved { margin: 6px 0 0; font-size: 0.84rem; max-width: 75ch; }
 .poly-onb-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 
 /* the token savers, and ponytail's level */
@@ -643,6 +645,15 @@
 .poly-onb-note { margin: 10px 0 0; font-size: 0.8rem; }
 .poly-onb-error { margin: 8px 0 0; color: var(--poly-bad-text); font-size: 0.84rem; }
 .poly-onb-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* the reminder after Later, above Hermes's pages: one quiet line in Hermes's frame, its left edge marking an open task */
+.poly-onb-reminder {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 12px; padding: 8px 12px;
+  border: 1px solid var(--poly-line); border-left: 3px solid var(--poly-strong);
+  background: var(--component-card-background, var(--poly-card)); color: var(--poly-text); font-size: 0.86rem;
+}
+.poly-onb-reminder-text { flex: 1 1 18rem; min-width: 0; }
+.poly-onb-reminder-error { flex-basis: 100%; margin: 0; }
 
 .poly-onb-fan { display: block; width: 100%; max-width: 320px; height: auto; margin: 0 auto; overflow: visible; }
 .poly-onb-path {

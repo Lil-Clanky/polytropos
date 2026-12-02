@@ -83,4 +83,32 @@ function OnbWelcome() {
     h("div", { className: "poly-onb-foot" }, buttons));
 }
 
+/** After Later, a line above every page of the dashboard but this tab's own, which has its Setup card: how far setup
+    is, the next step and the way to Setup, until setup is finished or the user turns the reminder off. Hermes keeps
+    one card per slot and plugin, and sessions:top, header-banner and header-right hold other cards of this tab, so
+    it sits in pre-main, above the page. */
+function OnbReminder() {
+  const ob = usePoll("/onboarding", 600000);
+  const later = !!ob.data && ob.data.state === "skipped";
+  const list = usePoll(later ? "/onboarding/checklist" : null, 300000);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+  const d = list.data, c = d && d.counts;
+  const onTab = location.pathname.replace(/\/+$/, "") === basePath() + TAB;  // Hermes renders this again on each route
+  if (!later || onTab || !d || d.state !== "skipped" || !c || c.ready >= c.total) return null;
+  const next = (d.steps || []).filter(function (s) { return s.id !== "done" && OnbSettled.indexOf(s.state) < 0; })[0];
+  function quiet() {  // the same answer as Finish setup: the Setup view then lists what still needs a look
+    setSaving(true);
+    setError(null);
+    OnbSave({ state: "done" }).then(function () { setSaving(false); }, function (e) { setSaving(false); setError(problem(e)); });
+  }
+  return h("section", { className: "poly poly-onb-reminder", "aria-label": "Polytropos setup" },
+    h("span", { className: "poly-onb-reminder-text" }, h("strong", null, "Polytropos setup: "),
+      c.ready + " of " + plural(c.total, "step") + " done." + (next ? " Next: " + next.title + "." : "")),
+    h(ViewLink, { view: "setup", className: "poly-link poly-onb-reminder-link" }, "Open Setup ", h(Icon, { name: "arrow" })),
+    h(Button, { variant: "ghost", disabled: saving, "aria-label": "Don't remind me about Polytropos setup", onClick: quiet }, saving ? "Saving…" : "Don't remind me"),
+    error ? h("p", { className: "poly-action-error poly-onb-reminder-error", role: "alert" }, "Could not save: " + error) : null);
+}
+
 POLY.slots.push({ slot: "overlay", Component: OnbWelcome });
+POLY.slots.push({ slot: "pre-main", Component: OnbReminder });

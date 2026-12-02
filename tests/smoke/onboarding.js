@@ -1,5 +1,7 @@
-// p2-onboarding: the Setup view, the welcome dialog in Hermes's overlay slot and the Overview's setup card
-// (docs/dev/onboarding.md). Loaded by tests/dashboard_smoke.js; docs/dev/dashboard.md, Smoke tests, has the shape.
+// p2-onboarding: the Setup view, the welcome dialog in Hermes's overlay slot, the reminder after Later in its pre-main
+// slot and the Overview's setup card (docs/dev/onboarding.md). Loaded by tests/dashboard_smoke.js; docs/dev/dashboard.md,
+// Smoke tests, has the shape. The views of other packages (freellmapi, savers) may be in the bundle or not: the checks
+// that lead to them look which it is.
 
 const OPTIONAL = ["local", "memory", "savers", "privacy", "desktop", "login"];
 const READY = ["ok", "skipped", "na"];
@@ -21,9 +23,14 @@ const PROVIDERS = [
 function liveSteps(o) {
   const level = o.onbLevelAction ? { id: "ponytail.set_level", label: "Set ponytail's level", arg: "level", restart: true } : null;
   const steps = [
-    step("freellmapi", "FreeLLMAPI runs", "todo", "FreeLLMAPI is not running. Cloud models do not answer.",
-      { actions: [act("freellmapi.start", "Start FreeLLMAPI")], command: "hermes polytropos service start" }),
-    step("key", "Connect FreeLLMAPI", "wait", "This waits for FreeLLMAPI to run."),
+    o.onbKey ? step("freellmapi", "FreeLLMAPI runs", "ok", "It answers at http://127.0.0.1:3001, release 1.2.0.")
+      : step("freellmapi", "FreeLLMAPI runs", "todo", "FreeLLMAPI is not running. Cloud models do not answer.",
+        { actions: [act("freellmapi.start", "Start FreeLLMAPI")], command: "hermes polytropos service start" }),
+    o.onbKey ? step("key", "Connect FreeLLMAPI", "todo", "FreeLLMAPI has no key for this profile. Connect fetches its unified key into this profile.",
+      { actions: [act("freellmapi.connect", "Connect")], command: "hermes config set FREELLMAPI_API_KEY <key>",
+        command_note: "with the unified key from FreeLLMAPI's dashboard at http://127.0.0.1:3001",
+        link: { view: "freellmapi", href: "http://127.0.0.1:3001", label: "Open FreeLLMAPI", loopback_only: true } })
+      : step("key", "Connect FreeLLMAPI", "wait", "This waits for FreeLLMAPI to run."),
     step("router", "The router is the default model", "todo", "Hermes sends each turn straight to one model, so the router never runs.",
       { actions: [act("router.make_default", "Put the router back")], command: "hermes polytropos default",
         warning: "FreeLLMAPI's own Connect Hermes made gemini-2.5-flash the default model, so turns skip the router." }),
@@ -35,10 +42,12 @@ function liveSteps(o) {
       step("ponytail", "ponytail", "ok", "Level full. Each level but off adds about 700 tokens to each turn that goes to the cloud.",
         { level: "full", levels: ["off", "lite", "full", "ultra"], level_source: "ponytail's default", level_action: level,
           level_command: "hermes config set PONYTAIL_DEFAULT_MODE {level}" }),
-      step("rtk", "rtk", "todo", "Shrinks command output before the model reads it.",
-        { actions: [act("install.rtk", "Install rtk", true)], command: "hermes polytropos install --only rtk" }),
-      step("graphify", "graphify", "ok", "Maps a codebase from its code alone.",
-        { actions: [act("graphify.build", "Build a code graph")], command: "graphify update", command_note: "in a project that has a map" })] }),
+      o.onbRtk ? step("rtk", "rtk", "ok", "Shrinks command output before the model reads it.")
+        : step("rtk", "rtk", "todo", "Shrinks command output before the model reads it.",
+          { actions: [act("install.rtk", "Install rtk", true)], command: "hermes polytropos install --only rtk" }),
+      step("graphify", "graphify", "ok", "Maps a codebase from its code alone. In a chat, /graphify maps a project's folder.",
+        { link: { view: "savers", label: "Build a graph for a project" }, command: "graphify update",
+          command_note: "in a project's folder: maps it from the code, free and without a model" })] }),
     step("privacy", "Which providers may see prompts", "todo", "Kilo is on. It logs or trains on prompts.",
       { actions: [act("freellmapi.privacy_default", "Turn them off")], providers: PROVIDERS, skip_label: "Keep them on",
         link: { view: "freellmapi", href: "http://127.0.0.1:3001/keys", label: "Choose providers yourself", loopback_only: true } }),
@@ -53,6 +62,7 @@ function liveSteps(o) {
 
 function checklist(o, NOW, saved) {
   const steps = liveSteps(o);
+  if (o.onbAllReady) steps.forEach(function (s) { s.state = "ok"; });
   steps.forEach(function (s) {
     s.mark = saved.marks[s.id] || null;
     if (s.mark && s.state !== "ok") s.state = s.mark === "done" ? "ok" : "skipped";
@@ -65,7 +75,8 @@ function checklist(o, NOW, saved) {
     counts: { ready: ready, total: steps.length - 1 } };
 }
 
-// options of fixtures(): onbState (the saved answer, "seen" unless given), onbMarks, onbWindows, onbLevelAction
+// options of fixtures(): onbState (the saved answer, "seen" unless given), onbMarks, onbWindows, onbLevelAction, onbKey
+// (FreeLLMAPI runs and waits for its key), onbRtk (rtk set up), onbAllReady (every step done)
 function fixtures(o, NOW) {
   const saved = { state: o.onbState || "seen", marks: Object.assign({}, o.onbMarks || { desktop: "done" }), updated: NOW - 3600 };
   function answer() { return { state: saved.state, marks: saved.marks, updated: saved.updated }; }
@@ -89,6 +100,8 @@ function dialogs(H, tree) { return H.findAll(tree, function (n) { return n.props
 function puts(env) { return env.calls.filter(function (c) { return c.method === "PUT"; }).map(function (c) { return [c.url, c.body]; }); }
 function posts(env) { return env.calls.filter(function (c) { return c.method === "POST"; }).map(function (c) { return [c.url, c.body]; }); }
 function withActions(H, extra) { return { actions: H.fixtures()["GET /actions"].actions.concat(extra) }; }
+function hasView(H, tree, id) { return H.findAll(tree, function (n) { return n.props["data-view"] === id; }).length > 0; }
+function linkTo(H, tree, label) { return H.findOne(tree, function (n) { return n.tag === "a" && H.textOf(n).indexOf(label) === 0; }, "the link " + label); }
 
 async function page(H, options, withOverlay) {
   const env = H.load(options);
@@ -114,7 +127,14 @@ async function setupView(H) {
   byLabel(H, tree, "Copy the command hermes config edit");
   H.assert(text.indexOf("add an upstream with local: true") >= 0, "the command's note");
   byLabel(H, tree, "Copy the command hermes polytropos install --only rtk");
-  byLabel(H, tree, "Copy the command graphify update");
+  // graphify's graph is built per project in Token savers (p2-rtk-graphify); a tab without that view shows the command
+  if (hasView(H, tree, "savers")) {
+    H.assert.strictEqual(linkTo(H, tree, "Build a graph for a project").props.href, "/polytropos?view=savers");
+    H.assert.strictEqual(allByLabel(H, tree, "Copy the command graphify update").length, 0, "no command where the view builds the graph");
+  } else {
+    byLabel(H, tree, "Copy the command graphify update");
+    H.assert(H.textOf(tree).indexOf("Build a graph for a project") < 0, "no link to a view the tab lacks");
+  }
   // the providers that log or train, and the page to choose them: FreeLLMAPI's own while this tab has no view for it
   H.assert(text.indexOf("Off unless you choose them:") >= 0 && text.indexOf("Kilo") >= 0 && text.indexOf("Other providers with a privacy note") >= 0, "the providers");
   const link = H.findOne(tree, function (n) { return n.tag === "a" && H.textOf(n).indexOf("Choose providers yourself") === 0; }, "the providers link");
@@ -385,9 +405,140 @@ async function olderHermes(H) {
   H.ok("setup and the welcome without the SDK's components");
 }
 
+async function connectFails(H) {
+  const connect = { id: "freellmapi.connect", label: "Connect", part: "freellmapi", confirm: null, available: true, why: null };
+  const failed = { id: "j2", action: "freellmapi.connect", state: "failed", started: 1764633600, ended: 1764633601,
+    lines: ["Asking FreeLLMAPI for its unified key", "FreeLLMAPI answered 401"], result: null, error: "FreeLLMAPI wants a sign-in before it hands out its key." };
+  const p = await page(H, { url: "/polytropos?view=setup", fixtures: { onbKey: true },
+    routes: { "GET /actions": withActions(H, [connect]), "POST /actions/freellmapi.connect": { job: "j2" }, "GET /jobs/j2": failed } });
+  let tree = p.tree;
+  H.clean(p.root, tree, "setup, the key step");
+  H.assert.strictEqual(allByLabel(H, tree, "Copy the command hermes config set FREELLMAPI_API_KEY <key>").length, 0, "no command while Connect can run");
+  function toFreellmapi(tree) {  // the tab's FreeLLMAPI view, with its sign-in, once the tab has it; else FreeLLMAPI's dashboard
+    const link = linkTo(H, tree, "Open FreeLLMAPI");
+    H.assert.strictEqual(link.props.href, hasView(H, tree, "freellmapi") ? "/polytropos?view=freellmapi" : "http://127.0.0.1:3001");
+  }
+  toFreellmapi(tree);
+  H.click(H.findOne(tree, H.button("Connect"), "Connect"));
+  tree = await p.root.settle(p.roots);
+  H.clean(p.root, tree, "setup, Connect failed");
+  const text = H.textOf(tree);
+  H.assert(text.indexOf("FreeLLMAPI wants a sign-in before it hands out its key.") >= 0, "the job's error");
+  byLabel(H, tree, "Copy the command hermes config set FREELLMAPI_API_KEY <key>");
+  H.assert(text.indexOf("or by hand, with the unified key from FreeLLMAPI's dashboard at http://127.0.0.1:3001") >= 0, "the manual way once Connect failed");
+  toFreellmapi(tree);
+  H.ok("setup: a key step whose Connect fails shows the command and the way to FreeLLMAPI");
+}
+
+async function restartGateway(H) {
+  const rtk = { id: "install.rtk", label: "Install rtk", part: "rtk", confirm: null, available: true, why: null };
+  for (const exit of [0, 1]) {
+    const p = await page(H, { url: "/polytropos?view=setup",
+      routes: { "GET /actions": withActions(H, [rtk]), "POST /actions/install.rtk": { result: { ok: true } } } });
+    const asked = [];
+    p.env.window.__HERMES_PLUGIN_SDK__.api = {  // Hermes's API client, as its SDK hands it over
+      restartGateway: function () { asked.push("restart"); return Promise.resolve({ ok: true }); },
+      getActionStatus: function (name, lines) { asked.push("status " + name + " " + lines); return Promise.resolve({ running: false, exit_code: exit, lines: [] }); } };
+    H.click(H.findOne(p.tree, H.button("Install rtk"), "Install rtk"));
+    let tree = await p.root.settle(p.roots);
+    H.clean(p.root, tree, "setup, an action the gateway loads when it starts");
+    H.assert(H.textOf(tree).indexOf("The gateway loads the change when it starts again.") >= 0);
+    H.assert.strictEqual(allByLabel(H, tree, "Copy the command hermes gateway restart").length, 0, "a button, not the command");
+    H.click(H.findOne(tree, H.button("Restart gateway"), "Restart gateway"));
+    tree = await p.root.settle(p.roots);
+    H.clean(p.root, tree, "setup, the restart asked");
+    const question = byLabel(H, tree, "Restart the gateway?");
+    H.assert.strictEqual(question.props.role, "alertdialog");
+    H.assert(H.textOf(question).indexOf("Chats that are running stop") >= 0, "the question says what a restart stops");
+    H.assert.deepStrictEqual(asked, [], "nothing restarts before the answer");
+    const before = p.env.asked("/onboarding/checklist");
+    H.click(H.findOne(question, H.button("Restart gateway"), "the dialog's Restart gateway"));
+    tree = await p.root.settle(p.roots);
+    H.clean(p.root, tree, "setup, the gateway restarted with exit " + exit);
+    H.assert.deepStrictEqual(asked, ["restart", "status gateway-restart 5"], "Hermes's restart, then its state");
+    if (exit === 0) H.findOne(tree, function (n) { return n.props.role === "status" && H.textOf(n) === "Restarted"; }, "Restarted");
+    else H.findOne(tree, function (n) { return n.props.role === "alert" && H.textOf(n) === "The restart ended with exit code 1."; }, "the exit code");
+    H.assert(p.env.asked("/onboarding/checklist") > before, "the checklist checks again");
+  }
+  H.ok("setup: Restart gateway through Hermes's API, after a question, and a restart that fails");
+}
+
+async function saverNumbers(H) {
+  const rtk = { installed: true, scope: "machine", error: null, total: { saved: 1234567, commands: 412, input: 2000000, pct: 61.7 } };
+  const graphify = { installed: true, skill: true, projects: [
+    { id: "p1", name: "polytropos", root: "/home/x/polytropos", listed: true, graph: { nodes: 1200 } },
+    { id: "p2", name: "notes", root: "/home/x/notes", listed: true, graph: null }] };
+  const cases = [
+    [{ "GET /rtk": rtk, "GET /graphify": graphify }, ["Saved so far: 1.2M tokens, 62% of the command output it shrank.",
+      "The count covers every agent on this machine, unless the per-profile ledger in Token savers is on.",
+      "1 of 2 projects that Hermes knows for this profile has a code graph."]],
+    [{ "GET /rtk": Object.assign({}, rtk, { scope: "profile" }), "GET /graphify": { installed: true, projects: [] } },
+      ["This profile's own count: its per-profile ledger is on.", "Hermes knows no project folder for this profile yet."]],
+    [{ "GET /rtk": { installed: true, scope: "machine", error: "rtk gain exited with 1", total: {} }, "GET /graphify": "pending" },
+      ["rtk gave no count: rtk gain exited with 1"]],
+    [{ "GET /rtk": 500, "GET /graphify": 500 }, ["Could not read rtk's savings: The server failed (500)", "Could not list the projects: The server failed (500)"]],
+    [{ "GET /rtk": 404, "GET /graphify": 404 }, []],  // a server without p2-rtk-graphify's routes
+  ];
+  for (const [i, c] of cases.entries()) {
+    const p = await page(H, { url: "/polytropos?view=setup", fixtures: { onbRtk: true }, routes: c[0] });
+    H.clean(p.root, p.tree, "setup, the savers' numbers, case " + i);
+    const text = H.textOf(p.tree);
+    c[1].forEach(function (said) { H.assert(text.indexOf(said) >= 0, "says: " + said); });
+    if (!c[1].length) {
+      ["Saved so far", "rtk's savings", "projects that Hermes knows", "list the projects"].forEach(function (said) { H.assert(text.indexOf(said) < 0, "nothing of " + said); });
+    }
+  }
+  H.ok("setup: rtk's savings and the projects with a code graph, from Token savers' routes, or nothing without them");
+}
+
+async function reminder(H) {
+  async function at(url, options) {
+    const env = H.load(Object.assign({ url: url, fixtures: { onbState: "skipped" } }, options || {}));
+    const root = env.root(), roots = [env.h(env.registered.slots["pre-main"])];
+    return { env: env, root: root, roots: roots, tree: await root.settle(roots) };
+  }
+  // after Later, with steps left: one line above Hermes's pages, which leads to Setup
+  let r = await at("/sessions");
+  H.clean(r.root, r.tree, "the reminder");
+  const line = byLabel(H, r.tree, "Polytropos setup");
+  H.assert.strictEqual(line.tag, "section");
+  H.assert(H.textOf(line).indexOf("Polytropos setup: 2 of 8 steps done. Next: FreeLLMAPI runs.") >= 0, "how far, and the next step");
+  H.assert.strictEqual(linkTo(H, line, "Open Setup").props.href, "/polytropos?view=setup");
+  H.click(byLabel(H, line, "Don't remind me about Polytropos setup"));
+  let tree = await r.root.settle(r.roots);
+  H.clean(r.root, tree, "the reminder turned off");
+  H.assert.deepStrictEqual(puts(r.env), [[H.API + "/onboarding", { state: "done" }]], "Don't remind me saves what Finish setup saves");
+  H.assert.strictEqual(tree.length, 0, "and the line goes");
+
+  r = await at("/hermes/sessions", { basePath: "/hermes" });
+  H.assert.strictEqual(linkTo(H, r.tree, "Open Setup").props.href, "/hermes/polytropos?view=setup", "under a base path");
+
+  // a save that fails says so, and the line stays
+  r = await at("/sessions", { routes: { "PUT /onboarding": 500 } });
+  H.click(byLabel(H, r.tree, "Don't remind me about Polytropos setup"));
+  tree = await r.root.settle(r.roots);
+  H.clean(r.root, tree, "the reminder, a save that failed");
+  H.assert(H.textOf(H.findOne(tree, function (n) { return n.props.role === "alert"; }, "the error")).indexOf("Could not save: The server failed (500)") >= 0);
+  byLabel(H, tree, "Polytropos setup");
+
+  // no line in the tab itself, which has its Setup card, nor while the welcome waits, after Set up, once setup is
+  // finished or every step is done, nor when the server cannot say
+  const none = [["/polytropos", {}], ["/polytropos/?view=setup", {}], ["/hermes/polytropos", { basePath: "/hermes" }],
+    ["/sessions", { fixtures: { onbState: "new" } }], ["/sessions", { fixtures: { onbState: "seen" } }],
+    ["/sessions", { fixtures: { onbState: "done" } }], ["/sessions", { fixtures: { onbState: "skipped", onbAllReady: true } }],
+    ["/sessions", { routes: { "GET /onboarding": 404 } }], ["/sessions", { routes: { "GET /onboarding/checklist": 500 } }],
+    ["/sessions", { routes: { "GET /onboarding/checklist": "pending" } }]];
+  for (const c of none) {
+    r = await at(c[0], c[1]);
+    H.assert.strictEqual(r.tree.length, 0, "no line: " + c[0] + " " + JSON.stringify(c[1]));
+    if (c[1].fixtures && c[1].fixtures.onbState === "seen") H.assert.strictEqual(r.env.asked("/onboarding/checklist"), 0, "the checklist is asked only after Later");
+  }
+  H.ok("reminder: after Later on every page but the tab, Don't remind me, a failed save, and when it stays away");
+}
+
 module.exports = {
   views: ["setup"],
-  slots: ["overlay"],
+  slots: ["overlay", "pre-main"],
   marks: { setup: "Optional steps can be skipped" },
   fixtures: fixtures,
   checks: async function (H) {
@@ -397,10 +548,14 @@ module.exports = {
     await failedMark(H);
     await checklistStates(H);
     await ponytailLevel(H);
+    await connectFails(H);
+    await restartGateway(H);
+    await saverNumbers(H);
     await windowsLogin(H);
     await welcome(H);
     await welcomeInHermesDialog(H);
     await welcomeAgain(H);
+    await reminder(H);
     await overviewCard(H);
     await olderHermes(H);
   },

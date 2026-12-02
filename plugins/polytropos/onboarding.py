@@ -6,13 +6,14 @@ the browser, so another device or browser tab does not show it again. The checkl
 
 import json
 import os
+import re
 import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from . import actions, board, doctor, parts
+from . import actions, board, doctor, filechanges, parts
 from .freellmapi_providers import OFF_BY_DEFAULT, PRIVACY
 from .freellmapi_providers import name as provider_name
 
@@ -27,8 +28,9 @@ READY = ("ok", "skipped", "na")
 RESTART = {"install.memory", "ponytail.install", "ponytail.set_level", "install.rtk"}
 DESKTOP = ("Hermes Desktop has a Polytropos half: the route above the composer, a status chip and a Polytropos page. It "
            "stays off until you switch it on: in Hermes Desktop open Capabilities, Plugins, and turn on Polytropos. A "
-           "half that is new to Desktop shows after Rescan there, the palette's Reload desktop plugins, or a restart.")
-_lock = threading.Lock()
+           "half that is new to Desktop shows after Rescan there, the palette's Reload desktop plugins, or a restart. "
+           "Once it runs, it marks this step done.")
+_lock = threading.RLock()  # reads too: on Windows os.replace fails while another thread has the file open
 
 
 class BadChange(ValueError):
@@ -48,7 +50,8 @@ def load(home: Path) -> dict:
     so a broken file never brings the welcome back on every page; the Setup view stays in the tab's nav."""
     fresh = {"state": "new", "marks": {}, "updated": None}
     try:
-        raw = json.loads(path(home).read_text(encoding="utf-8"))
+        with _lock:
+            raw = json.loads(path(home).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return fresh
     except (OSError, ValueError):
@@ -130,6 +133,14 @@ def _unknown(step_id: str, title: str, what: str) -> dict:
                  command="hermes polytropos doctor")
 
 
+def _link(health: dict, page: str, label: str) -> dict:
+    """The tab's FreeLLMAPI view, where a dashboard sign-in and the key helper are, else that page of FreeLLMAPI's own
+    dashboard (links: dashboard or keys)."""
+    links = health.get("links") if isinstance(health.get("links"), dict) else {}
+    return {"view": "freellmapi", "href": links.get(page), "label": label,
+            "loopback_only": bool(links.get("loopback_only"))}
+
+
 def freellmapi_step(health: Any, card: dict, platform: str) -> dict:
     title = "FreeLLMAPI runs"
     if not isinstance(health, dict):
@@ -157,16 +168,14 @@ def connect_step(health: Any) -> dict:
     if state in NOT_UP or state == "unhealthy":
         return _step("key", title, "wait", "This waits for FreeLLMAPI to run. Connect then fetches its unified key into "
                                            "this profile; the key never reaches the browser.")
-    if state in ("no_key", "key_refused"):
+    if state in ("no_key", "key_refused"):  # Connect can need a sign-in to FreeLLMAPI first: the link leads there
         where = health.get("url") or "its address"
         return _step("key", title, "todo", _said(health), actions=_fix(health.get("fix")),
                      command="hermes config set FREELLMAPI_API_KEY <key>",
-                     command_note=f"with the unified key from FreeLLMAPI's dashboard at {where}")
+                     command_note=f"with the unified key from FreeLLMAPI's dashboard at {where}",
+                     link=_link(health, "dashboard", "Open FreeLLMAPI"))
     if state in ("no_providers", "providers_failing"):
-        links = health.get("links") if isinstance(health.get("links"), dict) else {}
-        return _step("key", title, "todo", _said(health),
-                     link={"view": "freellmapi", "href": links.get("keys"), "label": "Add a provider key",
-                           "loopback_only": bool(links.get("loopback_only"))})
+        return _step("key", title, "todo", _said(health), link=_link(health, "keys", "Add a provider key"))
     if state == "client_profile_key":
         return _step("key", title, "ok", _said(health))
     ready = health.get("ready_upstreams")
@@ -250,6 +259,22 @@ def _level_action() -> dict | None:
     return {"id": a.id, "label": a.label, "arg": arg, "restart": True} if arg else None
 
 
+def ponytail_env(home: Path, environ=os.environ) -> dict:
+    """What ponytail's level depends on, as this profile's gateway reads it when it starts: PONYTAIL_DEFAULT_MODE from
+    the profile's .env, where `hermes config set` and ponytail.set_level write it, and the folders of ponytail's
+    config.json. This process's own PONYTAIL_DEFAULT_MODE never counts: one dashboard serves every profile, and that
+    value came from the profile it started in."""
+    env = {name: environ[name] for name in ("XDG_CONFIG_HOME", "APPDATA") if environ.get(name)}
+    try:
+        value = filechanges.read(home / ".env", "PONYTAIL_DEFAULT_MODE")
+    except (OSError, ValueError):  # unreadable: as if unset, so config.json decides
+        value = None
+    word = re.match(r"\s*['\"]?([A-Za-z]+)", value) if isinstance(value, str) else None  # quoted, or a comment after
+    if word:
+        env["PONYTAIL_DEFAULT_MODE"] = word.group(1)
+    return env
+
+
 def _ponytail(part: dict, platform: str, environ, cfg: Any) -> dict:
     if not part.get("installed"):
         return _step("ponytail", "ponytail", "todo", "Shorter replies and smaller code changes. Hermes refuses its "
@@ -257,6 +282,10 @@ def _ponytail(part: dict, platform: str, environ, cfg: Any) -> dict:
                                                      "commit it pins.",
                      actions=_act("ponytail.install", "Install ponytail"),
                      command="hermes polytropos install --only ponytail")
+    if part.get("enabled") is False:
+        return _step("ponytail", "ponytail", "todo", "ponytail is in this profile but turned off, so it changes no "
+                                                     "reply. Restart the gateway after you turn it on.",
+                     command="hermes plugins enable ponytail")
     mode, source = doctor.ponytail_mode(platform, environ)
     where = "to each turn that goes to the cloud; the router keeps it out of local requests" \
         if getattr(cfg, "ponytail_local", "strip") == "strip" else "to each turn"
@@ -288,9 +317,10 @@ def _graphify(part: dict) -> dict:
     if not part.get("installed"):
         return _step("graphify", "graphify", "todo", what, actions=_act("install.graphify", "Install graphify"),
                      command="hermes polytropos install --only graphify")
+    # graphify.build needs a project, which Token savers lists; the command is for a tab without that view
     return _step("graphify", "graphify", "ok", what + " In a chat, /graphify maps a project's folder.",
-                 actions=_act("graphify.build", "Build a code graph"), command="graphify update",
-                 command_note="in a project that has a map: brings it up to date, free")
+                 link={"view": "savers", "label": "Build a graph for a project"}, command="graphify update",
+                 command_note="in a project's folder: maps it from the code, free and without a model")
 
 
 def savers_step(home: Path, found: dict | None, platform: str, environ, cfg: Any) -> dict:
@@ -320,13 +350,11 @@ def privacy_step(health: Any) -> dict:
         if p["off_by_default"]:
             p["on"] = p["id"] in on
     if on:
-        links = health.get("links") if isinstance(health.get("links"), dict) else {}
         return _step("privacy", title, "todo", f"{', '.join(provider_name(p) for p in on)} "
                                                f"{'is' if len(on) == 1 else 'are'} on. They log or train on prompts, so "
                                                "Polytropos keeps them off unless you choose them.",
                      actions=_act("freellmapi.privacy_default", "Turn them off"),
-                     link={"view": "freellmapi", "href": links.get("keys"), "label": "Choose providers yourself",
-                           "loopback_only": bool(links.get("loopback_only"))}, **extra)
+                     link=_link(health, "keys", "Choose providers yourself"), **extra)
     return _step("privacy", title, "ok", f"{names}, which log or train on prompts, are off.", **extra)
 
 
@@ -343,14 +371,17 @@ def login_step(health: Any) -> dict:
         return _step("login", title, "todo", "After a restart, cloud turns fail until you open FreeLLMAPI. Its own switch "
                                              "probably does nothing in the Store build, so Polytropos puts a shortcut in "
                                              "your Startup folder.", actions=_act(login["fix"], "Start at login"))
-    return _step("login", title, "unknown" if login.get("enabled") is None else "todo",
-                 f"After a restart, cloud turns fail until you open FreeLLMAPI. {login.get('how') or ''}".strip())
+    unknown = login.get("enabled") is None  # the registry could not be read: the doctor says why
+    return _step("login", title, "unknown" if unknown else "todo",
+                 f"After a restart, cloud turns fail until you open FreeLLMAPI. {login.get('how') or ''}".strip(),
+                 command="hermes polytropos doctor" if unknown else None)
 
 
 def checklist(home: Path, status: dict, *, found: dict | None = None, platform: str = sys.platform,
               environ=os.environ) -> dict:
     """The saved answer with every step's live state: {"state", "marks", "updated", "platform", "steps", "counts"}.
-    `status` is /status (as add_to_status filled it in), or {} when it failed; `found` the parts by id, else read."""
+    `status` is /status (as add_to_status filled it in), or {} when it failed; `found` the parts by id, else read;
+    `environ` this process's environment, of which only the folders of ponytail's config.json count."""
     saved = load(home)
     status = status if isinstance(status, dict) else {}
     card = status.get("freellmapi") if isinstance(status.get("freellmapi"), dict) else {}
@@ -361,9 +392,10 @@ def checklist(home: Path, status: dict, *, found: dict | None = None, platform: 
         except Exception:  # one broken part must not take the checklist down: that step says it could not check
             found = None
     cfg = board.router_config(home)
+    savers = savers_step(home, found, platform, ponytail_env(home, environ), cfg)
     steps = [freellmapi_step(health, card, platform), connect_step(health), router_step(status, health),
-             local_step(cfg, status), memory_step(status), savers_step(home, found, platform, environ, cfg),
-             privacy_step(health), _step("desktop", "Hermes Desktop", "todo", DESKTOP, skip_label="I don't use Desktop")]
+             local_step(cfg, status), memory_step(status), savers, privacy_step(health),
+             _step("desktop", "Hermes Desktop", "todo", DESKTOP, skip_label="I don't use Desktop")]
     if platform == "win32":
         steps.append(login_step(health))
     for step in steps:

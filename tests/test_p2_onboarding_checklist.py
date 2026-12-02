@@ -150,6 +150,11 @@ def test_key_states(home):
     assert by["key"]["state"] == "todo" and by["key"]["actions"][0]["id"] == "freellmapi.connect"
     assert by["key"]["command"] == "hermes config set FREELLMAPI_API_KEY <key>"
     assert "http://127.0.0.1:3001" in by["key"]["command_note"]
+    # Connect can need a sign-in to FreeLLMAPI first: the tab's FreeLLMAPI view has it, else FreeLLMAPI's dashboard
+    assert by["key"]["link"] == {"view": "freellmapi", "href": "http://127.0.0.1:3001", "label": "Open FreeLLMAPI",
+                                 "loopback_only": True}
+    _, by = steps(home, status(health("key_refused", title="The key is refused", detail="d", fix=connect)))
+    assert by["key"]["state"] == "todo" and by["key"]["link"]["label"] == "Open FreeLLMAPI"
     _, by = steps(home, status(health("no_providers", title="No provider has a key", detail="d")))
     assert by["key"]["state"] == "todo"
     assert by["key"]["link"] == {"view": "freellmapi", "href": "http://127.0.0.1:3001/keys", "label": "Add a provider key",
@@ -184,18 +189,50 @@ def test_windows_has_a_login_step(home):
     assert login("win32", {"kind": "store", "enabled": True, "fix": None})[1]["state"] == "ok"
     _, step = login("win32", {"kind": "exe", "enabled": None, "fix": None, "how": "Right-click FreeLLMAPI's tray icon."})
     assert step["state"] == "unknown" and step["detail"].endswith("Right-click FreeLLMAPI's tray icon.")
+    assert step["command"] == "hermes polytropos doctor"  # it says why the start at login could not be read
+    _, step = login("win32", {"kind": "exe", "enabled": False, "fix": None, "how": "Right-click FreeLLMAPI's tray icon."})
+    assert step["state"] == "todo" and step["command"] is None
     assert login("win32", None)[1]["state"] == "wait"
 
 
 def test_ponytail_shows_its_level_and_cost(home, monkeypatch):
     monkeypatch.delitem(onboarding.actions.REGISTRY, "ponytail.set_level", raising=False)
-    _, by = steps(home, status(), environ={"PONYTAIL_DEFAULT_MODE": "lite"})
+    (home / ".env").write_text("PONYTAIL_DEFAULT_MODE=lite\n", encoding="utf-8")
+    _, by = steps(home, status())
     ponytail = item(by, "ponytail")
     assert ponytail["level"] == "lite" and ponytail["level_source"] == "PONYTAIL_DEFAULT_MODE"
     assert ponytail["levels"] == ["off", "lite", "full", "ultra"]
     assert ponytail["level_command"] == "hermes config set PONYTAIL_DEFAULT_MODE {level}"
     assert "about 700 tokens" in ponytail["detail"] and "no gain on small local models" in ponytail["detail"]
     assert ponytail["level_action"] is None  # without ponytail.set_level the view shows the command
+
+
+def test_ponytail_level_is_each_profiles_own(home, tmp_path):
+    """One dashboard serves every profile: the level comes from the profile's .env, never from this process, whose
+    value came from the profile the dashboard started in. Only the folders of ponytail's config.json count from it."""
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / ".env").write_text("HERMES_MODEL=x\nPONYTAIL_DEFAULT_MODE='ultra'  # quieter\n", encoding="utf-8")
+    xdg = tmp_path / "xdg"
+    started_in = {"PONYTAIL_DEFAULT_MODE": "lite", "XDG_CONFIG_HOME": str(xdg), "PATH": "/usr/bin"}
+    assert onboarding.ponytail_env(work, started_in) == {"PONYTAIL_DEFAULT_MODE": "ultra", "XDG_CONFIG_HOME": str(xdg)}
+    assert onboarding.ponytail_env(home, started_in) == {"XDG_CONFIG_HOME": str(xdg)}
+    _, by = steps(work, status(), environ=started_in)
+    assert item(by, "ponytail")["level"] == "ultra" and item(by, "ponytail")["level_source"] == "PONYTAIL_DEFAULT_MODE"
+    _, by = steps(home, status(), environ=started_in)
+    assert (item(by, "ponytail")["level"], item(by, "ponytail")["level_source"]) == ("full", "ponytail's default")
+    (xdg / "ponytail").mkdir(parents=True)
+    (xdg / "ponytail" / "config.json").write_text('{"defaultMode": "off"}', encoding="utf-8")
+    _, by = steps(home, status(), environ=started_in)
+    assert item(by, "ponytail")["level"] == "off" and item(by, "ponytail")["level_source"].endswith("config.json")
+
+
+def test_ponytail_turned_off_says_how_to_turn_it_on(home):
+    _, by = steps(home, status(), found={**ALL, "ponytail": {"installed": True, "enabled": False}})
+    ponytail = item(by, "ponytail")
+    assert ponytail["state"] == "todo" and ponytail["actions"] == []
+    assert ponytail["command"] == "hermes plugins enable ponytail" and "Restart the gateway" in ponytail["detail"]
+    assert by["savers"]["state"] == "todo"
 
 
 def test_ponytail_level_action_takes_its_argument_name_from_the_registry(home, monkeypatch):
@@ -228,9 +265,9 @@ def test_rtk_states(home, rtk, folder, state, action, command):
 def test_graphify_offers_a_free_code_graph(home):
     _, by = steps(home, status())
     graphify = item(by, "graphify")
-    assert graphify["state"] == "ok" and graphify["actions"] == [{"id": "graphify.build", "label": "Build a code graph",
-                                                                  "restart": False}]
-    assert graphify["command"] == "graphify update"
+    assert graphify["state"] == "ok" and graphify["actions"] == []  # graphify.build needs a project, which Token savers lists
+    assert graphify["link"] == {"view": "savers", "label": "Build a graph for a project"}
+    assert graphify["command"] == "graphify update" and "project's folder" in graphify["command_note"]
 
 
 def test_local_model_states(home, monkeypatch):

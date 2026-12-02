@@ -2,6 +2,7 @@
 <HERMES_HOME>/plugin-data/polytropos/onboarding.json (docs/dev/onboarding.md)."""
 
 import json
+import threading
 
 import pytest
 
@@ -82,3 +83,16 @@ def test_a_failed_write_keeps_the_answer_before_it(home, monkeypatch):
             onboarding.save(home, {"state": "done"})
     assert onboarding.load(home) == {"state": "seen", "marks": {}, "updated": 1.0}
     assert files(home) == ["onboarding.json"]
+
+
+def test_a_read_waits_for_a_write_in_progress(home):
+    """On Windows os.replace fails while another thread has the file open, so reading takes the writers' lock."""
+    onboarding.save(home, {"state": "seen"}, now=1.0)
+    got = []
+    with onboarding._lock:  # a write in progress
+        reader = threading.Thread(target=lambda: got.append(onboarding.load(home)))
+        reader.start()
+        reader.join(0.2)
+        assert reader.is_alive() and not got
+    reader.join(5)
+    assert got == [{"state": "seen", "marks": {}, "updated": 1.0}]
