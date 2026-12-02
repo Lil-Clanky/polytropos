@@ -142,7 +142,8 @@ When port 3001 still answers, adopt prints how to stop the old FreeLLMAPI and ke
 3. With `all`, when `~/.hermes/plugins/ponytail` is missing, it asks `ponytail is not installed. Install it from its pinned commit? [y/N]` and after a yes installs ponytail the way `install` does. When that folder is there, update does what `install` does: it moves the clone that Polytropos recorded to the pinned commit, and for a ponytail that Hermes installed at another commit it says how to move it.
 4. With `all` or `programs`, it installs the pinned versions of the programs that Polytropos installed: the default ones, and the optional ones that `install` recorded for this profile. A program that was there before, or that `state.json` has no record of, stays as it is, and update says so. Update adds no Hermes skill, rtk Hermes plugin or MCP entry that this profile lacks, so one that you removed stays removed. `hermes polytropos install` adds them.
 5. With `all` or `freellmapi`, it updates FreeLLMAPI when Polytropos runs it. In external mode it prints the pinned tag and leaves the update to you, and when FreeLLMAPI is not installed it says to run `hermes polytropos install` first. See [Updates and backups](#updates-and-backups).
-6. With `all`, it ends with a note on how Hermes updates the Polytropos plugins.
+6. With `all`, it installs the [TUI widget](#the-tui-widget) of the installed plugin, or refreshes the one it installed before, so a profile from 0.3.x gets it too. A widget you deleted after an install stays deleted.
+7. With `all`, it ends with a note on how Hermes updates the Polytropos plugins, and to run `hermes polytropos update` again after that, so the TUI widget matches the new plugin.
 
 Update exits with status 1 when it cannot read `versions.lock` or when a part fails.
 
@@ -864,7 +865,7 @@ Hermes's desktop app does not show the web dashboard's tabs. Polytropos brings a
 
 ### The TUI widget
 
-A full `hermes polytropos install` puts a widget for Hermes's TUI in `$HERMES_HOME/tui-widgets/polytropos.mjs`, and `uninstall` removes it unless you changed the file. In `hermes`, `/polytropos-glance` opens a small card with what the router does now or the last route, today's local and cloud split with a bar, and the free quota pool with the least left. Run `/polytropos-glance` again to close it. The card reads the router's files on this machine and asks no server. The pools come from the last look at FreeLLMAPI's quota: a turn takes one at most every 5 minutes while the widget is installed, and Hermes Desktop once a minute while it runs. Until one did, the card says `lowest pool: not known yet`.
+A full `hermes polytropos install` puts a widget for Hermes's TUI in `$HERMES_HOME/tui-widgets/polytropos.mjs`, `hermes polytropos update` installs or refreshes it, and `uninstall` removes it unless you changed the file. Update leaves a widget you deleted. In `hermes`, `/polytropos-glance` opens a small card with what the router does now or the last route, today's local and cloud split with a bar, and the free quota pool with the least left. Run `/polytropos-glance` again to close it. The card reads the router's files on this machine and asks no server. The pools come from the last look at FreeLLMAPI's quota: a turn takes one at most every 5 minutes while the widget is installed, and Hermes Desktop once a minute while it runs. Until one did, the card says `lowest pool: not known yet`.
 
 ### Routes for the app
 

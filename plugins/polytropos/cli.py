@@ -44,7 +44,8 @@ BUSY = ("Another hermes polytropos command is installing, updating or changing s
         "dashboard. Run this one again when it ends.")
 PLUGIN_UPDATES = ("Hermes updates the Polytropos plugins themselves. After an install from the plugin catalog, run "
                   "hermes plugins update. After a pack install, run hermes plugins pack install --force with the "
-                  "hermes-pack.yaml of the newer release.")
+                  "hermes-pack.yaml of the newer release. Then run hermes polytropos update again, so the TUI widget "
+                  "matches the new plugin.")
 # FreeLLMAPI's README: the Store app is signed and updates itself; the Releases .exe is the same app, unsigned.
 # desktop/src/tray-platform.ts: on Windows a click on the tray icon opens the dashboard. freellmapi work package [64] [80]
 WINDOWS_FREELLMAPI = (
@@ -843,6 +844,24 @@ def _update_freellmapi(lock: dict, state: State, profile: str, fx: Effects) -> i
     return 0 if result.ok else 1
 
 
+def _update_widget(state: State, profile: str, home: Path) -> bool:
+    """[180]: the TUI widget as the installed plugin has it. A profile from 0.3.x has neither the file nor its record and
+    gets it; one the user deleted after an install has a record and stays deleted, as removed integrations do."""
+    from . import desktop_view
+    widget = desktop_view.widget_file(home)
+    recorded = any(c.get("path") == str(widget.absolute())
+                   for c in state.profiles.get(profile, {}).get("file_changes", []))
+    if recorded and not widget.is_file():
+        return True
+    try:
+        print(desktop_view.install_widget(state, profile, home))
+        save_state(state)
+    except (OSError, ValueError) as err:
+        print(f"The TUI widget was not updated: {err}")
+        return False
+    return True
+
+
 def _update(args, fx: Effects) -> int:
     """Moves the programs and FreeLLMAPI to the pins in the installed plugin's versions.lock, and checks ponytail as
     install does. It never updates the Polytropos plugins themselves: Hermes does that, so every new plugin commit is
@@ -875,6 +894,8 @@ def _update(args, fx: Effects) -> int:
         failed += _update_programs(lock, state, profile, fx)
     if args.component in ("freellmapi", "all"):
         failed += _update_freellmapi(lock, state, profile, fx)
+    if everything and not _update_widget(state, profile, home):
+        failed += 1
     if everything:
         print(PLUGIN_UPDATES)
     return 1 if failed else 0
