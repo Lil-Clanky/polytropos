@@ -146,6 +146,15 @@ def _label(slot: Slot) -> str:
     return f"{slot.upstream}/{slot.model}"
 
 
+def _runtime_key(up: Any) -> str | None:
+    """p2-local-models [174]: Hermes's own llama.cpp server takes the key Hermes keeps for it, so config.yaml holds
+    no key for it; Hermes's resolver hands it to this process, for that server's address only."""
+    if up.runtime != "llamacpp" or up.api_key_env:
+        return None
+    from ._shared import hermes_runtime
+    return hermes_runtime.key_for(up.base_url)
+
+
 def _identity(kwargs: dict) -> TurnInfo | None:
     """The session and turn that the polytropos plugin named in its headers, taken out of the request: they are for
     the router alone and must never reach an upstream. None without them."""
@@ -545,7 +554,7 @@ class RouterClient:
                 if up.api_key_env == "FREELLMAPI_API_KEY" and self.api_key:
                     key = self.api_key
                 else:
-                    key = (up.api_key_env and self._env_lookup(up.api_key_env)) or "none"
+                    key = (up.api_key_env and self._env_lookup(up.api_key_env)) or _runtime_key(up) or "none"
                 self._clients[name] = self._factory(base_url=up.base_url, api_key=key, max_retries=0, **extra)
             return self._clients[name]
 
@@ -812,6 +821,8 @@ class RouterClient:
         up = self.cfg.upstreams[slot.upstream]
         if not up.local:
             return results().get(_label(slot)) != "fail"
+        if (tested := results().get(_label(slot))) in ("pass", "fail"):  # p2-local-models: a test here wins [7]
+            return tested == "pass"
         version = self._runtime_version(up)
         return version is None or matrix().verdict(version, slot.model) != "fail"
 

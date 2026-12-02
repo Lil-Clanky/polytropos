@@ -603,9 +603,11 @@ def _ollama_next(p: programs.Program, fx: Effects) -> None:
               + (f"in PowerShell with: {programs.WINDOWS_OLLAMA}" if sys.platform == "win32"
                  else f"with: {programs.LINUX_OLLAMA}"))
         return
-    print(f"Ollama {found} is installed. To give the router a local model, pull one, such as ollama pull "
-          "llama3.2:3b, and add Ollama as an upstream with that model in the routes, as the example under Router in "
-          "Polytropos's reference shows (docs/reference.md#router).")
+    # p2-local-models [124]: the Models view adds Ollama and downloads a model in a click
+    print(f"Ollama {found} is installed. To give the router a local model, open Models in the Polytropos tab and "
+          "click Use local Ollama models; it offers a small model to download when Ollama has none. By hand: pull "
+          "one, such as ollama pull llama3.2:3b, and add Ollama as an upstream with that model in the routes, as the "
+          "example under Router in Polytropos's reference shows (docs/reference.md#router).")
 
 
 MEMORY_STORE = "plugins.hermes-memory-store."
@@ -1075,14 +1077,18 @@ def _status(args, fx: Effects) -> int:
     return 0
 
 
-def run_canary(cfg: "RouterConfig", *, run=programs.run_command, models: list[str] | None = None) -> dict[str, str]:
+def run_canary(cfg: "RouterConfig", *, run=programs.run_command, models: list[str] | None = None,
+               slots: list[str] | None = None) -> dict[str, str]:
     """Run stack-canary's tool checks once on each cloud model in the routes (or only those in models), store
-    "<upstream>/<model>" -> pass or fail with the local results and return the new entries."""
+    "<upstream>/<model>" -> pass or fail with the local results and return the new entries. With slots
+    ("<upstream>/<model>"), only those, local ones too, whether a route holds them or not (p2-local-models [7])."""
     results = {}
     for up in cfg.upstreams.values():
         names = list(dict.fromkeys(s.model for slots in cfg.routes.values() for s in slots
                                    if s.upstream == up.name and (models is None or s.model in models)))
-        if up.local or not names:
+        if slots is not None:
+            names = list(dict.fromkeys(s.partition("/")[2] for s in slots if s.partition("/")[0] == up.name))
+        if up.local and slots is None or not names:
             continue
         if not doctor.loopback(up.base_url):
             print(f"Skipped {up.name}: stack-canary tests only endpoints on this machine, and {shown_url(up.base_url)} "
@@ -1092,12 +1098,17 @@ def run_canary(cfg: "RouterConfig", *, run=programs.run_command, models: list[st
             summary = Path(tmp) / "summary.json"
             argv = ["canary", "run", "--openai-endpoint", up.base_url]
             argv += ["--api-key-env", up.api_key_env] if up.api_key_env else []  # stack-canary reads the key itself
+            # p2-local-models: Hermes's own llama.cpp server takes the key Hermes keeps for it, at its address only
+            own = None if up.api_key_env or up.runtime != "llamacpp" else _runtime_key(up.base_url)
+            argv += ["--api-key-env", "POLYTROPOS_RUNTIME_KEY"] if own else []
             for name in names:
                 argv += ["--model", name]
             argv += ["--attempts", "1", "--summary-json", str(summary)]
             env = programs.child_env()  # plus, of all keys, only the one this upstream names
             if up.api_key_env and (key := secret(up.api_key_env)):
                 env[up.api_key_env] = key
+            if own:
+                env["POLYTROPOS_RUNTIME_KEY"] = own
             try:
                 run(argv, check=False, cwd=tmp, env=env)
             except FileNotFoundError:
@@ -1121,6 +1132,11 @@ def run_canary(cfg: "RouterConfig", *, run=programs.run_command, models: list[st
     return results
 
 
+def _runtime_key(base_url: str) -> str | None:
+    from ._shared import hermes_runtime  # p2-local-models
+    return hermes_runtime.key_for(base_url)
+
+
 def _canary(args, fx: Effects) -> int:
     try:
         cfg, errors = doctor._router().load_config(hermes_home())
@@ -1129,9 +1145,10 @@ def _canary(args, fx: Effects) -> int:
         return 1
     for error in errors:
         print(f"The router config has an error, so the default routes are tested: {error}")
-    results = run_canary(cfg, run=fx.run)
+    slots = getattr(args, "model", None)  # p2-local-models: --model upstream/model [7]
+    results = run_canary(cfg, run=fx.run, slots=slots)
     if not results:
-        print("No cloud model was tested.")
+        print("No model was tested." if slots else "No cloud model was tested.")
         return 1
     print("stack-canary tool checks A1 to A6, one attempt each:")
     for slot, verdict in sorted(results.items()):
@@ -1225,6 +1242,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                    help="restore without asking, and lose what changed in FreeLLMAPI since the update")
     p = sub.add_parser("canary", help="run the stack-canary tool checks on the cloud models")
     p.add_argument("canary_command", choices=("run",))
+    p.add_argument("--model", action="append", metavar="UPSTREAM/MODEL",  # p2-local-models [7]
+                   help="test only this model, a local one too, whether a route holds it or not (repeatable)")
     sub.add_parser("status", help="show FreeLLMAPI health, the guard verdict and the last router decision")
     p = sub.add_parser("uninstall", help="remove what Polytropos installed and restore the config")
     p.add_argument("--purge-data", action="store_true",

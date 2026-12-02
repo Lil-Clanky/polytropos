@@ -2477,37 +2477,387 @@ POLY.help.push(
   { view: "log", term: "Tokens in / out", text: "What the model reported; ≈ marks the router's own estimate when it reported nothing." });
 
 // --- src/52-view-models.js
-// --- Models: local models with their fit and tool check, and FreeLLMAPI's free cloud models
+// --- Models: the runtimes on this machine and their models, what the router does with them, and FreeLLMAPI's free
+// cloud models (docs/dev/local-models.md). Setup, downloads, deletes and tool checks run as server actions.
 
-function Models() {
-  const m = usePoll("/models", 30000);
-  const local = (m.data && m.data.local) || [], cloud = (m.data && m.data.cloud) || {};
-  return h("div", { className: "poly-stack" },
-    h(Problem, { text: m.error }),
-    h(Card, { title: "Local models", extra: h("span", { className: "poly-muted" }, "fits: the model plus its context, next to what is loaded and a 4 GB reserve") },
-      local.length ? h("div", { className: "poly-table-wrap" }, h("table", { className: "poly-table" },
-        h("thead", null, h("tr", null, ["Model", "Size", "Context memory", "Fits", "Loaded", "Tool check", "In routes"].map(function (c) { return h("th", { key: c, scope: "col" }, c); }))),
-        h("tbody", null, local.map(function (x) {
-          return h("tr", { key: x.upstream + "/" + x.name },
-            h("td", null, h("strong", null, x.name), h("div", { className: "poly-muted" }, [x.params, x.quantization, x.family].filter(Boolean).join(" · ")), x.cloud ? h(Pill, { tone: "cloud" }, "runs in the cloud") : null),
-            h("td", { className: "poly-mono" }, bytes(x.size)),
-            h("td", { className: "poly-mono" }, x.kv != null ? bytes(x.kv) + " at " + tokens(x.window) : "unknown"),
-            h("td", null, x.fits === true ? h(Pill, { tone: "ok" }, "fits") : x.fits === false ? h(Pill, { tone: "bad" }, "too big") : h("span", { className: "poly-muted" }, "unknown")),
-            h("td", null, x.loaded ? h("span", null, h(Dot, { state: "ok" }), " loaded") : h("span", { className: "poly-muted" }, "no")),
-            h("td", null, x.tools === "pass" ? h(Pill, { tone: "ok" }, "pass") : x.tools === "fail" ? h(Pill, { tone: "bad" }, "fail") : h("span", { className: "poly-muted" }, "not tested")),
-            h("td", null, x.routes.length ? x.routes.map(function (r) { return h(Pill, { key: r, tone: "plain" }, r); }) : h("span", { className: "poly-muted" }, "none")));
-        })))) : h(Empty, null, m.loading ? "Loading…" : "No local Ollama upstream in the router's settings, or Ollama is not running.")),
-    h(Card, { title: "Free cloud models (FreeLLMAPI)" },
-      cloud.available === false ? h(Empty, null, cloud.reason) :
-      (cloud.models || []).length ? h("ul", { className: "poly-cloud" }, cloud.models.map(function (x) {
-        const tone = x.status === "ready" || x.ready === true ? "ok" : x.status === "needsKey" || x.status === "no_key" ? "warn" : "bad";
-        return h("li", { key: x.id }, h("span", { className: "poly-mono" }, x.id),
-          h(Pill, { tone: tone }, x.status === "needsKey" ? "needs a key" : x.status || (x.ready ? "ready" : "unavailable")),
-          x.tools ? h(Pill, { tone: x.tools === "pass" ? "ok" : "bad" }, "tools " + x.tools) : null);
-      })) : h(Empty, null, m.loading ? "Loading…" : "FreeLLMAPI lists no models.")));
+const LmWindows = [8192, 16384, 32768, 65536, 131072];  // the window presets of ollama.add_local
+const LmRuntimeName = { ollama: "Ollama", llamacpp: "Hermes's llama.cpp" };
+const LmToolSource = { here: "tested here", matrix: "from the public matrix", "not in matrix": "not in the public matrix",
+  "no matrix": "no matrix downloaded yet", down: "Ollama does not answer", "not tested": "not tested" };
+// FreeLLMAPI's word for a model: disabled when it turned the model off, else its execution_status or unavailable_reason
+const LmStatus = { ready: ["ok", "ready"], needsKey: ["warn", "needs a key"], no_key: ["warn", "needs a key"],
+  exhausted: ["bad", "exhausted"], disabled: ["plain", "turned off in FreeLLMAPI"], no_models: ["plain", "no model ready"] };
+// why a model on no route still stays: what else uses it (localmodels.held_by)
+const LmHeld = { classifier: "The classifier uses it, so it stays.", memory: "Memory recall uses it, so it stays." };
+const LmRouterText = {
+  auto: "Tries the models of FreeLLMAPI's active fallback chain in order; the first ready one answers.",
+  "auto:fast": "Ranks every enabled model by measured speed: throughput and time to the first token.",
+  "auto:smart": "Ranks every enabled model by intelligence.",
+  fusion: "Several free models answer at once, and a judge model merges their drafts. Slower, and it spends more quota.",
+};
+const LmVerdict = { fits: ["ok", "fits"], tight: ["warn", "tight"], no: ["bad", "will not fit"], unknown: ["plain", "fit unknown"] };
+const LmCap = 200;  // rows of the cloud table; the filter finds the others
+
+function LmModels() {
+  const local = usePoll("/local-models", 15000);
+  const acts = usePoll("/actions", 30000);
+  const ctx = { acts: acts, byId: LmEntries(acts), reload: function () { local.reload(); acts.reload(); } };
+  return h("div", { className: "poly-stack" }, h(LmLocal, { local: local, ctx: ctx }), h(LmCloud, { ctx: ctx }));
 }
 
-POLY.views.push({ id: "models", label: "Models", order: 30, Component: Models });
+/** The entries of GET /actions by id. */
+function LmEntries(acts) {
+  const out = {};
+  ((acts.data && acts.data.actions) || []).forEach(function (a) { out[a.id] = a; });
+  return out;
+}
+
+/** Why an action cannot run now, or null when it can. A control repeated on every row shows only when it can run;
+    the list says the reason once. */
+function LmWhyNot(ctx, id) {
+  const entry = ctx.byId[id];
+  return entry ? (entry.available === true ? null : entry.why || "It cannot run now.") : noEntry(ctx.acts);
+}
+
+/** A server action by its id: its entry of GET /actions, else off with the reason. */
+function LmAction(props) {
+  const entry = props.ctx.byId[props.id];
+  return h(ActionButton, { action: entry, label: props.label, args: props.args, variant: props.variant,
+    why: entry ? null : noEntry(props.ctx.acts), onDone: props.onDone || props.ctx.reload });
+}
+
+function LmStatusBadge(props) {
+  const s = LmStatus[props.status] || ["plain", props.status || "unknown"];
+  return h(Badge, { tone: s[0] }, s[1]);
+}
+
+function LmRoutes(props) {
+  return props.routes && props.routes.length ? h("span", null, props.routes.map(function (r) { return h(Badge, { key: r, tone: "plain" }, r); }))
+    : h("span", { className: "poly-muted" }, "none");
+}
+
+// --- on this machine
+
+function LmLocal(props) {
+  const l = props.local, d = l.data, ctx = props.ctx;
+  if (!d) {
+    return h(Card, { title: "Local models" }, l.error ? h(ErrorState, { error: l.error, title: "Could not read the local models", onRetry: l.reload })
+      : h(Skeleton, { lines: 4, label: "Loading the local models" }));
+  }
+  const ram = d.ram || {}, runtimes = d.runtimes || [];
+  const ollama = runtimes.filter(function (r) { return r.kind === "ollama" && r.running; })[0];
+  const roots = {};
+  runtimes.forEach(function (r) { if (r.kind === "ollama") roots[r.upstream || ""] = r.url; });
+  const tests = LmWhyNot(ctx, "canary.run");
+  return h(Card, { title: "Local models", extra: h("span", { className: "poly-muted" }, "RAM: " + bytes(ram.available) + " free of " + bytes(ram.total)) },
+    l.error ? h(Problem, { text: "Could not refresh this list: " + l.error }) : null,
+    (d.problems || []).map(function (p) { return h(LmWindowZero, { key: p.upstream, problem: p, onDone: ctx.reload }); }),
+    h(Section, { title: "Runtimes" }, h("ul", { className: "poly-lm-runtimes" }, runtimes.map(function (rt) {
+      return h(LmRuntime, { key: rt.kind + " " + (rt.upstream || rt.url || ""), runtime: rt, install: d.install, platform: d.platform, ctx: ctx });
+    }))),
+    h(Section, { title: "Models", extra: tests ? h("span", { className: "poly-muted poly-lm-note" }, "Tool checks: " + tests) : null },
+      h(LmLocalTable, { models: d.models || [], routes: d.routes || [], roots: roots, ctx: ctx,
+        empty: ollama ? "No model is downloaded yet. Download one below." : "No local runtime answers, so there are no models to list." })),
+    ollama ? h(Section, { title: "Download a model" }, h(LmDownload, { root: ollama.url, window: ollama.window, suggest: d.suggest, ctx: ctx })) : null);
+}
+
+/** A local upstream that a route uses, with a window of 0: the router sends it nothing. The fix sets a window. */
+function LmWindowZero(props) {
+  const p = props.problem;
+  const [run, setRun] = useState({ busy: false, error: null });
+  function fix() {
+    const windows = {};
+    windows[p.upstream] = p.window;
+    setRun({ busy: true, error: null });
+    send("PUT", "/settings/router", { context_windows: windows }).then(function () {
+      setRun({ busy: false, error: null });
+      notify(p.upstream + " gets requests again");
+      props.onDone();
+    }, function (e) { setRun({ busy: false, error: problem(e) }); });
+  }
+  return h("div", { className: "poly-notes poly-lm-zero" },
+    h("p", null, h("strong", null, "Warning: "), "The router sends " + p.upstream + " nothing: its context window is 0, and " +
+      p.slots.join(", ") + (p.slots.length === 1 ? " is" : " are") + " on a route."),
+    h("div", { className: "poly-lm-fix" },
+      h(Button, { variant: "primary", disabled: run.busy, onClick: fix }, run.busy ? "Saving…" : "Set a " + num(p.window) + "-token window"),
+      h(ViewLink, { view: "settings" }, "Or pick another under Settings, Router")),
+    run.error ? h("p", { className: "poly-action-error", role: "alert" }, run.error) : null);
+}
+
+function LmRuntime(props) {
+  const rt = props.runtime;
+  const word = rt.running ? "runs" : rt.installed ? "does not answer" : "is not installed";
+  const used = rt.upstream ? "The router uses it as " + rt.upstream + (rt.window ? ", with a window of " + num(rt.window) + " tokens." : ", but its window is 0, so it gets no requests.")
+    : "The router does not use it yet.";
+  const loaded = rt.loaded && rt.loaded.length ? " Loaded now: " + rt.loaded.join(", ") + "." : rt.running ? " Nothing is loaded now." : "";
+  return h("li", { className: "poly-lm-runtime" },
+    h("div", { className: "poly-lm-runtime-head" },
+      h(StatusDot, { state: rt.running ? "ok" : rt.installed ? "bad" : "off" }),
+      h("strong", null, LmRuntimeName[rt.kind] || rt.kind), h("span", null, word),
+      rt.version ? h("span", { className: "poly-muted" }, "version " + rt.version) : null,
+      rt.url ? h("span", { className: "poly-mono poly-muted" }, rt.url) : null),
+    h("p", { className: "poly-muted poly-lm-line" }, used + loaded),
+    h(LmRuntimeFix, props));
+}
+
+/** The one step that makes a runtime useful: install it, start it, or add it to the router. */
+function LmRuntimeFix(props) {
+  const rt = props.runtime, ctx = props.ctx;
+  if (rt.kind === "llamacpp") {
+    if (!rt.running) return h("p", { className: "poly-muted poly-lm-line" }, "Start a local model in Hermes, and its server answers here.");
+    return rt.upstream ? null : h(LmAction, { id: "llamacpp.add_local", label: "Use Hermes's own local model", ctx: ctx });
+  }
+  if (!rt.installed) return h(CopyCommand, { command: props.install, note: "Installs Ollama. Then come back here." });
+  if (!rt.running) {
+    return props.platform === "darwin" ? h(LmAction, { id: "ollama.start", label: "Start Ollama and keep it running", ctx: ctx })
+      : h(CopyCommand, { command: "ollama serve", note: "Or open the Ollama app." });
+  }
+  return rt.upstream ? null : h(LmAddOllama, { url: rt.url, ctx: ctx });
+}
+
+function LmAddOllama(props) {
+  const [win, setWin] = useState("32768");
+  return h("div", { className: "poly-lm-fix" },
+    h(LmWindowSelect, { id: "poly-lm-add-window", value: win, label: "Context window for Ollama's models", onChange: setWin }),
+    h(LmAction, { id: "ollama.add_local", label: "Use local Ollama models", args: { url: props.url, window: Number(win) }, ctx: props.ctx }));
+}
+
+/** A window preset, and what an 8k window cannot do [124]. */
+function LmWindowSelect(props) {
+  const note = props.id + "-note", small = props.value === "8192";
+  return h("span", { className: "poly-lm-window" },
+    h(Select, { id: props.id, value: props.value, label: props.label, "aria-describedby": small ? note : undefined,
+      options: LmWindows.map(function (w) { return [String(w), num(w) + " tokens"]; }), onChange: props.onChange }),
+    small ? h("span", { id: note, className: "poly-lm-small" }, "An 8k window serves short requests without tools only.") : null);
+}
+
+function LmLocalTable(props) {
+  if (!props.models.length) return h(EmptyState, null, props.empty);
+  const ctx = props.ctx, can = { test: !LmWhyNot(ctx, "canary.run"), del: !LmWhyNot(ctx, "ollama.delete") };
+  return h(Table, { caption: "Models on this machine", columns: ["Model", "Runtime", "Size", "Context memory", "Fits", "Loaded", "Tool check", "Routes", "Actions"] },
+    props.models.map(function (m) {
+      return h(LmLocalRow, { key: m.runtime + "/" + (m.upstream || "") + "/" + m.name, model: m, routes: props.routes, root: props.roots[m.upstream || ""], can: can, ctx: ctx });
+    }));
+}
+
+function LmLocalRow(props) {
+  const m = props.model;
+  const detail = [m.params, m.quantization, m.family].filter(Boolean).join(" · ");
+  return h("tr", null,
+    h("td", null, h("strong", { className: "poly-mono" }, m.name), detail ? h("div", { className: "poly-muted poly-lm-detail" }, detail) : null,
+      m.cloud ? h(Badge, { tone: "cloud" }, "runs in the cloud") : null, m.embedding ? h(Badge, { tone: "plain" }, "embeddings only") : null),
+    h("td", null, LmRuntimeName[m.runtime] || m.runtime),
+    h("td", { className: "poly-mono" }, bytes(m.size)),
+    h("td", { className: "poly-mono" }, m.kv != null ? bytes(m.kv) + " at " + tokens(m.window) : "unknown"),
+    h("td", null, h(LmFits, { model: m })),
+    h("td", null, m.loaded ? h("span", { className: "poly-lm-loaded" }, h(StatusDot, { state: "ok" }), "loaded") : h("span", { className: "poly-muted" }, "no")),
+    h("td", null, h(LmToolCheck, { model: m })),
+    h("td", null, h(LmRoutes, { routes: m.routes })),
+    h("td", null, h(LmRowActions, props)));
+}
+
+function LmFits(props) {
+  const m = props.model;
+  if (m.cloud) return h("span", { className: "poly-muted" }, "not on this machine");
+  if (m.fits === true) return h(Badge, { tone: "ok" }, "fits");
+  if (m.fits === false) {
+    return h("span", null, h(Badge, { tone: "bad" }, "too big"),
+      m.max_window ? h("span", { className: "poly-muted poly-lm-detail" }, "fits with a window of " + num(m.max_window) + " tokens") : null);
+  }
+  return h("span", { className: "poly-muted" }, "unknown");
+}
+
+function LmToolCheck(props) {
+  const m = props.model, source = LmToolSource[m.tools_source] || m.tools_source || "not tested";
+  return h("span", null,
+    m.tools === "pass" || m.tools === "fail" ? h(Badge, { tone: m.tools === "pass" ? "ok" : "bad" }, m.tools) : null,
+    h("span", { className: "poly-muted" }, source),
+    m.tool_calls === false ? h("div", null, h(Badge, { tone: "warn" }, "no tool calls")) : null);
+}
+
+function LmRowActions(props) {
+  const m = props.model, ctx = props.ctx, chat = !m.embedding;
+  const held = m.routes.length ? "On a route, so it stays." : LmHeld[(m.held_by || [])[0]];
+  return h("div", { className: "poly-lm-actions" },
+    m.slot && chat && m.fits !== false && !m.routes.length && props.routes.length ? h(LmAddToRoute, { slot: m.slot, routes: props.routes, onDone: ctx.reload }) : null,
+    m.slot && chat && props.can.test ? h(LmAction, { id: "canary.run", label: "Test tool calling", args: { model: m.slot }, variant: "outline", ctx: ctx }) : null,
+    m.runtime !== "ollama" ? null : held ? h("span", { className: "poly-muted poly-lm-detail" }, held)
+      : props.can.del ? h(LmAction, { id: "ollama.delete", label: "Delete", args: { model: m.name, url: props.root }, variant: "danger", ctx: ctx }) : null);
+}
+
+/** Puts a model first on a route: the routes as saved now, with this model in front. */
+function LmAddToRoute(props) {
+  const [route, setRoute] = useState("");
+  const [run, setRun] = useState({ busy: false, error: null });
+  function add() {
+    setRun({ busy: true, error: null });
+    api("/settings").then(function (s) {
+      const v = s.router && s.router.values;
+      if (!v) throw new Error((s.router && s.router.problem) || "The router's settings could not be read.");
+      const routes = Object.assign({}, v.routes);
+      routes[route] = [props.slot].concat((routes[route] || []).filter(function (x) { return x !== props.slot; }));
+      return send("PUT", "/settings/router", { routes: routes });
+    }).then(function () {
+      setRun({ busy: false, error: null });
+      notify(props.slot + " is first on " + route);
+      setRoute("");
+      props.onDone();
+    }, function (e) { setRun({ busy: false, error: problem(e) }); });
+  }
+  return h("div", { className: "poly-lm-fix" },
+    h(Select, { value: route, label: "Route to put " + props.slot + " first on", placeholder: "Add to route…", options: props.routes, onChange: setRoute }),
+    h(Button, { disabled: !route || run.busy, onClick: add, "aria-label": "Add " + props.slot + " to the route" }, run.busy ? "Adding…" : "Add"),
+    run.error ? h("p", { className: "poly-action-error", role: "alert" }, run.error) : null);
+}
+
+/** A model to download: first whether it and its context at the window fit this machine, from Ollama's registry,
+    then the download. The window starts at the one the router gives Ollama's models. */
+function LmDownload(props) {
+  const [name, setName] = useState("");
+  const [win, setWin] = useState(String(props.window || 32768));
+  const [check, setCheck] = useState({ phase: "idle", model: null, window: null, advice: null, error: null });
+  const model = name.trim();
+  function ask(at) {
+    at = at || win;
+    if (!model || check.phase === "busy") return;
+    setCheck({ phase: "busy", model: model, window: at, advice: null, error: null });
+    api("/ollama/advice?model=" + encodeURIComponent(model) + "&window=" + at).then(function (a) {
+      setCheck({ phase: "done", model: model, window: at, advice: a, error: null });
+    }, function (e) { setCheck({ phase: "failed", model: model, window: at, advice: null, error: problem(e) }); });
+  }
+  function retry(at) { setWin(at); ask(at); }
+  return h("div", { className: "poly-lm-download" },
+    props.suggest ? h(LmSuggest, { suggest: props.suggest, root: props.root, window: Number(win), ctx: props.ctx }) : null,
+    h("div", { className: "poly-lm-fix" },
+      h(Input, { id: "poly-lm-pull", className: "poly-lm-name", value: name, placeholder: "qwen3:8b", "aria-label": "Model to download",
+        "aria-describedby": "poly-lm-pull-help", onChange: function (e) { setName(e.target.value); },
+        onKeyDown: function (e) { if (e.key === "Enter") { e.preventDefault(); ask(); } } }),
+      h(LmWindowSelect, { id: "poly-lm-pull-window", value: win, label: "Context window to check the fit at", onChange: setWin }),
+      h(Button, { disabled: !model || check.phase === "busy", onClick: function () { ask(); } }, check.phase === "busy" ? "Checking…" : "Check the fit")),
+    h("p", { id: "poly-lm-pull-help", className: "poly-muted poly-lm-note" }, "A name from ollama.com/library, such as qwen3:8b. Polytropos checks its size and its context at the window against this machine's RAM before anything downloads."),
+    props.window && Number(win) !== props.window ? h("p", { className: "poly-muted poly-lm-note" }, "The router gives Ollama's models a " + num(props.window) + "-token window. Settings, Router changes it.") : null,
+    check.error ? h("p", { className: "poly-action-error", role: "alert" }, check.error) : null,
+    check.advice && check.model === model && check.window === win
+      ? h(LmAdvice, { key: check.model + " " + check.window, advice: check.advice, root: props.root, window: Number(win), onWindow: retry, ctx: props.ctx }) : null);
+}
+
+/** A small chat model to download while Ollama holds none [124], in one click: the download checks the fit first. */
+function LmSuggest(props) {
+  const s = props.suggest;
+  const tools = s.tools === "pass" ? " It passes the tool check of the public matrix on this Ollama version."
+    : " Its tool check is not known yet: " + (LmToolSource[s.tools_source] || "not tested") + ".";
+  return h("div", { className: "poly-lm-suggest" },
+    h("p", null, "Ollama holds no chat model yet. " + s.model + " is a small one." + tools),
+    h(LmAction, { id: "ollama.pull", label: "Download " + s.model, args: { model: s.model, url: props.root, window: props.window }, ctx: props.ctx }));
+}
+
+function LmAdvice(props) {
+  const a = props.advice, v = LmVerdict[a.verdict] || LmVerdict.unknown;
+  return h("div", { className: "poly-lm-advice", role: "status" },
+    h("p", null, h(Badge, { tone: v[0] }, v[1]), a.model + (a.size ? ", " + bytes(a.size) + " to download. " : ". "), a.text),
+    a.verdict !== "no" ? h(LmAction, { id: "ollama.pull", label: "Download " + a.model, args: { model: a.model, url: props.root, window: props.window }, ctx: props.ctx })
+      : h("div", { className: "poly-lm-fix" },
+        a.max_window ? h(Button, { onClick: function () { props.onWindow(String(a.max_window)); } }, "Check at " + num(a.max_window) + " tokens") : null,
+        h(CopyCommand, { command: "ollama pull " + a.model, note: "Polytropos does not download it. To try anyway, run this yourself." })));
+}
+
+// --- in the cloud
+
+function LmCloud(props) {
+  const ctx = props.ctx;
+  const [all, setAll] = useState(false);
+  const [filter, setFilter] = useState("");
+  const c = usePoll("/cloud-models" + (all ? "?all=true" : ""), 30000);
+  const last = useRef(null);
+  if (c.data) last.current = c.data;
+  const d = c.data || last.current;  // the other list until this one arrives, so the controls stay where they are
+  function done() { c.reload(); ctx.acts.reload(); }
+  const body = !d ? (c.error ? h(ErrorState, { error: c.error, title: "Could not read FreeLLMAPI's models", onRetry: c.reload })
+    : h(Skeleton, { lines: 4, label: "Loading the cloud models" }))
+    : !d.available ? h(EmptyState, null, d.reason + ".")
+    : h(LmCloudList, { data: d, all: all, setAll: setAll, filter: filter, setFilter: setFilter, loading: !c.data && !c.error, error: c.error, ctx: ctx, onDone: done });
+  return h(Card, { title: "Free cloud models (FreeLLMAPI)", extra: d && d.available ? h("span", { className: "poly-muted" }, LmCounts(d.counts)) : null }, body);
+}
+
+function LmCounts(counts) {
+  counts = counts || {};
+  const total = Object.keys(counts).reduce(function (n, k) { return n + counts[k]; }, 0);
+  return num(counts.ready || 0) + " of " + plural(total, "model") + " ready";
+}
+
+/** In routes first, then ready, then the rest. */
+function LmRank(m) { return m.routes.length ? 0 : m.ready ? 1 : 2; }
+
+function LmCloudList(props) {
+  const d = props.data, ctx = props.ctx, q = props.filter.trim().toLowerCase();
+  const rows = (d.models || []).filter(function (m) {
+    return !q || [m.id, m.name, m.owner].some(function (x) { return x && String(x).toLowerCase().indexOf(q) >= 0; });
+  });
+  function kind(k) { return rows.filter(function (m) { return m.kind === k; }); }
+  const models = kind("model").map(function (m, i) { return [m, i]; })  // FreeLLMAPI's order within each rank
+    .sort(function (a, b) { return LmRank(a[0]) - LmRank(b[0]) || a[1] - b[1]; }).map(function (p) { return p[0]; });
+  const routers = kind("router"), aliases = kind("alias"), tests = LmWhyNot(ctx, "canary.run");
+  return h("div", null,
+    h("div", { className: "poly-lm-controls" },
+      h(Input, { className: "poly-lm-name", value: props.filter, placeholder: "Filter by name or provider", "aria-label": "Filter the cloud models",
+        onChange: function (e) { props.setFilter(e.target.value); } }),
+      h("label", { className: "poly-lm-switch", htmlFor: "poly-lm-all" }, h(Switch, { id: "poly-lm-all", on: props.all, onChange: props.setAll }), "Show all models")),
+    h("p", { className: "poly-muted poly-lm-note" }, props.all ? "Every model FreeLLMAPI knows, also those that need a key or are exhausted."
+      : "The models that can answer now, and those a route holds."),
+    props.error ? h(Problem, { text: "Could not refresh this list: " + props.error }) : null,
+    props.loading ? h("p", { className: "poly-muted", role: "status" }, "Loading…") : null,
+    tests ? h("p", { className: "poly-muted poly-lm-note" }, "Tool checks: " + tests) : null,
+    rows.length ? null : h(EmptyState, { action: props.all || q ? null : h(Button, { onClick: function () { props.setAll(true); } }, "Show all models") },
+      q ? "No cloud model matches " + props.filter.trim() + "." : props.all ? "FreeLLMAPI lists no models."
+        : "No cloud model can answer now: they need a key, or their quota is used up until it resets."),
+    routers.length ? h(Section, { title: "FreeLLMAPI's routers" }, h("ul", { className: "poly-lm-list" }, routers.map(function (m) {
+      return h(LmCloudItem, { key: m.id, model: m, text: LmRouterText[m.id] || (m.id.indexOf("auto:") === 0 ? "The models of FreeLLMAPI's chain " + m.id.slice(5) + ", in its order." : m.name),
+        test: !tests, ctx: ctx, onDone: props.onDone });
+    }))) : null,
+    models.length ? h(Section, { title: "Models" }, h(LmCloudTable, { models: models, test: !tests, ctx: ctx, onDone: props.onDone })) : null,
+    aliases.length ? h(Section, { title: "Aliases" }, h("ul", { className: "poly-lm-list" }, aliases.map(function (m) {
+      return h(LmCloudItem, { key: m.id, model: m, text: "FreeLLMAPI's name for a free model it picks, for apps that ask for Claude. It is not Claude.", test: false, ctx: ctx });
+    }))) : null);
+}
+
+function LmCloudItem(props) {
+  const m = props.model;
+  return h("li", null, h("span", { className: "poly-mono" }, m.id), h(LmStatusBadge, { status: m.status }),
+    h("span", { className: "poly-muted" }, "routes:"), h(LmRoutes, { routes: m.routes }),
+    m.tested ? h(Badge, { tone: m.tested === "pass" ? "ok" : "bad" }, "tool check " + m.tested) : null,
+    props.text ? h("span", { className: "poly-lm-why" }, props.text) : null,
+    props.test && m.ready ? h(LmAction, { id: "canary.run", label: "Test tool calling", args: { model: m.slot }, variant: "outline", ctx: props.ctx, onDone: props.onDone }) : null);
+}
+
+function LmCloudTable(props) {
+  const shown = props.models.slice(0, LmCap);
+  return h("div", null,
+    h(Table, { caption: "FreeLLMAPI's models", columns: ["Model", "Provider", "Window", "Tools", "Status", "Routes", "Tool check"] },
+      shown.map(function (m) { return h(LmCloudRow, { key: m.id, model: m, test: props.test, ctx: props.ctx, onDone: props.onDone }); })),
+    props.models.length > shown.length ? h("p", { className: "poly-muted poly-lm-note" }, "Showing " + num(shown.length) + " of " + num(props.models.length) + ". Filter to find the others.") : null);
+}
+
+function LmCloudRow(props) {
+  const m = props.model;
+  return h("tr", null,
+    h("td", null, h("span", { className: "poly-mono" }, m.id), m.name && m.name !== m.id ? h("div", { className: "poly-muted poly-lm-detail" }, m.name) : null),
+    h("td", null, m.owner || "unknown"),
+    h("td", null, h("span", { className: "poly-mono" }, m.window ? tokens(m.window) : "unknown"), m.small ? h(Badge, { tone: "warn" }, "under 64k") : null),
+    h("td", null, m.tools === true ? h(Badge, { tone: "ok" }, "tools") : m.tools === false ? h(Badge, { tone: "plain" }, "no tools") : h("span", { className: "poly-muted" }, "unknown")),
+    h("td", null, h(LmStatusBadge, { status: m.status })),
+    h("td", null, h(LmRoutes, { routes: m.routes })),
+    h("td", null, m.tested ? h(Badge, { tone: m.tested === "pass" ? "ok" : "bad" }, m.tested) : h("span", { className: "poly-muted" }, "not tested"),
+      props.test && m.ready ? h(LmAction, { id: "canary.run", label: "Test tool calling", args: { model: m.slot }, variant: "outline", ctx: props.ctx, onDone: props.onDone }) : null));
+}
+
+POLY.views.push({ id: "models", label: "Models", order: 30, Component: LmModels });
+POLY.help.push({ view: "models", term: "Fits", text: "Whether the model and its context memory fit next to what is loaded now, with 4.3 GB kept for the system. A model that does not fit may still fit with a smaller window." });
+POLY.help.push({ view: "models", term: "Context memory", text: "What the model's context (its KV cache) takes at the upstream's window. It grows with the window." });
+POLY.help.push({ view: "models", term: "Tool check", text: "Whether the model makes tool calls Hermes can use: tested here with Test tool calling, from the public stack-canary matrix, or not known yet. The router tries a model that failed it last." });
+POLY.help.push({ view: "models", term: "Window 0", text: "A local upstream whose context window is 0 gets no requests: the router passes it over." });
+POLY.help.push({ view: "models", term: "Ready, needs a key, exhausted", text: "FreeLLMAPI's word for each cloud model. Ready: a request works now. Needs a key: no key of yours serves it. Exhausted: every key that serves it is at its limit until a reset. Turned off: switched off in FreeLLMAPI's own settings." });
+POLY.help.push({ view: "models", term: "Under 64k", text: "A window under 64,000 tokens, the least Hermes works with." });
+POLY.help.push({ view: "models", term: "Routers and aliases", text: "auto, auto:fast, auto:smart and fusion are not models: FreeLLMAPI picks a ready model per request. claude-opus-4-5 and its kin are its names for a free model, for apps that ask for Claude." });
 
 // --- src/53-view-quota.js
 // --- ?view=quota, the old Quota view's address, opens the FreeLLMAPI view that replaced it (freellmapi-ui). The
@@ -2693,22 +3043,75 @@ POLY.views.push({ id: "settings", label: "Settings", order: 90, Component: Setti
 POLY.help.push({ view: "settings", term: "Draft", text: "Changes you have not saved yet. They stay while you look at other views, until you save or revert them; a reload drops them, so the browser asks first." });
 
 // --- src/57-settings-machine.js
-// --- settings section: this machine (the memory guard and staying awake)
+// --- settings section: this machine. The memory guard with its limits on Windows [137], Hermes's own reading of
+// memory and its keep-awake setting [186], and whether the machine sleeps while the gateway runs [38].
 
-function MachineSettings(props) {
-  const own = props.data.polytropos;
-  if (!own || !own.values) return null;
-  return h(SettingsCard, { id: "machine", section: "polytropos", title: "This machine", applies: "From the next turn", onSaved: props.onSaved, values: own.values,
-    render: function (d, set) {
+const LmTone = { normal: "ok", ok: "ok", warning: "warn", elevated: "warn", warn: "warn", critical: "bad", fail: "bad" };
+
+function LmMachineSettings(props) {
+  const own = props.data.polytropos, has = !!(own && own.values);
+  const machine = usePoll(has ? "/machine" : null, 10000);
+  const acts = usePoll(has ? "/actions" : null, 30000);
+  if (!has) return null;
+  const m = machine.data, win = !!(m && m.platform === "win32");
+  const ctx = { acts: acts, byId: LmEntries(acts), reload: function () { machine.reload(); acts.reload(); } };
+  return h(SettingsCard, { id: "machine", section: "polytropos", title: "This machine", applies: "From the next turn", onSaved: props.onSaved,
+    values: Object.assign({}, own.values, own.limits || {}),
+    render: function (d, set, bad) {
+      const order = win && d.guard_load_warning_pct >= d.guard_load_critical_pct;
       return h("div", { className: "poly-form" },
+        h(LmMachineFacts, { machine: machine, ctx: ctx }),
         h(Field, { id: "poly-guard", label: "Pause local turns under memory pressure", help: "A local model at high memory pressure can freeze this machine." },
           h(Switch, { id: "poly-guard", label: "Pause local turns under memory pressure", on: d.guard_hook, onChange: function (v) { set("guard_hook", v); } })),
-        h(Field, { id: "poly-awake", label: "Keep the machine awake during a turn", help: "For two hours at most." },
+        win ? h(Field, { id: "poly-lm-warn", label: "Pause local turns from", help: "Percent of RAM in use, 50 to 99. Windows tells no memory pressure, so the guard counts this.",
+          error: order ? "Pick a share below the one that stops a running turn." : bad === "guard_load_warning_pct" ? "A whole number from 50 to 99, below the one under it." : null },
+          h(NumberInput, { id: "poly-lm-warn", value: d.guard_load_warning_pct, min: 50, max: 99, step: 1, onChange: function (v) { set("guard_load_warning_pct", v); } })) : null,
+        win ? h(Field, { id: "poly-lm-stop", label: "Stop a running local turn from", help: "Percent of RAM in use, 50 to 99, above the one that pauses.",
+          error: bad === "guard_load_critical_pct" ? "A whole number from 50 to 99." : null },
+          h(NumberInput, { id: "poly-lm-stop", value: d.guard_load_critical_pct, min: 50, max: 99, step: 1, onChange: function (v) { set("guard_load_critical_pct", v); } })) : null,
+        h(Field, { id: "poly-awake", label: "Keep the machine awake during a turn", help: LmAwakeHelp(m) },
           h(Switch, { id: "poly-awake", label: "Keep the machine awake during a turn", on: d.awake, onChange: function (v) { set("awake", v); } })));
     } });
 }
 
-POLY.settingsSections.push({ id: "machine", label: "This machine", order: 40, Component: MachineSettings });
+function LmAwakeHelp(m) {
+  const gone = m && m.awake && !m.awake.works ? " " + m.awake.needs + " is not on this machine, so this switch does nothing here." : "";
+  return "For two hours at most. Hermes Desktop has its own: Settings, Keep computer awake, While working. With that on, this one can stay off." + gone;
+}
+
+/** What this machine tells now: RAM, the guard's verdict next to Hermes's own, and the doctor's sleep check. */
+function LmMachineFacts(props) {
+  const p = props.machine, m = p.data;
+  if (!m) {
+    if (p.missing) return h("p", { className: "poly-muted poly-small" }, "This server does not report this machine's memory.");
+    return p.error ? h(ErrorState, { error: p.error, title: "Could not read this machine", onRetry: p.reload }) : h(Skeleton, { lines: 3, label: "Reading this machine" });
+  }
+  const ram = m.ram || {}, g = m.guard || {}, hp = m.hermes;
+  return h("div", { className: "poly-lm-machine" },
+    p.error ? h(Problem, { text: "Could not refresh this: " + p.error }) : null,
+    h(KeyValue, { items: [
+      ["RAM", ram.total ? bytes(ram.available) + " free of " + bytes(ram.total) + (m.load_pct != null ? ", " + m.load_pct + "% in use" : "") : "unknown"],
+      ["Memory guard", h("span", { className: "poly-lm-loaded" }, h(Badge, { tone: g.allowed ? "ok" : "bad" }, g.allowed ? "local turns run" : "local turns wait"),
+        h("span", { className: "poly-muted" }, "pressure " + (g.pressure || "unknown") + (g.reason ? ": " + g.reason : "")))],
+      ["Hermes's reading", hp && hp.pressure ? h("span", { className: "poly-lm-loaded" }, h(Badge, { tone: LmTone[hp.pressure] || "plain" }, hp.pressure),
+        hp.system_total_mb ? h("span", { className: "poly-muted" }, num(hp.system_available_mb) + " MB free of " + num(hp.system_total_mb) + " MB") : null)
+        : h("span", { className: "poly-muted" }, "not reported by this Hermes")],
+      ["Sleep", h(LmSleep, { sleep: m.sleep, ctx: props.ctx })],
+    ] }));
+}
+
+function LmSleep(props) {
+  const s = props.sleep;
+  return h("div", { className: "poly-lm-sleep" },
+    s ? h("span", { className: "poly-lm-loaded" }, h(Badge, { tone: LmTone[s.status] || "plain" }, s.status), s.label)
+      : h("span", { className: "poly-muted" }, "No result yet. The doctor checks it while the gateway runs in the background."),
+    s && s.detail ? h("span", { className: "poly-muted poly-lm-detail" }, s.detail) : null,
+    s && s.fix ? h(CopyCommand, { command: s.fix }) : null,
+    h(LmAction, { id: "doctor.run", label: s ? "Check again" : "Run the doctor", variant: "ghost", ctx: props.ctx }));
+}
+
+POLY.settingsSections.push({ id: "machine", label: "This machine", order: 40, Component: LmMachineSettings });
+POLY.help.push({ view: "settings", term: "Memory guard", text: "Polytropos pauses local turns while memory runs short, so a local model cannot freeze this machine. Hermes's own reading is shown next to it; on Windows the guard counts the share of RAM in use." });
 
 // --- src/57-settings-memory.js
 // --- settings section: stored memories and cloud models, and Holographic's recall budget
@@ -2764,7 +3167,7 @@ POLY.settingsSections.push({ id: "polymetis", label: "Polymetis", order: 50, Com
 // --- src/57-settings-router.js
 // --- settings section: the router's steps, its log and the context windows
 
-function RouterSettings(props) {
+function LmRouterSettings(props) {
   const r = props.data.router || {}, rv = r.values;
   if (!rv) return null;
   // Without an upstreams section in config.yaml the router runs on its default upstreams, and there is no place to
@@ -2779,9 +3182,12 @@ function RouterSettings(props) {
         h(Field, { id: "poly-traces", label: "Routing log", help: "One line per request, without message text, for this tab. At most about 10 MB." },
           h(Switch, { id: "poly-traces", label: "Routing log", on: d.save_traces, onChange: function (v) { set("save_traces", v); } })),
         (r.upstreams || []).map(function (u) {
+          // the window-0 trap [2]: a local upstream on a route gets nothing while its window is 0
+          const zero = u.local && !d.context_windows[u.name] && LmOnRoute(rv.routes, u.name);
           return h(Field, { key: u.name, id: "poly-window-" + u.name, label: "Context window of " + u.name,
             help: (u.local ? "Local" : "Cloud") + " · " + u.base_url + (u.api_key_env ? " · key " + u.api_key_env : "") +
-              (fixed ? ". It comes from the router's defaults; to change it, add an upstreams section to config.yaml." : u.local ? ". 0 sends it nothing." : ". 0 means the default below.") },
+              (fixed ? ". It comes from the router's defaults; to change it, add an upstreams section to config.yaml." : u.local ? ". 0 sends it nothing." : ". 0 means the default below."),
+            error: zero ? "The router sends " + u.name + " nothing while this is 0, and a route uses it. " + num(32768) + " tokens is a good start." : null },
             h(NumberInput, { id: "poly-window-" + u.name, value: d.context_windows[u.name], min: 0, max: 10000000, step: 1024, disabled: fixed,
               onChange: function (v) { const w = Object.assign({}, d.context_windows); w[u.name] = v || 0; set("context_windows", w); } }));
         }),
@@ -2791,37 +3197,167 @@ function RouterSettings(props) {
     } });
 }
 
-POLY.settingsSections.push({ id: "router", label: "Router", order: 20, Component: RouterSettings });
+/** Whether a route of `routes` (name -> ["upstream/model"]) uses the upstream `name`. */
+function LmOnRoute(routes, name) {
+  return Object.keys(routes || {}).some(function (k) { return routes[k].some(function (s) { return upstreamOf(s) === name; }); });
+}
+
+POLY.settingsSections.push({ id: "router", label: "Router", order: 20, Component: LmRouterSettings });
 
 // --- src/57-settings-routes.js
-// --- settings section: the routes, the default route, the classifier and the channel hints
+// --- settings section: the routes, the default route, the classifier and the channel hints. The lists offer only the
+// models that can answer now: a local one that fits this machine, and a cloud one FreeLLMAPI calls ready [32] [74].
 
-function RoutesSettings(props) {
+const LmPseudo = ["auto", "auto:fast", "auto:smart"];  // FreeLLMAPI takes all three, and lists only auto
+
+function LmRoutesSettings(props) {
   const r = props.data.router || {}, rv = r.values;
+  const local = usePoll(rv ? "/local-models" : null, 30000);
+  const cloud = usePoll(rv ? "/cloud-models?all=true" : null, 60000);  // all: a route's model that cannot answer says why
   if (!rv) return null;
+  const usable = LmUsable(r, local, cloud);
   function isLocal(slot) { return slotIsLocal(r.upstreams, slot); }
   const routeNames = Object.keys(rv.routes || {});
   return h(SettingsCard, { id: "routes", section: "router", title: "Routes", applies: "From the next turn", onSaved: props.onSaved,
     values: { routes: rv.routes, default_route: rv.default_route, channel_hints: rv.channel_hints, classifier: rv.classifier },
     render: function (d, set, bad) {
+      const model = d.classifier ? d.classifier.model : "";
       return h("div", { className: "poly-form" },
+        usable.note ? h("p", { className: "poly-muted poly-lm-note", role: "status" }, usable.note) : null,
         h("div", { className: "poly-routes" }, Object.keys(d.routes).map(function (name) {
-          return h(RouteList, { key: name, name: name, slots: d.routes[name], options: r.slots, isLocal: isLocal,
+          return h(LmRouteList, { key: name, name: name, slots: d.routes[name], usable: usable, isLocal: isLocal,
             onChange: function (next) { const routes = Object.assign({}, d.routes); routes[name] = next; set("routes", routes); } });
         })),
+        h(LmPseudoHelp),
         h(Field, { id: "poly-default-route", label: "Default route", help: "When the classifier is off or gives no answer.", error: bad === "default_route" ? "Pick a route that exists" : null },
           h(Select, { id: "poly-default-route", value: d.default_route, options: routeNames, onChange: function (v) { set("default_route", v); } })),
         h(Field, { id: "poly-classifier", label: "Classifier", help: "Picks simple or complex per turn. A cloud classifier sees up to 2,000 characters of the message, never its recalled memory." },
           h("div", { className: "poly-inline" },
-            h(Select, { id: "poly-classifier", value: d.classifier ? d.classifier.model : "", options: [["", "Off: always the default route"]].concat(r.slots.map(function (s) { return [s, s]; })),
+            h(LmSlotSelect, { id: "poly-classifier", value: model, first: "Off: always the default route", groups: LmWith(usable.groups, model),
               onChange: function (v) { set("classifier", v ? { model: v, max_tokens: d.classifier ? d.classifier.max_tokens : 16, timeout_s: d.classifier ? d.classifier.timeout_s : 8 } : null); } }),
+            usable.info[model] ? h(Badge, { tone: "warn" }, usable.info[model]) : null,
             d.classifier ? h("label", { className: "poly-inline-label" }, "timeout s ", h(NumberInput, { value: d.classifier.timeout_s, min: 1, max: 60, step: 0.5, onChange: function (v) { set("classifier", Object.assign({}, d.classifier, { timeout_s: v })); } })) : null)),
         h(Field, { id: "poly-hints", label: "Channel hints", help: "Turns from these platforms take this route and skip the classifier." },
           h(Hints, { id: "poly-hints", value: d.channel_hints, platforms: r.platforms, routes: routeNames, itemLabel: "Route", onChange: function (v) { set("channel_hints", v); } })));
     } });
 }
 
-POLY.settingsSections.push({ id: "routes", label: "Routes", order: 10, Component: RoutesSettings });
+/** What a route can use now, grouped for a select ([[label, [[slot, text]]]]), and why each other known model cannot
+    answer (info: slot -> words). Until both boards answer, every model the router knows, with a note that says so. */
+function LmUsable(r, local, cloud) {
+  const ld = local.data, cd = cloud.data, here = [], away = [], others = [], info = {};
+  if (!ld || !cd) {
+    (r.slots || []).forEach(function (s) { (slotIsLocal(r.upstreams, s) ? here : away).push([s, s]); });
+    const failed = local.error || cloud.error, all = ", so the lists hold every model the router knows.";
+    return { groups: [["On this machine", here], ["Cloud models", away]], info: info,
+      note: local.missing || cloud.missing ? "This server cannot tell which models can answer" + all
+        : failed ? "Could not check which models can answer (" + failed + ")" + all : "Checking which models can answer now…" };
+  }
+  (ld.models || []).forEach(function (m) {
+    if (!m.slot) return;
+    const why = m.embedding ? "embeddings only" : m.fits === false ? "too big for this machine" : null;
+    if (why) info[m.slot] = why;
+    else (m.cloud ? away : here).push([m.slot, m.slot + (m.tools === "fail" ? ", failed the tool check" : "")]);
+  });
+  (cd.models || []).forEach(function (c) {
+    if (!c.ready) info[c.slot] = (LmStatus[c.status] || [null, "cannot answer now"])[1];
+    else if (c.kind === "model") away.push([c.slot, c.slot + (c.small ? ", window under 64k" : "") + (c.tools === false ? ", no tool calls" : "")]);
+    else if (c.kind === "router" && LmPseudo.indexOf(c.id) < 0) others.push([c.slot, c.slot]);
+  });
+  const fl = (r.upstreams || []).some(function (u) { return u.name === "freellmapi"; });
+  const routers = (fl ? LmPseudo.map(function (id) { const s = "freellmapi/" + id; return [s, s + (info[s] ? ", " + info[s] : "")]; }) : []).concat(others);
+  // an upstream neither board covers, such as one written by hand: its models stay offered, unjudged
+  const covered = { freellmapi: true }, rest = [];
+  (ld.runtimes || []).forEach(function (rt) { if (rt.upstream) covered[rt.upstream] = true; });
+  (r.slots || []).forEach(function (s) { if (!covered[upstreamOf(s)]) rest.push([s, s]); });
+  return { groups: [["On this machine", here], ["FreeLLMAPI's routers", routers], ["Cloud models", away], ["Other upstreams", rest]], info: info,
+    note: cd.available ? null : "FreeLLMAPI does not answer (" + cd.reason + "), so only its routers are offered from it." };
+}
+
+/** The groups with `value` added when none holds it, so a select still shows a saved model that cannot answer now. */
+function LmWith(groups, value) {
+  const known = !value || groups.some(function (g) { return g[1].some(function (o) { return o[0] === value; }); });
+  return known ? groups : groups.concat([["Cannot answer now", [[value, value]]]]);
+}
+
+/** A native select of models in groups. `first` is an option with the value "". */
+function LmSlotSelect(props) {
+  return h("select", { id: props.id, ref: props.inputRef, className: "poly-input poly-select", value: props.value, "aria-label": props.label,
+    "aria-describedby": props["aria-describedby"], onChange: function (e) { props.onChange(e.target.value); } },
+    props.first ? h("option", { value: "" }, props.first) : null,
+    props.groups.map(function (g) {
+      return g[1].length ? h("optgroup", { key: g[0], label: g[0] }, g[1].map(function (o) { return h("option", { key: o[0], value: o[0] }, o[1]); })) : null;
+    }));
+}
+
+/** One route: its models in the order the router tries them, each with up, down and remove buttons, and a select to
+    add one that can answer. A moved model slides to its new place (FLIP; reduced motion turns it off), the focus stays
+    on the button that moved it, and screen readers hear where it went. */
+function LmRouteList(props) {
+  const slots = props.slots, usable = props.usable;
+  const flip = useFlip(slots);
+  const controls = useRef({}), refocus = useRef(null);
+  const [adding, setAdding] = useState("");
+  const [said, setSaid] = useState("");
+  useEffect(function () {  // React may move the focused row in the page, or turn its button off: focus comes back here
+    const key = refocus.current, el = key && controls.current[key];
+    refocus.current = null;
+    if (el && el.focus) el.focus();
+  });
+  function control(key) { return function (el) { controls.current[key] = el; }; }
+  function change(next, focus, words) { refocus.current = focus; setSaid(words); props.onChange(next); }
+  function move(i, by) {
+    const j = i + by, next = slots.slice();
+    if (j < 0 || j >= slots.length) return;
+    next[i] = slots[j];
+    next[j] = slots[i];
+    const same = by < 0 ? j > 0 : j < next.length - 1;  // the same button still works there, else the other one
+    change(next, slots[i] + ((by < 0) === same ? "|up" : "|down"), slots[i] + " moved to place " + (j + 1) + " of " + next.length + " on " + props.name);
+  }
+  function remove(i) {
+    const next = slots.filter(function (s, k) { return k !== i; });
+    change(next, next.length > 1 ? next[Math.min(i, next.length - 1)] + "|remove" : "add", slots[i] + " removed from " + props.name);
+  }
+  function add() {
+    if (!adding) return;
+    change(slots.concat([adding]), "add", adding + " added to " + props.name + " in place " + (slots.length + 1));
+    setAdding("");
+  }
+  const taken = {};
+  slots.forEach(function (s) { taken[s] = true; });
+  const groups = usable.groups.map(function (g) { return [g[0], g[1].filter(function (o) { return !taken[o[0]]; })]; });
+  return h("div", { className: "poly-route" },
+    h("div", { className: "poly-route-head" }, h("strong", null, props.name), h("span", { className: "poly-muted" }, props.name === "simple" ? " then the models of complex" : "")),
+    h("ol", { className: "poly-route-list", "aria-label": "Models of " + props.name + ", tried in this order" }, slots.map(function (s, i) {
+      const why = usable.info[s];
+      return h("li", { key: s, ref: flip(s), className: "poly-route-item" + (why ? " poly-lm-unready" : "") },
+        h("span", { className: "poly-route-n" }, i + 1),
+        h(Where, { local: props.isLocal(s) }),
+        h("span", { className: "poly-mono poly-route-slot" }, s),
+        why ? h(Badge, { tone: "warn" }, why) : null,
+        h("span", { className: "poly-route-buttons" },
+          h("button", { type: "button", ref: control(s + "|up"), className: "poly-icon-btn", "aria-label": "Move " + s + " up", disabled: i === 0, onClick: function () { move(i, -1); } }, "↑"),
+          h("button", { type: "button", ref: control(s + "|down"), className: "poly-icon-btn", "aria-label": "Move " + s + " down", disabled: i === slots.length - 1, onClick: function () { move(i, 1); } }, "↓"),
+          h("button", { type: "button", ref: control(s + "|remove"), className: "poly-icon-btn", "aria-label": "Remove " + s + " from " + props.name, disabled: slots.length === 1, onClick: function () { remove(i); } }, "×")));
+    })),
+    groups.some(function (g) { return g[1].length; }) ? h("div", { className: "poly-route-add" },
+      h(LmSlotSelect, { inputRef: control("add"), value: adding, label: "Model to add to " + props.name, first: "Add a model…", groups: groups, onChange: setAdding }),
+      h(Button, { disabled: !adding, onClick: add, "aria-label": "Add the model to " + props.name }, "Add")) : null,
+    h("span", { className: "poly-sr", "aria-live": "polite" }, said));
+}
+
+function LmPseudoHelp() {
+  return h("details", { className: "poly-lm-pseudo" },
+    h("summary", null, "What auto, auto:fast and auto:smart are"),
+    h("dl", null, LmPseudo.concat(["fusion"]).map(function (id) {
+      return h("div", { key: id }, h("dt", { className: "poly-mono" }, "freellmapi/" + id), h("dd", null, LmRouterText[id]));
+    })),
+    h("p", { className: "poly-muted" }, "They are not models: FreeLLMAPI picks a ready model for each request, so a route that ends with one keeps working while single models run out of quota. The lists offer only models that can answer now: a local one that fits this machine, and a cloud one FreeLLMAPI calls ready."));
+}
+
+POLY.settingsSections.push({ id: "routes", label: "Routes", order: 10, Component: LmRoutesSettings });
+POLY.help.push({ view: "settings", term: "auto, auto:fast, auto:smart", text: "FreeLLMAPI's routers, not models: for each request FreeLLMAPI picks a ready model, from its fallback chain (auto), the fastest (auto:fast) or the most capable (auto:smart)." });
+POLY.help.push({ view: "settings", term: "Cannot answer now", text: "A model on a route that would not answer today: a cloud model without a key or with its quota used up, or a local model too big for this machine. The router passes it over." });
 
 // --- src/58-freellmapi-ui-view.js
 // --- FreeLLMAPI: the view that replaced Quota (freellmapi-ui work package). Health with one fix per state, the
@@ -4397,6 +4933,59 @@ function FlEnvCard() {
 }
 
 POLY.slots.push({ slot: "env:top", Component: FlEnvCard });
+
+// --- src/73-slot-models-local-models.js
+// --- the card on Hermes's Models page [110]: Hermes counts every request through the router as the model auto, so
+// this card says which models answered them, on this machine and in the cloud (the router's tally, docs/dev/tally.md).
+
+const LmPeriods = [7, 30, 90];  // the periods of Hermes's Models page
+const LmTop = 5;
+
+function LmModelsCard() {
+  const [days, setDays] = useState(30);  // Hermes's Models page opens on 30 days and keeps its period to itself
+  const t = usePoll("/tally?days=" + days, 60000);
+  const last = useRef(null);
+  if (t.data) last.current = t.data;
+  if (t.missing) return null;  // a server without the tally
+  const d = t.data || (t.error ? null : last.current);  // the other period's numbers until this one's arrive
+  return h("div", { className: "poly poly-slot" }, h(Card, { title: "Polytropos: who answered auto",
+    extra: h("div", { className: "poly-inline" },
+      h("div", { className: "poly-chips", role: "group", "aria-label": "Period" }, LmPeriods.map(function (n) {
+        return h("button", { key: n, type: "button", "aria-pressed": days === n, className: "poly-chip" + (days === n ? " poly-chip-on" : ""), onClick: function () { setDays(n); } }, n + " days");
+      })),
+      h(ViewLink, { view: "models" }, "Open Polytropos models ", h(Icon, { name: "arrow" }))) },
+    h("p", { className: "poly-muted" }, "Hermes counts every request through the router as the model auto: each model call of a turn, tool calls and Hermes's own titles and summaries too. These models answered them in the last " + plural(days, "day") + "."),
+    d ? h(LmTally, { tally: d, days: days }) : t.error ? h(ErrorState, { error: t.error, title: "Could not read the router's tally", onRetry: t.reload })
+      : h(Skeleton, { lines: 3, label: "Loading the router's tally" })));
+}
+
+function LmTally(props) {
+  const t = props.tally.totals || {};
+  if (!t.requests) {
+    return h(EmptyState, null, "No request went through the router in the last " + plural(props.days, "day") + ". Polytropos counts them while its routing log is on (Settings, Router).");
+  }
+  const by = LmCounted(t.served_by), asked = LmCounted(t.models);
+  const answered = by.reduce(function (a, x) { return a + x[1]; }, 0), rest = by.length - LmTop;
+  return h("div", { className: "poly-lm-tally" },
+    h(Split, { local: t.local || 0, cloud: t.cloud || 0 }),
+    by.length ? h(Section, { title: "Answered by" },
+      h("ol", { className: "poly-lm-answered" }, by.slice(0, LmTop).map(function (x) {
+        return h("li", { key: x[0] }, h("span", { className: "poly-mono poly-lm-who", title: x[0] }, x[0]), h(Bar, { value: pct(x[1], answered) }),
+          h("span", { className: "poly-lm-count" }, num(x[1]) + " (" + pct(x[1], answered) + "%)"));
+      })),
+      rest > 0 ? h("p", { className: "poly-muted poly-small" }, "And " + plural(rest, "other model") + ".") : null) : null,
+    t.failed ? h("p", { className: "poly-small" }, h(Badge, { tone: "bad" }, "failed"), " " + plural(t.failed, "request") + " no model took.") : null,
+    asked.length ? h("p", { className: "poly-muted poly-small" }, "Hermes lists them on this page under the model it asked for: " +
+      asked.map(function (x) { return x[0] + " (" + num(x[1]) + ")"; }).join(", ") + ".") : null);
+}
+
+/** A {name: count} as [[name, count]], most first. */
+function LmCounted(counts) {
+  return Object.keys(counts || {}).map(function (k) { return [k, counts[k]]; })
+    .sort(function (a, b) { return b[1] - a[1] || (a[0] < b[0] ? -1 : 1); });
+}
+
+POLY.slots.push({ slot: "models:top", Component: LmModelsCard });
 
 // --- src/73-slot-parts-plugins.js
 // --- the card on Hermes's Plugins page [117]: what Polytropos moves to its pins (the programs, FreeLLMAPI and the

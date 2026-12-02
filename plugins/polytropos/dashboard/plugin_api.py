@@ -644,3 +644,46 @@ def freellmapi_check():
     board.forget(("freellmapi-setup", str(home)))
     return {"ok": True}
 # --- end p2-freellmapi-ui
+# --- p2-local-models: the Models view's runtimes and catalog, and this machine (docs/dev/local-models.md). The
+# caches start again once config.yaml changes, so a route or a window saved anywhere shows at once.
+localmodels = importlib.import_module(_pkg.__name__ + ".localmodels")
+
+
+@router.get("/local-models")
+def local_models_view():
+    """The runtimes on this machine, Ollama and Hermes's own llama.cpp server, with their models: size, fit, loaded,
+    tool check, routes and what else uses them; local upstreams that a window of 0 keeps idle; and the RAM."""
+    home = _home()
+    return localmodels.cached(home, ("lm-local", str(home)), lambda: localmodels.local_board(
+        board.router_config(home), config=board.config(home)), ttl=15.0)
+
+
+@router.get("/cloud-models")
+def cloud_models_view(all: bool = Query(False)):
+    """FreeLLMAPI's catalog with its details. Without all: the models a request can use now, and those a route holds."""
+    home = _home()
+    return localmodels.cached(home, ("lm-cloud", str(home), all), lambda: localmodels.cloud_board(
+        board.router_config(home), _key(), everything=all, get=fl.models_get(str(home))), ttl=30.0)
+
+
+@router.get("/machine")
+def machine_view():
+    """RAM, the memory guard's verdict and limits, Hermes's own memory verdict and the last sleep check."""
+    home = _home()
+    return localmodels.cached(home, ("lm-machine", str(home)), lambda: localmodels.machine(home), ttl=5.0)
+
+
+@router.get("/ollama/advice")
+def ollama_advice(model: str = Query(..., max_length=240), window: int | None = Query(None)):
+    """Whether an Ollama model fits this machine before its download, with its context at the window: from
+    ollama.com's registry. Without a window, the one the router gives Ollama's models."""
+    if not localmodels.model_name(model):
+        raise HTTPException(status_code=400, detail="model: expected an Ollama model name, such as qwen3:8b")
+    if window is not None and window not in localmodels.WINDOWS:
+        raise HTTPException(status_code=400, detail="window: expected 8192, 16384, 32768, 65536 or 131072")
+    home = _home()
+    cfg = board.router_config(home)
+    size = window or localmodels.ollama_window(cfg)
+    return localmodels.cached(home, ("lm-advice", str(home), model, size), lambda: localmodels.download_advice(
+        home, model, root=localmodels.ollama_root(cfg), window=size), ttl=120.0)
+# --- end p2-local-models

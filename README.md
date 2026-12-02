@@ -169,6 +169,10 @@ Hermes's Plugins page gets a card with what Polytropos installed against the ver
 
 Hermes's Analytics page gets a card with the split between local and cloud, which Hermes itself cannot show because every turn runs on the model `auto`. The Skills page gets a card on Polymetis, and the header a status dot. The tab reads files and asks the services on this machine, and FreeLLMAPI's key stays in the dashboard's server. See [Dashboard](docs/reference.md#dashboard).
 
+<!-- p2-local-models -->
+**Models** also finds the llama.cpp server Hermes runs for its own local model and offers it to the router next to Ollama, which stays the default. It checks whether a model and its context fit this machine before a download, offers a small model when Ollama has none, tests a model's tool calls with one click, and warns when a local model on a route gets nothing because its window is 0. Its cloud part and the route editor in Settings offer only the models that can answer now, `auto:fast` and `auto:smart` included. Hermes's Models page gets a card that says which models answered the requests Hermes counts as `auto`. See [Local and cloud models](docs/reference.md#local-and-cloud-models).
+<!-- end p2-local-models -->
+
 ## Memory
 
 `hermes polytropos install` asks whether to set up memory, and `hermes polytropos install --only memory` does it without that question. `--all-optional` never includes it, because it changes how the agent remembers. It needs the router 0.4.0 or later in the profile, the version that keeps stored memories from cloud models.

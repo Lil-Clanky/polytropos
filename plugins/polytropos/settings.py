@@ -83,6 +83,7 @@ def view(config: dict, *, models: list[str], polymetis_skills: list[str], polyme
             "memory_to_cloud": raw.get("memory_to_cloud", "strip") if isinstance(raw, dict) else "strip",
             "prefetch_max_tokens": dig(config, MEMORY_STORE + ".prefetch_max_tokens", 0),
             "graph_expansion": _truthy(dig(config, MEMORY_STORE + ".graph_expansion", False))}}}
+    sections["polytropos"]["limits"] = _guard_values(config)  # p2-local-models: the guard's Windows limits [137]
     if (parser := _parser()) is None:
         return {"router": {"values": None, "problem": NO_ROUTER, "upstreams": [], "slots": [],
                            "platforms": list(PLATFORMS)}, **sections}
@@ -213,8 +214,29 @@ def _router(config: dict, values: dict) -> list[tuple[str, Any]]:
 
 
 def _polytropos(config: dict, values: dict) -> list[tuple[str, Any]]:
-    _known(values, ("guard_hook", "awake"))
-    return [(f"{POLYTROPOS}.{k}", _bool(v, k)) for k, v in values.items()]
+    _known(values, ("guard_hook", "awake") + tuple(GUARD_LIMITS))  # p2-local-models: and the guard's limits
+    limits = _guard_limits(config, values)  # p2-local-models
+    return [(f"{POLYTROPOS}.{k}", _bool(v, k)) for k, v in values.items() if k not in GUARD_LIMITS] + limits
+
+
+# --- p2-local-models: the memory guard's limits on Windows, a share of RAM in use [137]
+GUARD_LIMITS = {"guard_load_warning_pct": 90, "guard_load_critical_pct": 95}
+
+
+def _guard_values(config: dict) -> dict:
+    own = {key: dig(config, f"{POLYTROPOS}.{key}") for key in GUARD_LIMITS}
+    return {key: value if isinstance(value, int) and not isinstance(value, bool) and 50 <= value <= 99
+            else GUARD_LIMITS[key] for key, value in own.items()}
+
+
+def _guard_limits(config: dict, values: dict) -> list[tuple[str, Any]]:
+    """Each limit a whole percent from 50 to 99, and local turns pause before a running one stops."""
+    sent = {key: _int(value, key, 50, 99) for key, value in values.items() if key in GUARD_LIMITS}
+    new = {**_guard_values(config), **sent}
+    if new["guard_load_warning_pct"] >= new["guard_load_critical_pct"]:
+        raise Invalid("guard_load_warning_pct", "must be below the limit that stops a running turn")
+    return [(f"{POLYTROPOS}.{key}", value) for key, value in sent.items()]
+# --- end p2-local-models
 
 
 def _polymetis(config: dict, values: dict) -> list[tuple[str, Any]]:
