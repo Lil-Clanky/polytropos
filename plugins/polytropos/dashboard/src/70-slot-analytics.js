@@ -10,9 +10,10 @@ function AnalyticsCard() {
   if (s.data) last.current = s.data;
   const d = s.data || last.current;  // the other period's numbers until this one's arrive
   const rtk = usePoll("/rtk?days=" + days, 60000), tally = usePoll("/tally?days=" + days, 60000);  // p2-rtk-graphify
+  const graphs = usePoll("/graphify", 300000);
   if (!d && !rtk.data && !tally.data) return null;
   return h("div", { className: "poly poly-slot" }, d ? h(RgRouting, { d: d, days: days, setDays: setDays }) : null,
-    h(RgSavingsCard, { rtk: rtk.data, tally: tally.data, days: days }));
+    h(RgSavingsCard, { rtk: rtk.data, tally: tally.data, graphs: graphs.data, days: days }));
 }
 
 /** The routing card itself: where the router's requests went (p2-rtk-graphify moved it out of AnalyticsCard). */
@@ -31,9 +32,10 @@ function RgRouting(props) {
     h(Week, { series: series }));
 }
 
-// p2-rtk-graphify: the savings card, under the routing card. Tokens only, never money: what rtk cut from the agent's
-// command output (GET /rtk) and what models answered on this machine or in the router's cloud (GET /tally).
-function rgTokens(t) { return t ? (t.in || 0) + (t.out || 0) : 0; }
+// p2-rtk-graphify: the tokens card, under the routing card. Tokens only, never money: what rtk cut from the agent's
+// command output (GET /rtk), the tokens of the router's requests on this machine and in the cloud (GET /tally), and
+// how often graphify answered from a code graph (GET /graphify, when its query log is on).
+function RgTokens(t) { return t ? (t.in || 0) + (t.out || 0) : 0; }
 
 function RgSavingsCard(props) {
   const rtk = props.rtk && props.rtk.installed && !props.rtk.error ? props.rtk : null;
@@ -41,14 +43,18 @@ function RgSavingsCard(props) {
   if (!rtk && !tally) return null;
   const tok = (tally && tally.totals.tokens) || {};
   const unknown = ((tok.local && tok.local.unknown) || 0) + ((tok.cloud && tok.cloud.unknown) || 0);
-  return h(Card, { title: "Tokens saved", label: "Tokens saved", extra: h(ViewLink, { view: "savers" }, "Token savers ", h(Icon, { name: "arrow" })) },
-    h("p", { className: "poly-muted" }, "Tokens, not money, in the last " + plural(props.days, "day") + "." +
-      (tally ? " The router's cloud models are FreeLLMAPI's free tiers and Ollama's cloud models." : "")),
+  const log = props.graphs && props.graphs.log && props.graphs.log.on ? props.graphs.log : null;
+  const queries = log ? (props.graphs.projects || []).reduce(function (a, p) { return a + ((p.usage && p.usage.queries) || 0); }, 0) : 0;
+  return h(Card, { title: "Tokens", label: "Tokens", extra: h(ViewLink, { view: "savers" }, "Token savers ", h(Icon, { name: "arrow" })) },
+    h("p", { className: "poly-muted" }, "Tokens, not money, in the last " + plural(props.days, "day") + "."),
     h("div", { className: "poly-stats" },
-      rtk ? h(Stat, { value: rtk.period.saved, label: "cut from command output by rtk, " + (rtk.scope === "profile" ? "this profile" : "all agents on this machine") }) : null,
-      tally ? h(Stat, { value: rgTokens(tok.local), label: "answered by models on this machine" }) : null,
-      tally ? h(Stat, { value: rgTokens(tok.cloud), label: "answered by the router's cloud models" }) : null),
-    unknown ? h("p", { className: "poly-muted" }, plural(unknown, "request") + " sent no token counts, so they are not in these numbers.") : null);
+      rtk ? h(Stat, { value: rtk.period.saved, label: "estimated tokens rtk cut from command output, " + (rtk.scope === "profile" ? "this profile" : "all agents on this machine") }) : null,
+      rtk && typeof rtk.period.pct === "number" ? h(Stat, { value: rtk.period.pct + "%", label: "of that output rtk cut" }) : null,
+      tally ? h(Stat, { value: RgTokens(tok.local), label: "tokens of the router's requests on this machine" }) : null,
+      tally ? h(Stat, { value: RgTokens(tok.cloud), label: "tokens of the router's requests to cloud models" }) : null),
+    unknown ? h("p", { className: "poly-muted" }, plural(unknown, "request") + " sent no token counts, so they are not in these numbers.") : null,
+    log ? h("p", { className: "poly-muted" }, "graphify answered " + plural(queries, "query", "queries") + " of the agent from code graphs in the last " +
+      plural(log.days || 30, "day") + ", instead of the agent reading files.") : null);
 }
 
 POLY.slots.push({ slot: "analytics:top", Component: AnalyticsCard });

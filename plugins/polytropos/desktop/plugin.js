@@ -323,12 +323,12 @@ function RgMenuRow() {
   const text = state === "stopped" ? "rtk: not rewriting Hermes's commands"
     : state === "off" ? "rtk: off in this profile"
     : rtk.error || saved == null ? "rtk: no numbers"
-    : "rtk: " + rgMenuTokens(saved) + " tokens saved in 7 days" + (rtk.scope === "profile" ? "" : ", all agents");
+    : "rtk: about " + RgMenuTokens(saved) + " tokens saved in 7 days" + (rtk.scope === "profile" ? "" : ", all agents");
   const tone = state === "stopped" ? "bad" : state === "off" ? "warn" : state === "ok" ? "good" : "muted";
   return h("div", { style: ROW }, h(SDK.StatusDot, { tone: tone }), h("span", null, text));
 }
 
-function rgMenuTokens(n) {
+function RgMenuTokens(n) {
   return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n);
 }
 

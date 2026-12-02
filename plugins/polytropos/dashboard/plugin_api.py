@@ -606,14 +606,29 @@ def _rg_error(message: str, status: int) -> JSONResponse:
     return JSONResponse({"error": message}, status_code=status)
 
 
+def _rg_days(days: str) -> int | None:
+    return int(days) if days.isdigit() and 1 <= int(days) <= 400 else None
+
+
 @router.get("/rtk")
 def rg_rtk_panel(days: str = "30"):
     """rtk's numbers for the last `days` UTC days and in all, their scope, whether it still rewrites, its settings."""
-    if not days.isdigit() or not 1 <= int(days) <= 400:
+    if _rg_days(days) is None:
         return _rg_error("days must be a whole number from 1 to 400", 422)
     try:
         return rg_rtk.panel(_home(), int(days))
     except Exception as error:  # never a traceback in the browser
+        return _rg_error(f"Polytropos could not read rtk's numbers: {type(error).__name__}", 500)
+
+
+@router.get("/rtk/projects")
+def rg_rtk_projects(days: str = "30"):
+    """What rtk saved per folder that Hermes knows, in the last `days` UTC days."""
+    if _rg_days(days) is None:
+        return _rg_error("days must be a whole number from 1 to 400", 422)
+    try:
+        return rg_rtk.projects(_home(), int(days))
+    except Exception as error:
         return _rg_error(f"Polytropos could not read rtk's numbers: {type(error).__name__}", 500)
 
 
@@ -626,19 +641,67 @@ def rg_graphify_panel():
         return _rg_error(f"Polytropos could not read the graphs: {type(error).__name__}", 500)
 
 
+def _rg_project(project: str):
+    """The folder of a project id, or the error to answer: 422 for an id that is not one, 404 for one Hermes does not
+    know. Any other query parameter, such as the build time the view adds, is left alone."""
+    if not _rg_re.fullmatch(r"[0-9a-f]{12}", project):
+        return None, _rg_error("project must be a project id from GET /graphify", 422)
+    root = rg_graphify.find(_home(), project)
+    if root is None:
+        return None, _rg_error("That is not a project Hermes knows in this profile", 404)
+    return root, None
+
+
+# 409, not 404: the graph or report can come later, and the view asks again for a 409 but never for a 404
+_RG_NO_GRAPH = "This project has no graph that Polytropos can read: build it first, or it is over 64 MB"
+
+
 @router.get("/graphify/graph")
 def rg_graphify_graph(project: str = ""):
     """A project's graph for the dashboard, its best connected nodes first."""
-    if not _rg_re.fullmatch(r"[0-9a-f]{12}", project):
-        return _rg_error("project must be a project id from GET /graphify", 422)
     try:
-        root = rg_graphify.find(_home(), project)
-        if root is None:
-            return _rg_error("That is not a project Hermes knows in this profile", 404)
+        root, error = _rg_project(project)
+        if error:
+            return error
         data = rg_graphify.graph(root)
     except Exception as error:
         return _rg_error(f"Polytropos could not read the graph: {type(error).__name__}", 500)
     if data is None:
-        return _rg_error("This project has no graph that Polytropos can read: build it first, or it is too big", 404)
+        return _rg_error(_RG_NO_GRAPH, 409)
     return dict(data, id=project, name=root.name)
+
+
+@router.get("/graphify/report")
+def rg_graphify_report(project: str = ""):
+    """graphify's GRAPH_REPORT.md of a project as plain text in sections."""
+    try:
+        root, error = _rg_project(project)
+        if error:
+            return error
+        data = rg_graphify.report(root)
+    except Exception as error:
+        return _rg_error(f"Polytropos could not read the report: {type(error).__name__}", 500)
+    if data is None:
+        return _rg_error("This project has no graph report yet: graphify writes one with each build", 409)
+    return dict(data, id=project, name=root.name)
+
+
+@router.get("/graphify/explain")
+def rg_graphify_explain(project: str = "", node: str = ""):
+    """What one node of a project's graph is and what it connects to, as graphify explain tells it."""
+    if not 0 < len(node) <= 512 or any(ord(c) < 32 for c in node):
+        return _rg_error("node must be the id of a node of the graph, from GET /graphify/graph", 422)
+    try:
+        root, error = _rg_project(project)
+        if error:
+            return error
+        data = rg_graphify.explain(root, node)
+    except Exception as error:
+        return _rg_error(f"Polytropos could not read the graph: {type(error).__name__}", 500)
+    if data is None:
+        return _rg_error(_RG_NO_GRAPH, 409)
+    if not data["found"]:
+        return _rg_error("That node is not in this project's graph: it changed since. Close the graph and open it again",
+                         404)
+    return dict(data, project=project)
 # --- end p2-rtk-graphify

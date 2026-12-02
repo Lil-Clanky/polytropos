@@ -20,6 +20,21 @@
 .poly-rg-project:first-child { border-top: 0; padding-top: 0; }
 .poly-rg-project-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin-bottom: 8px; }
 .poly-rg-project-actions { margin-top: 10px; }
+.poly-rg-per-project { margin-top: 12px; }
+.poly-rg-cell-path { display: block; font-weight: 400; }
+.poly-rg-usage { margin-top: 8px; }
+.poly-rg-status { margin-top: 8px; }
+.poly-rg-report { margin-top: 10px; display: grid; gap: 6px; }
+.poly-rg-report-part { border: 1px solid var(--poly-line); padding: 6px 10px; }
+.poly-rg-report-part summary { cursor: pointer; font-weight: 600; color: var(--poly-text); }
+.poly-rg-report-items, .poly-rg-links { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.poly-rg-report-items li { overflow-wrap: anywhere; }
+.poly-rg-report-li { padding-left: 1em; text-indent: -1em; }
+.poly-rg-report-li::before { content: "- "; }
+.poly-rg-report-h3 { font-weight: 600; margin-top: 6px; }
+.poly-rg-report-sub { display: block; text-indent: 0; font-size: 0.8rem; }
+.poly-rg-explain { margin-top: 4px; }
+.poly-rg-links li { overflow-wrap: anywhere; }
 @media (max-width: 560px) {
   .poly-rg-row { grid-template-columns: minmax(0, 1fr); }
 }

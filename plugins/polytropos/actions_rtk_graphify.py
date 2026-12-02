@@ -1,6 +1,7 @@
 """The actions of the rtk and graphify panels (docs/dev/rtk-graphify.md). They change rtk's config.toml, the profile's
-.env and a project's AGENTS.md through the file-change records, so uninstall puts them back; graphify's git hooks are
-graphify's own to add and remove. Instant actions find the profile themselves; the slow ones run as jobs."""
+.env and a project's instructions file (AGENTS.md, or the one Hermes reads instead) through the file-change records, so
+uninstall puts them back; graphify's git hooks are graphify's own to add and remove. Instant actions find the profile
+themselves; the slow ones run as jobs."""
 
 from __future__ import annotations
 
@@ -32,8 +33,6 @@ class Pattern:
 PROJECT = Pattern(r"[0-9a-f]{12}", "a project id from GET /graphify")
 COMMAND = Pattern(r"[A-Za-z0-9_.+/-]{1,40}(?: [A-Za-z0-9_.+/=:-]{1,40}){0,3}",
                   "a command or its first words, such as git log")
-# rtk reads a [tracking] or [telemetry] table whole or not at all; these are its own defaults
-DEFAULTS = {"tracking": {"enabled": True, "history_days": rtk_panel.DEFAULT_HISTORY}, "telemetry": {"enabled": False}}
 RESTART = "Restart the gateway, so the agent's terminal gets the change."
 
 
@@ -140,40 +139,35 @@ def _log_off(args, job):
 
 # --- rtk's config.toml, one per machine
 
-def _complete(path: Path, data: dict, also: tuple[str, ...] = ()) -> None:
-    """Write rtk's defaults where a table that rtk reads whole lacks them, and into the tables of `also` when they are
-    not there. The values change nothing rtk does, so they get no record: an undo would leave the table broken."""
-    text = filechanges.read(path)
-    text = text if isinstance(text, str) else ""
-    new = text
-    for table, defaults in DEFAULTS.items():
-        have = data.get(table)
-        if not isinstance(have, dict) and table not in also:
-            continue
-        for key, value in defaults.items():
-            if not isinstance(have, dict) or key not in have:
-                new = filechanges._put("toml", new, f"{table}.{key}", value)
-    if new != text:
-        filechanges._write(path, new)
+def _complete(path: Path, also: tuple[str, ...] = ()) -> list[str]:
+    """Under the lock: read config.toml, then write rtk's defaults where a table that rtk reads whole lacks them, and
+    into the tables of `also` when they are not there. The values change nothing rtk does, so they get no record: an
+    undo would leave the table broken. The keys it added; JobError for a file that is not TOML or that sets a table
+    to another value, which Polytropos does not guess at."""
+    data, problem = rtk_panel.read_config(path)
+    values = rtk_panel.missing_defaults(data)
+    if problem and not values:
+        raise JobError(problem)
+    for table in also:
+        if table not in data:
+            values.update({f"{table}.{key}": value for key, value in rtk_panel.REQUIRED[table].items()})
+    filechanges.fill(path, values)
+    return sorted(values)
 
 
 def _rtk_change(key: str, value, also: tuple[str, ...] = ()) -> dict:
+    """Set one key of config.toml, recorded, after _complete. `value` may be a function of rtk's settings as they are
+    then, read under the lock, so two changes at once cannot lose one."""
     home, path = _home(), rtk_panel.config_path()
-    data, problem = rtk_panel.read_config(path)
-    if problem and not rtk_panel.missing_defaults(data):  # not TOML at all: Polytropos does not guess
-        raise JobError(problem)
+    done = {}
 
     def change(st):
-        _complete(path, data, also)
-        filechanges.change(st, str(home), path, value, key=key)
+        done["value"] = value(rtk_panel.settings(rtk_panel.read_config(path)[0])) if callable(value) else value
+        _complete(path, also)
+        filechanges.change(st, str(home), path, done["value"], key=key)
     _record(change)
     rtk_panel.forget(home)
-    return {"path": str(path), "key": key, "value": value}
-
-
-def _exclusions() -> list[str]:
-    data, _ = rtk_panel.read_config(rtk_panel.config_path())
-    return rtk_panel.settings(data)["exclude"]
+    return {"path": str(path), "key": key, "value": done["value"]}
 
 
 @actions.action("rtk.history", "Keep rtk's history", "rtk", slow=False, available=_has_rtk,
@@ -189,16 +183,17 @@ def _exclude_add(args, job):
     command = args.get("command")
     if not command:
         raise JobError("Say which command rtk leaves alone")
-    now = _exclusions()
-    return _rtk_change("hooks.exclude_commands", now if command in now else [*now, command])
+    return _rtk_change("hooks.exclude_commands",
+                       lambda conf: conf["exclude"] if command in conf["exclude"] else [*conf["exclude"], command])
 
 
 @actions.action("rtk.exclude.remove", "Stop excluding", "rtk", slow=False, available=_has_rtk, args={"command": COMMAND})
 def _exclude_remove(args, job):
-    now = _exclusions()
-    if args.get("command") not in now:
-        raise JobError("rtk does not exclude that command")
-    return _rtk_change("hooks.exclude_commands", [c for c in now if c != args["command"]])
+    def without(conf):
+        if args.get("command") not in conf["exclude"]:
+            raise JobError("rtk does not exclude that command")
+        return [c for c in conf["exclude"] if c != args["command"]]
+    return _rtk_change("hooks.exclude_commands", without)
 
 
 @actions.action("rtk.telemetry.off", "Turn off rtk's telemetry", "rtk", slow=False, available=_has_rtk)
@@ -210,21 +205,14 @@ def _telemetry_off(args, job):
 
 
 @actions.action("rtk.repair", "Complete rtk's settings", "rtk", slow=False, available=_has_rtk,
-                confirm="rtk ignores its whole config.toml while a [tracking] or [telemetry] table lacks a value. "
-                        "Polytropos adds rtk's own defaults for the missing ones, so your other settings count again.")
+                confirm="rtk ignores its whole config.toml while one of its [tracking], [display], [filters], "
+                        "[telemetry] or [limits] tables lacks a value. Polytropos adds rtk's own defaults for the "
+                        "missing ones, so your other settings count again.")
 def _repair(args, job):
-    path = rtk_panel.config_path()
-    data, problem = rtk_panel.read_config(path)
-    if not rtk_panel.missing_defaults(data):
-        if problem:
-            raise JobError(problem)
-        return {"repaired": []}
-    try:
-        _complete(path, data)
-    except (OSError, ValueError) as error:
-        raise JobError(f"Polytropos could not change {path}: {error}") from None
+    done = {}
+    _record(lambda st: done.update(repaired=_complete(rtk_panel.config_path())))  # under the lock, as every write
     rtk_panel.forget(_home())
-    return {"repaired": sorted(rtk_panel.missing_defaults(data))}
+    return done
 
 
 # --- graphify, per project
@@ -236,6 +224,8 @@ def _root(home: Path, args: dict) -> Path:
         root = graphify_panel.find(home, pid)
         if root is None:
             raise JobError("That is not a project Hermes knows in this profile")
+        if root == Path.home().resolve():
+            raise JobError("The home folder is no project: choose the project's own folder")
         return root
     from . import board
     cfg = board.config(home)
@@ -281,15 +271,16 @@ def _build(args, job):
 
 
 def _git_root(job, args) -> Path:
+    """The project of an action, which must lie in a git repository: at its top or deeper, as in a monorepo."""
     root = _root(job.home, args)
-    if not (root / ".git").exists():
-        raise JobError(f"{root} is not a git repository, so there is no commit to rebuild on")
+    if not graphify_panel._git(root):
+        raise JobError(f"{root} is not in a git repository, so there is no commit to rebuild on")
     return root
 
 
 @actions.action("graphify.hook.on", "Keep fresh on commit", "graphify", available=_needs("graphify"),
                 args={"project": PROJECT},
-                confirm="graphify adds hooks to this repository's .git/hooks (post-commit, post-checkout, post-merge "
+                confirm="graphify adds hooks to this repository's hooks folder (post-commit, post-checkout, post-merge "
                         "and post-rewrite) that rebuild the graph in the background after each commit, without a "
                         "model, and registers a merge driver for graph.json in .git/config and .gitattributes. Your own "
                         "hook lines stay. Turning it off takes all of that out again.")
@@ -307,47 +298,41 @@ def _hook_off(args, job):
 
 @actions.action("graphify.hint.on", "Add the hint for Hermes", "graphify", slow=False, available=_needs("graphify"),
                 args={"project": PROJECT},
-                confirm="Polytropos adds a short marked section to the project's AGENTS.md that tells the agent to ask "
-                        "the graph before it searches files. Turning it off, or uninstall, takes out only that section.")
+                confirm="Polytropos adds a short marked section to the project's instructions for the agent that tells "
+                        "it to ask the graph before it searches files: to AGENTS.md, or to the CLAUDE.md, .hermes.md or "
+                        ".cursorrules that Hermes reads there instead. Turning it off, or uninstall, takes out only that "
+                        "section.")
 def _hint_on(args, job):
     home = _home()
     root = _root(home, args)
-    path = root / "AGENTS.md"
-
-    def change(st):
-        text = filechanges.read(path)
-        text = text if isinstance(text, str) else ""
-        if graphify_panel.HINT_START in text:
-            return
-        gap = "" if not text or text.endswith("\n\n") else "\n" if text.endswith("\n") else "\n\n"
-        filechanges.change(st, str(home), path, text + gap + graphify_panel.HINT)
-    _record(change)
+    found = graphify_panel.hint_where(root)
+    path = root / found if found else graphify_panel.hint_file(root)
+    _record(lambda st: filechanges.add_section(st, str(home), path, graphify_panel.HINT_START, graphify_panel.HINT_END,
+                                               graphify_panel.HINT))
     graphify_panel.forget(home)
     return {"hint": True, "path": str(path)}
 
 
 @actions.action("graphify.hint.off", "Remove the hint", "graphify", slow=False, args={"project": PROJECT})
 def _hint_off(args, job):
+    """Undo the section's record, or take out a section that has none (one added by hand); never an empty file left."""
     home = _home()
     root = _root(home, args)
-    path = root / "AGENTS.md"
+    files = [str((root / name).absolute()) for names in graphify_panel.CONTEXT_FILES for name in names]
 
     def change(st):
-        text = filechanges.read(path)
-        records = _records(st, home, path, None)
-        if isinstance(text, str) and graphify_panel.HINT_START in text:
-            start = text.index(graphify_panel.HINT_START)
-            end = text.find(graphify_panel.HINT_END, start)
-            if end < 0:
-                raise JobError(f"The hint in {path} has lost its end mark, so Polytropos leaves it. Remove it there")
-            rest = (text[:start].rstrip("\n") + "\n\n" + text[end + len(graphify_panel.HINT_END):].lstrip("\n")).strip("\n")
-            created = any(r.get("created") or "old" not in r for r in records)
-            if not rest and created:
-                path.unlink()
-            else:
-                filechanges._write(path, rest + "\n" if rest else "")
-        for record in records:  # what is left is the user's: uninstall has nothing to put back
+        mine = [c for c in st.profiles.get(str(home), {}).get("file_changes", [])
+                if c.get("section") and c["section"][0] == graphify_panel.HINT_START and c["path"] in files]
+        for record in mine:
+            note = filechanges.undo(record)
+            if note:
+                raise JobError(note)
             _drop(st, home, record)
+        found = graphify_panel.hint_where(root)
+        if found:
+            note = filechanges.cut_section(root / found, graphify_panel.HINT_START, graphify_panel.HINT_END)
+            if note:
+                raise JobError(note)
     _record(change)
     graphify_panel.forget(home)
-    return {"hint": False, "path": str(path)}
+    return {"hint": False}

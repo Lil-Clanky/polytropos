@@ -340,9 +340,32 @@ def _listed(value, name: str) -> bool:
     return isinstance(value, list) and name in value
 
 
+def _path_fix(platform: str, folder: Path) -> tuple[str, str]:
+    """p2-rtk-graphify: a command that adds the folder to the user's PATH once, run again it changes nothing, and how
+    the gateway gets it. Hermes's systemd unit puts ~/.local/bin on PATH when it restarts; launchd's plist keeps the
+    PATH of the shell that installed it; Windows's scheduled task reads the user's Path from the registry, which the
+    command extends without expanding its %VARIABLES%."""
+    if platform == "win32":
+        d = str(folder).replace("'", "''")
+        return ("$d='" + d + "'; $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true); "
+                "$p=[string]$k.GetValue('Path','','DoNotExpandEnvironmentNames'); "
+                "if (-not ($p.Split(';') | Where-Object { $_ -and [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\\') -eq $d })) "
+                "{ $k.SetValue('Path', ((@($p.TrimEnd(';'), $d) -ne '') -join ';'), 'ExpandString') }; $k.Close()",
+                "Then restart the gateway: its scheduled task reads the new Path when it starts. Terminals see it "
+                "after you sign in again")
+    profile = "~/.zprofile" if platform == "darwin" else "~/.profile"
+    line = shlex.quote(f'export PATH="{folder}:$PATH"')
+    fix = f"grep -qsF {shlex.quote(str(folder))} {profile} || printf '%s\\n' {line} >> {profile}"
+    if platform == "darwin":
+        return fix, ("Then open a new terminal and run hermes gateway install --force: launchd keeps the PATH of the "
+                     "shell that installed the gateway")
+    return fix, ("A gateway that runs as a systemd service gets it when it restarts (hermes gateway restart); the "
+                 "command adds it for one started from a terminal, from the next login")
+
+
 def check_rtk(ctx: DoctorContext) -> list[CheckResult]:
     """Whether rtk can rewrite the agent's commands here: its Hermes plugin must be in the profile and enabled, and it
-    registers nothing when it finds no rtk on PATH. Whether it rewrote a command lately is not checked."""
+    registers nothing when it finds no rtk on PATH. check_rtk_live checks whether it rewrote commands lately."""
     exe = ctx.home / ".local" / "bin" / ("rtk.exe" if ctx.platform == "win32" else "rtk")
     on_path = ctx.which("rtk")
     if not on_path and not exe.is_file():
@@ -358,14 +381,29 @@ def check_rtk(ctx: DoctorContext) -> list[CheckResult]:
                             "Hermes loads it only when plugins.enabled lists it. Restart the gateway afterwards",
                             "hermes plugins enable rtk-rewrite")]
     if not on_path:
-        # p2-rtk-graphify: the fix adds the folder to the user's PATH; the gateway sees it after a restart
-        fix = ("[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + "
-               + "';" + str(exe.parent).replace("'", "''") + "', 'User')" if ctx.platform == "win32" else
-               "echo " + shlex.quote(f'export PATH="{exe.parent}:$PATH"') + " >> ~/.profile")
+        fix, then = _path_fix(ctx.platform, exe.parent)  # p2-rtk-graphify
         return [CheckResult("warn", "rtk is not on PATH, so its Hermes plugin rewrites nothing",
-                            f"The plugin looks for rtk on the gateway's PATH. Add {exe.parent} to that PATH, then "
-                            "restart the gateway", fix)]
+                            f"The plugin looks for rtk on the gateway's PATH. The command adds {exe.parent} to your "
+                            f"PATH. {then}", fix)]
     return [CheckResult("ok", "rtk's Hermes plugin is enabled and finds rtk")]
+
+
+def check_rtk_live(ctx: DoctorContext) -> list[CheckResult]:
+    """p2-rtk-graphify: whether rtk's Hermes plugin rewrote the agent's commands lately, as the Token savers view tells
+    (rtk_panel.liveness). Only once check_rtk finds the plugin enabled and rtk on PATH; not in QUICK, as it starts rtk."""
+    if [r.status for r in check_rtk(ctx)] != ["ok"]:
+        return []
+    from . import rtk_panel
+    live = rtk_panel.live_status(ctx.hermes_home, ctx.which("rtk"))
+    state, text = live.get("state"), live.get("text", "")
+    if state == "stopped":
+        return [CheckResult("warn", "rtk's Hermes plugin is not rewriting the agent's commands", text,
+                            "hermes gateway restart", part="rtk")]
+    if state == "ok":
+        return [CheckResult("ok", "rtk rewrote the agent's commands lately", text, part="rtk")]
+    if state == "unknown":
+        return [CheckResult("info", "Whether rtk rewrites the agent's commands cannot be told yet", text, part="rtk")]
+    return []  # idle: the agent ran nothing that rtk rewrites
 
 
 def _config(ctx: DoctorContext) -> dict:
@@ -614,8 +652,8 @@ def check_gateway_code(ctx: DoctorContext) -> list[CheckResult]:
 
 
 CHECKS = (check_hermes, check_plugins, check_freellmapi, check_node, check_router, check_old_router_section,
-          check_gateway_code, check_programs, check_rtk, check_canary, check_fit, check_key_files, check_profiles,
-          check_ponytail, check_sleep, check_memory)
+          check_gateway_code, check_programs, check_rtk, check_rtk_live, check_canary, check_fit, check_key_files,
+          check_profiles, check_ponytail, check_sleep, check_memory)
 # No network beyond this machine and well under a second together, so the dashboard can poll them. The router and
 # memory checks may ask a cloud endpoint, and the programs checks start a process per program. The FreeLLMAPI check
 # polls only a FreeLLMAPI on this machine: attention.quick_checks leaves one elsewhere to the full run.

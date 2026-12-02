@@ -119,7 +119,42 @@ def test_repair_and_a_file_that_is_no_toml(home):
     path.write_text("not [ toml")
     with pytest.raises(rg.JobError, match="not valid TOML"):
         run("rtk.history", {"days": 7})
+    with pytest.raises(rg.JobError, match="not valid TOML"):
+        run("rtk.repair")
     assert path.read_text() == "not [ toml"
+
+
+def test_repair_completes_every_table_that_rtk_reads_whole(home):
+    path = rtk_panel.config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("[display]\ncolors = false\n\n[filters]\nignore_dirs = [\"dist\"]\n\n[limits]\ngrep_max_results = 50\n\n"
+                    "[hooks]\nexclude_commands = [\"git log\"]\n")
+    missing = sorted(rtk_panel.missing_defaults(tomllib.loads(path.read_text())))
+    assert "display.emoji" in missing and "limits.passthrough_max_chars" in missing
+    assert run("rtk.repair")["repaired"] == missing
+    data, problem = rtk_panel.read_config(path)
+    assert problem is None and data["display"]["colors"] is False and data["filters"]["ignore_dirs"] == ["dist"]
+    assert data["limits"]["grep_max_results"] == 50 and data["limits"]["passthrough_max_chars"] == 2000
+    assert data["hooks"]["exclude_commands"] == ["git log"]  # what rtk ignored counts again
+
+
+@pytest.mark.parametrize("action_id, args", [("rtk.repair", {}), ("rtk.exclude.add", {"command": "git log"}),
+                                             ("rtk.history", {"days": 30})])
+def test_config_writes_happen_under_the_lock(home, monkeypatch, action_id, args):
+    path = rtk_panel.config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("[tracking]\nenabled = true\n")
+
+    class Held:
+        def __enter__(self):
+            raise st.Busy()
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(rg._state, "lock", lambda: Held())
+    with pytest.raises(rg.JobError, match="Try again when it ends"):
+        run(action_id, args)
+    assert path.read_text() == "[tracking]\nenabled = true\n"  # nothing read or written outside the lock
 
 
 def test_telemetry_off_only_when_on(home):
@@ -145,9 +180,11 @@ def project(home, tmp_home, monkeypatch):
 def test_the_hint_in_a_new_agents_md(home, project):
     run("graphify.hint.on", {"project": project.id})
     text = (project.root / "AGENTS.md").read_text()
-    assert text == graphify_panel.HINT and graphify_panel.hint_on(project.root)
+    assert text == graphify_panel.HINT and graphify_panel.hint_where(project.root) == "AGENTS.md"
+    [record] = records(home)
+    assert record["section"] == [graphify_panel.HINT_START, graphify_panel.HINT_END] and record["created"]
     run("graphify.hint.on", {"project": project.id})
-    assert (project.root / "AGENTS.md").read_text() == text  # once
+    assert (project.root / "AGENTS.md").read_text() == text and len(records(home)) == 1  # once
     run("graphify.hint.off", {"project": project.id})
     assert not (project.root / "AGENTS.md").exists() and records(home) == []
 
@@ -165,7 +202,70 @@ def test_the_hint_keeps_the_users_text(home, project):
     assert agents.read_text() == "# Rules\n\nBe brief.\n\nMore of mine.\n" and records(home) == []
 
 
-def test_an_unknown_project_and_no_working_folder(home):
+def test_uninstall_takes_out_the_hint_after_the_user_edited_the_file(home, project):
+    agents = project.root / "AGENTS.md"
+    agents.write_text("# Rules\n")
+    run("graphify.hint.on", {"project": project.id})
+    agents.write_text("# Rules, edited\n\n" + agents.read_text().split("\n", 1)[1] + "\n## Later, mine\n")
+    undo_all(home)  # uninstall: a whole-file record would have left the hint in place
+    assert agents.read_text() == "# Rules, edited\n\n## Later, mine\n"
+    assert graphify_panel.HINT_START not in agents.read_text()
+
+
+def test_the_hint_goes_where_hermes_reads_and_never_hides_claude_md(home, project):
+    claude = project.root / "CLAUDE.md"
+    claude.write_text("# House rules\n")
+    result = run("graphify.hint.on", {"project": project.id})
+    assert result["path"] == str(claude) and not (project.root / "AGENTS.md").exists()
+    assert claude.read_text() == "# House rules\n\n" + graphify_panel.HINT
+    undo_all(home)
+    assert claude.read_text() == "# House rules\n"
+
+
+def test_hint_off_without_a_record_never_leaves_an_empty_file(home, project):
+    agents = project.root / "AGENTS.md"
+    agents.write_text(graphify_panel.HINT)  # by hand, or from a backup: no record
+    run("graphify.hint.off", {"project": project.id})
+    assert not agents.exists()
+    agents.write_text("Mine.\n\n" + graphify_panel.HINT + "\n\n")
+    run("graphify.hint.off", {"project": project.id})
+    assert agents.read_text() == "Mine.\n"
+    agents.write_text(graphify_panel.HINT_START + "\nno end mark\n")
+    with pytest.raises(rg.JobError, match="lost its end mark"):
+        run("graphify.hint.off", {"project": project.id})
+
+
+def test_fill_sets_only_what_the_file_lacks(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text("[tracking]\nenabled = false\n")
+    assert filechanges.fill(config, {"tracking.enabled": True, "tracking.history_days": 90})
+    assert tomllib.loads(config.read_text()) == {"tracking": {"enabled": False, "history_days": 90}}
+    assert not filechanges.fill(config, {"tracking.history_days": 30})
+    with pytest.raises(ValueError):
+        filechanges.fill(tmp_path / "notes.md", {"a": 1})
+
+
+@pytest.mark.parametrize("before, gap", [(None, ""), ("", ""), ("Mine.", "\n\n"), ("Mine.\n", "\n"), ("Mine.\n\n", "")])
+def test_a_section_and_its_undo_give_the_file_back(tmp_path, before, gap):
+    path, state = tmp_path / "AGENTS.md", st.State()
+    if before is not None:
+        path.write_text(before)
+    body = "<!-- s -->\nhint\n<!-- e -->\n"
+    assert filechanges.add_section(state, "p", path, "<!-- s -->", "<!-- e -->", body)
+    assert path.read_text() == (before or "") + gap + body
+    assert not filechanges.add_section(state, "p", path, "<!-- s -->", "<!-- e -->", body)  # once
+    [record] = state.profiles["p"]["file_changes"]
+    assert record["gap"] == gap and record.get("created", False) == (before is None)
+    assert filechanges.undo(record) is None and filechanges.where(record) == str(path)
+    assert (path.read_text() if path.exists() else None) == (before or None)  # an empty file is never left
+    assert filechanges.undo(record) is None  # already out
+    with pytest.raises(ValueError):
+        filechanges.add_section(state, "p", path, "<!-- s -->", "<!-- e -->", "hint\n")
+    path.write_bytes(b"\xff<!-- s -->")
+    assert "no longer UTF-8" in filechanges.cut_section(path, "<!-- s -->", "<!-- e -->")
+
+
+def test_an_unknown_project_and_no_working_folder(home, monkeypatch):
     with pytest.raises(rg.JobError, match="not a project Hermes knows"):
         run("graphify.hint.on", {"project": "0123456789ab"})
     with pytest.raises(rg.JobError, match="Choose a project"):
@@ -173,6 +273,9 @@ def test_an_unknown_project_and_no_working_folder(home):
     (home / "config.yaml").write_text(f"terminal:\n  cwd: {json.dumps(str(home.parent))}\n")
     with pytest.raises(rg.JobError, match="Choose a project"):  # the home folder is no project
         rg._root(home, {})
+    monkeypatch.setattr(graphify_panel, "find", lambda h, i: Path.home().resolve())
+    with pytest.raises(rg.JobError, match="home folder is no project"):
+        rg._root(home, {"project": "0123456789ab"})
 
 
 class FakeChild:
@@ -195,10 +298,12 @@ def test_build_and_hooks_run_graphify_without_keys(home, project, monkeypatch):
     argv, cwd, env = FakeChild.seen[0]
     assert argv[1:] == ["update", "."] and cwd == str(project.root) and "OPENAI_API_KEY" not in env
     assert lines[0].startswith("$ graphify update .") and "217 nodes" in lines[1]
-    with pytest.raises(rg.JobError, match="not a git repository"):
+    repo = {}
+    monkeypatch.setattr(graphify_panel, "_git", lambda root: repo)  # git itself is tested in the panels' tests
+    with pytest.raises(rg.JobError, match="not in a git repository"):
         actions.REGISTRY["graphify.hook.on"].run({"project": project.id}, job)
-    (project.root / ".git").mkdir()
-    actions.REGISTRY["graphify.hook.on"].run({"project": project.id}, job)
+    repo.update(top=project.root.parent, head=None, hook=project.root.parent / ".git" / "hooks" / "post-commit")
+    actions.REGISTRY["graphify.hook.on"].run({"project": project.id}, job)  # deeper in a repository with no commit yet
     assert FakeChild.seen[-1][0][1:] == ["hook", "install"]
     FakeChild.code = 1
     with pytest.raises(rg.JobError, match="exit code 1"):
@@ -245,10 +350,35 @@ def test_the_routes(tmp_home, monkeypatch):
         assert r.status_code == 422 and r.json() == {"error": "days must be a whole number from 1 to 400"}
     view = client.get(f"{base}/rtk?days=7").json()
     assert view["installed"] is False and view["period"]["days"] == 7 and view["scope"] == "machine"
+    for bad in ("0", "x"):
+        assert client.get(f"{base}/rtk/projects?days={bad}").status_code == 422
+    assert client.get(f"{base}/rtk/projects?days=7").json()["projects"] == []
     assert client.get(f"{base}/graphify").json()["projects"] == []
-    assert client.get(f"{base}/graphify/graph?project=../x").status_code == 422
-    r = client.get(f"{base}/graphify/graph?project=0123456789ab")
-    assert r.status_code == 404 and "error" in r.json()
+    for route in ("graph", "report", "explain"):
+        r = client.get(f"{base}/graphify/{route}?project=../x&node=n0")
+        assert r.status_code == 422 and r.json() == {"error": "project must be a project id from GET /graphify"}
+        r = client.get(f"{base}/graphify/{route}?project=0123456789ab&node=n0&built=1764676800.5")
+        assert r.status_code == 404 and r.json() == {"error": "That is not a project Hermes knows in this profile"}
+    for bad in ("", "n%0A0", "x" * 513):
+        r = client.get(f"{base}/graphify/explain?project=0123456789ab&node={bad}")
+        assert r.status_code == 422 and "node must be" in r.json()["error"]
+    root = tmp_home / "src" / "alpha"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(api.rg_graphify, "find", lambda h, i: root if i == "0123456789ab" else None)
+    for route in ("graph", "report", "explain"):  # no graph yet: 409, which the view asks again
+        r = client.get(f"{base}/graphify/{route}?project=0123456789ab&node=n0")
+        assert r.status_code == 409 and "error" in r.json()
+    (root / "graphify-out").mkdir()
+    (root / "graphify-out" / "graph.json").write_text(json.dumps({
+        "nodes": [{"id": "n0", "label": "a()"}, {"id": "n1", "label": "b()"}],
+        "links": [{"source": "n0", "target": "n1", "relation": "calls", "confidence": "EXTRACTED"}]}))
+    (root / "graphify-out" / "GRAPH_REPORT.md").write_text("# Graph Report\n\n## Summary\n- 2 nodes\n")
+    r = client.get(f"{base}/graphify/explain?project=0123456789ab&node=n0").json()
+    assert r["label"] == "a()" and r["connections"][0]["id"] == "n1" and r["project"] == "0123456789ab"
+    assert client.get(f"{base}/graphify/report?project=0123456789ab").json()["sections"][0]["title"] == "Summary"
+    assert client.get(f"{base}/graphify/graph?project=0123456789ab").json()["name"] == "alpha"
+    r = client.get(f"{base}/graphify/explain?project=0123456789ab&node=gone")
+    assert r.status_code == 404 and "changed since" in r.json()["error"]
     monkeypatch.setattr(api.rg_graphify, "panel", lambda h: 1 / 0)
     r = client.get(f"{base}/graphify")
     assert r.status_code == 500 and r.json() == {"error": "Polytropos could not read the graphs: ZeroDivisionError"}

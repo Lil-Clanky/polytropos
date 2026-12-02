@@ -316,5 +316,5 @@ MIT, see [LICENSE](LICENSE). Polytropos installs the other parts from their own 
 <!-- p2-rtk-graphify -->
 ### Token savers
 
-The dashboard's Token savers view shows what rtk saved and for whom, warns when rtk stopped rewriting the agent's commands, and has rtk's settings next to its numbers. It lists the graphify graph of each project Hermes knows, how fresh it is, and builds or refreshes it for free; the reference has the details.
+The dashboard's Token savers view shows what rtk saved (its estimate) and for whom, per project too, warns when rtk stopped rewriting the agent's commands, and has rtk's settings next to its numbers. It lists the graphify graph of each project Hermes knows, how fresh it is, its report and how often the agent asked it, and builds or refreshes it for free; the reference has the details.
 <!-- end p2-rtk-graphify -->
