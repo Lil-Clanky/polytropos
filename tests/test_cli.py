@@ -633,6 +633,25 @@ def test_uninstall_keeps_data_without_purge_data(tmp_home, capsys):
     assert "hermes plugins remove polytropos" in out and f"{root} stays, with data. To delete it" in out
 
 
+def test_uninstall_names_the_data_it_leaves_and_purge_before_the_plugin_goes(tmp_home, monkeypatch, capsys):
+    home = tmp_home / ".hermes"
+    (home / "plugins" / "polytropos").mkdir(parents=True)
+    (home / "plugin-data" / "polytropos").mkdir(parents=True)
+    (tmp_home / ".ollama" / "models").mkdir(parents=True)
+    monkeypatch.setenv("FREELLMAPI_API_KEY", "sk-test-uninstall-key")
+    assert cli.handle(parse("uninstall"), cli.Effects(run=FakeRun(), ask=no_questions)) == 0
+    out = capsys.readouterr().out
+    assert out.index("run hermes polytropos purge before") < out.index("hermes plugins remove polytropos")
+    assert f"FREELLMAPI_API_KEY stays in {home / '.env'}." in out and "sk-test-uninstall-key" not in out
+    assert "ollama rm <model>" in out
+    monkeypatch.delenv("FREELLMAPI_API_KEY")
+    (home / "plugin-data" / "polytropos").rmdir()
+    (tmp_home / ".ollama" / "models").rmdir()
+    assert cli.handle(parse("uninstall"), cli.Effects(run=FakeRun(), ask=no_questions)) == 0
+    out = capsys.readouterr().out
+    assert "hermes polytropos purge" not in out and "FREELLMAPI_API_KEY" not in out and "ollama rm" not in out
+
+
 def test_purge_data_waits_for_the_last_profile_and_a_typed_yes(tmp_home, monkeypatch, capsys):
     first, second = tmp_home / ".hermes", tmp_home / ".hermes" / "profiles" / "work"
     state = State()

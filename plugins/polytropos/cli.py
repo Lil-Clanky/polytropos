@@ -1069,12 +1069,29 @@ def _uninstall(args, fx: Effects) -> int:
     if sys.platform == "win32" and link.is_file():  # the tab's Start at login made it; the desktop app stays as well
         print(f"The shortcut {link} stays, so FreeLLMAPI still starts when you sign in. Delete it yourself if you do "
               "not want that.")
+    _say_what_stays(home)
     names = [n for n in PACK_PLUGINS if (home / "plugins" / n).is_dir()]
     if names:
         print("Remove the pack plugins with these commands, then restart the gateway with hermes gateway restart:")
         for name in names:
             print(f"  hermes plugins remove {name}")
     return 1 if failed else 0
+
+
+def _say_what_stays(home: Path) -> None:
+    """[187]: the data that uninstall leaves, and purge, which goes with the polytropos plugin."""
+    state = paths.state_dir()
+    if purge.folder(home).is_dir() or (state / board.TRACES).exists():
+        print(f"This profile's data stays: {purge.folder(home)}, with the doctor's results, job logs, achievements and "
+              f"the views' own settings, and its lines in the routing log, running turns and tally in {state}. To "
+              "delete them, run hermes polytropos purge before you remove the polytropos plugin, which takes that "
+              "command with it.")
+    if doctor.api_key():  # whether it is set only, never its value
+        print(f"FREELLMAPI_API_KEY stays in {home / '.env'}. Delete that line if this profile no longer uses "
+              "FreeLLMAPI.")
+    if (Path.home() / ".ollama" / "models").is_dir():
+        print("Models downloaded into Ollama stay in ~/.ollama/models. While Ollama is installed, ollama list shows "
+              "them and ollama rm <model> deletes one.")
 
 
 # --- status and canary ---
