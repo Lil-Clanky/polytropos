@@ -19,7 +19,7 @@ Hermes needs `FREELLMAPI_API_KEY` for every turn on the router, also when all ro
 ## What it sends and where
 
 - Each turn goes to the models on its routes. By default those are FreeLLMAPI and Ollama on this machine. You can add any other OpenAI-compatible URL.
-- The classifier sends at most 2,000 characters of the last user message, without recalled memory, to the classifier model, which is FreeLLMAPI's `auto:fast` model by default. It does so also when the turn then runs on a local model, and not when its answer cannot change the model.
+- The classifier sends at most 2,000 characters of the last user message, without recalled memory or ponytail's rules, to the classifier model, which is FreeLLMAPI's `auto:fast` model by default. It does so also when the turn then runs on a local model, and not when its answer cannot change the model.
 - Requests to FreeLLMAPI carry the header `User-Agent: hermes-agent polytropos-router/<version>`, so FreeLLMAPI's log counts them as Hermes's. Nothing else about you or the machine.
 - Local models get the user messages without ponytail's rules unless you set `ponytail_local: keep`.
 - Stored memories stay out of requests to cloud models unless you set `memory_to_cloud: allow`: Hermes's recall blocks, what a memory provider adds before a compression, and the calls and results of Holographic's `fact_*` tools, the polytropos plugin's `notes_search` and `notes_read`, and obsidian-rag's `vault_*` tools, also when a model calls one of them through Hermes's tool search (`tool_call`). Hermes's built-in `MEMORY.md` and `USER.md` still go along. Context compression and auxiliary tasks with a provider of their own can still pass memory on; the main reference lists these cases.

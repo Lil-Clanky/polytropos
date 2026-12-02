@@ -35,6 +35,7 @@ class GuardedStream:
         self._on_phase = on_phase or (lambda kind: None)
         self._closed = threading.Lock()
         self._done = False
+        self._answering = False  # "answering" went out for the model being read
         self.retried = False
         self.ended: str | None = None
         self.error: BaseException | None = None
@@ -68,7 +69,7 @@ class GuardedStream:
                 if delta is not None and not answered:
                     if _get(delta, "content") or _get(delta, "tool_calls"):  # an answer, not reasoning alone
                         answered = True
-                        self._on_phase("answering")
+                        self._answer()
                         if self._lead is not None:
                             yield from self._lead(chunk, reasoned)
                     elif not reasoned and any(_get(delta, k) for k in _PAYLOAD):
@@ -84,10 +85,17 @@ class GuardedStream:
         finally:
             self.close()
 
+    def _answer(self) -> None:
+        """Send "answering" once per model, also at its first tool-call part, which is held until the end."""
+        if not self._answering:
+            self._answering = True
+            self._on_phase("answering")
+
     def _retry_chunks(self):
         if self._done:
             return
         self.retried = True
+        self._answering = False  # the next model answers anew
         inner = GuardedStream(self._retry(), tools=self._tools, retry=None)
         self._upstream = inner
         if self._done:  # closed while the retry request was being made
@@ -109,6 +117,7 @@ class GuardedStream:
                     slot["function"]["name"] += _get(fn, "name") or ""
                     slot["function"]["arguments"] += _get(fn, "arguments") or ""
                 if calls:
+                    self._answer()  # the answer began, though its tool calls wait for the end
                     held.append(chunk)
                 elif delta is not None and any(_get(delta, k) for k in _PAYLOAD):
                     yield from pending
