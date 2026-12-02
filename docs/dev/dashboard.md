@@ -143,6 +143,7 @@ Polytropos's own pieces are in `16-ui-poly.js`:
 | `ErrorState` | `error` (the server's words; nothing renders without one), `title`, `onRetry` |
 | `Skeleton` | `lines`, `label` (what loads, for screen readers) |
 | `CopyCommand` | `command`, `note`. Copies with the clipboard, or selects the command where there is none (plain http). |
+| `RestartGateway` | `command`, `onDone`, `variant`. Restart gateway through `SDK.api.restartGateway()` after Hermes's own question ("Restart gateway?"), then `getActionStatus("gateway-restart", 5)` every 1.5 s, at most 80 times; a toast at the end, an exit code other than 0 an error line with the last output line. Without that API, `command` (default `hermes gateway restart`) to copy. Parts, Setup and Polymetis use it wherever a change needs a restart. |
 | `ActionButton` | `action` (an entry of `GET /actions`), `label`, `args`, `variant`, `why`, `onDone(result, error)`. Posts `/actions/<id>`, follows its job, shows the log and asks first when `confirm` is set. It runs only an entry whose `available` is `true`: without an entry, or with another value, it stays off and says why (the entry's `why`, else the `why` prop). Never make up an entry in the page. |
 | `Switch` | `id`, `on`, `onChange(boolean)`, `label`, `disabled` |
 | `Section` | `title`, `extra`, children: a titled part of a card |

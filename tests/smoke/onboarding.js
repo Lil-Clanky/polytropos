@@ -447,7 +447,7 @@ async function restartGateway(H) {
     H.click(H.findOne(tree, H.button("Restart gateway"), "Restart gateway"));
     tree = await p.root.settle(p.roots);
     H.clean(p.root, tree, "setup, the restart asked");
-    const question = byLabel(H, tree, "Restart the gateway?");
+    const question = byLabel(H, tree, "Restart gateway?");
     H.assert.strictEqual(question.props.role, "alertdialog");
     H.assert(H.textOf(question).indexOf("Chats that are running stop") >= 0, "the question says what a restart stops");
     H.assert.deepStrictEqual(asked, [], "nothing restarts before the answer");

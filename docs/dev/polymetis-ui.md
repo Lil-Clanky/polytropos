@@ -72,7 +72,8 @@ passed), `running` (the gateway runs it), `waiting` (set, and a gateway runs tha
 gateway runs). `configured` is true whenever config.yaml sets a share, also one Polymetis refuses; `share` and `until`
 are config.yaml's, so the form shows what is there. `problem` is the refusing problems, joined, for `refused` only.
 `ready` is the gateway's `ablation_ready`: true after an end or a stop means the gateway still copies each request
-until it loads Polymetis again, so the view offers `hermes gateway restart`. A refused experiment saves as it is: the
+until it loads Polymetis again, so the view offers Restart gateway (`RestartGateway`; `hermes gateway restart` without
+Hermes's API), as its note on a gateway that runs older Polymetis code does. A refused experiment saves as it is: the
 save writes `share` and `until` alone.
 
 ### A problem's fix

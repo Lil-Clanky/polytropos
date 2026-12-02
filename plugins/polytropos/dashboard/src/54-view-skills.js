@@ -282,7 +282,7 @@ function PmNotes(props) {
   if (g.stale) {
     notes.push(h("div", { key: "stale", className: "poly-note" },
       h("p", null, "The gateway still runs Polymetis " + g.version + ", and " + s.version + " is installed. It runs the new code after a restart, which interrupts the chats that are running."),
-      h(CopyCommand, { command: "hermes gateway restart" })));
+      h(RestartGateway, null)));
   }
   if (s.importable === false) {
     notes.push(h("div", { key: "code", className: "poly-note" },

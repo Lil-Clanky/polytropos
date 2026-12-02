@@ -135,6 +135,50 @@ function CopyCommand(props) {
       copied === "yes" ? "Copied." : copied === "selected" ? "Selected. Copy it with Ctrl+C or Cmd+C." : ""));
 }
 
+/** Restart the gateway through Hermes's own API, after Hermes's own question, followed the way Hermes's pages follow
+    it; then `onDone`. Without that API (an older Hermes), `command` (hermes gateway restart) to run where the gateway
+    runs. `variant`: the Button's. */
+function RestartGateway(props) {
+  const hermes = SDK.api;  // Hermes's API client: its restart is the profile's own gateway
+  const [run, setRun] = useState({ phase: "idle", asking: false, error: null });
+  const timer = useRef(null), alive = useRef(true), polls = useRef(0);
+  useEffect(function () { alive.current = true; return function () { alive.current = false; clearTimeout(timer.current); }; }, []);
+  if (!hermes || typeof hermes.restartGateway !== "function") {
+    return h(CopyCommand, { command: props.command || "hermes gateway restart", note: "Run it where the gateway runs. It interrupts the chats that are running." });
+  }
+  function finish(error) {
+    if (!alive.current) return;
+    setRun({ phase: error ? "failed" : "done", asking: false, error: error });
+    notify(error ? "The gateway did not restart" : "Gateway restarted", error ? "error" : "success");
+    if (props.onDone) props.onDone();
+  }
+  function follow() {  // as Hermes's own pages do: its status every 1.5 s until the restart ends
+    if (typeof hermes.getActionStatus !== "function") { finish(null); return; }
+    if (++polls.current > 80) { finish("Hermes did not say whether the gateway restarted. Its System page shows the gateway's state."); return; }
+    hermes.getActionStatus("gateway-restart", 5).then(function (s) {
+      if (!alive.current) return;
+      if (s && s.running) { timer.current = setTimeout(follow, 1500); return; }
+      const code = s ? s.exit_code : null;
+      finish(code == null || code === 0 ? null : "The restart ended with exit code " + code + ((s.lines || []).length ? ": " + s.lines[s.lines.length - 1] : "."));
+    }, function () { if (alive.current) timer.current = setTimeout(follow, 1500); });
+  }
+  function start() {
+    polls.current = 0;
+    setRun({ phase: "busy", asking: false, error: null });
+    Promise.resolve().then(function () { return hermes.restartGateway(); }).then(follow, function (e) { finish(problem(e)); });
+  }
+  const busy = run.phase === "busy";
+  return h("div", { className: "poly-action" },
+    h(Button, { variant: props.variant, disabled: busy, "aria-busy": busy,
+      onClick: function () { if (!busy) setRun(function (r) { return Object.assign({}, r, { asking: true }); }); } },
+      busy ? h("span", { className: "poly-spinner", "aria-hidden": "true" }) : null, busy ? "Restarting gateway…" : "Restart gateway"),
+    run.phase === "done" ? h("span", { className: "poly-action-done", role: "status" }, "Restarted") : null,
+    run.error ? h("p", { className: "poly-action-error", role: "alert" }, run.error) : null,
+    h(ConfirmDialog, { open: run.asking, title: "Restart gateway?", destructive: true, confirmLabel: "Restart gateway", cancelLabel: "Cancel",
+      description: "This restarts the Hermes gateway process. Connected channels and active sessions will reconnect afterward. Chats that are running stop.",
+      onConfirm: start, onCancel: function () { setRun(function (r) { return Object.assign({}, r, { asking: false }); }); } }));
+}
+
 /** An on/off control: role switch, toggled by a click, Enter or Space, named by `label` or by a label element. */
 function Switch(props) {
   return h("button", { id: props.id, type: "button", role: "switch", "aria-checked": !!props.on, "aria-label": props.label,

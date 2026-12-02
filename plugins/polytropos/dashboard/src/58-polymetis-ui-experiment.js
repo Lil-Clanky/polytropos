@@ -43,7 +43,7 @@ function PmExperiment(props) {
         "Chats open in a terminal (CLI or TUI) start it at their next start.")) : null,
     (!ab.configured || ab.state === "ended") && ab.ready ? h("div", { className: "poly-notes poly-notes-calm" },
       h("p", null, "The gateway still copies each request, as the experiment needed, until it loads Polymetis again. A restart ends that."),
-      h(CopyCommand, { command: "hermes gateway restart", note: "interrupts the chats that run in the gateway" })) : null,
+      h(RestartGateway, null)) : null,
     h("div", { className: "poly-form poly-pm-experiment-form" },
       h(Field, { id: "poly-pm-share", label: "Share of new sessions without skills, in percent", error: shareBad },
         h(NumberInput, { id: "poly-pm-share", value: share, min: 1, max: 100, step: 1, onChange: setShare })),
