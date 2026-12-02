@@ -1044,6 +1044,18 @@ def desktop_glance():
     except Exception:  # an unreadable tally: unknown, not zero
         today = None
     return {"today": today, "pools": pools}
+
+
+@router.get("/desktop/dashboard")
+def desktop_dashboard():
+    """Where `hermes dashboard` runs for this Hermes, for the Desktop's Open in dashboard; {"url": null} when none runs.
+    The Desktop's own backend (the gateway, or `hermes serve`) has no web UI."""
+    try:  # Hermes's spawn ledger names each running dashboard with its real port
+        from hermes_cli.process_identity import ledger_entries
+        from hermes_constants import hermes_home_key
+        return {"url": dk.dashboard_url(ledger_entries(), hermes_home_key(_home()))}
+    except Exception:  # an older Hermes or an unreadable ledger: the Desktop shows the command instead
+        return {"url": None}
 # --- end p2-desktop
 # --- p2-ponytail: the Ponytail view and the Desktop band. Thin routes over ponytail_board, ponytail_card and
 # ponytail_debt (docs/dev/ponytail.md); the level switch is the action ponytail.set_level, ponytail_local a router

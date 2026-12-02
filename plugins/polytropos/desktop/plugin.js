@@ -1799,10 +1799,11 @@ function DkPoolText(p) {
     + (p.minutes_left ? ", out in about " + p.minutes_left + " min" : "");
 }
 
-/** The web dashboard's Polytropos tab at a view, for the profile the Desktop shows (hermes dashboard, port 9119). */
-function DkDashboardUrl(viewId) {
+/** The web dashboard's Polytropos tab at a view, on the dashboard at `base` (GET /desktop/dashboard), for the profile
+    the Desktop shows. */
+function DkDashboardUrl(base, viewId) {
   const p = profileName();
-  return "http://127.0.0.1:9119/polytropos?view=" + encodeURIComponent(viewId)
+  return base + "/polytropos?view=" + encodeURIComponent(viewId)
     + (p === "default" ? "" : "&profile=" + encodeURIComponent(p));
 }
 
@@ -2149,19 +2150,27 @@ function DkCommand(props) {
       onClick: async () => setSaid((await DkCopy(props.command)) ? "Copied" : "Select it to copy") }, said || "Copy"));
 }
 
-/** Open the web dashboard's Polytropos tab at a view; when the Desktop cannot open it, how to do it by hand. */
+/** Open the web dashboard's Polytropos tab at a view, on the `hermes dashboard` this Hermes runs, asked at the click:
+    Hermes's openExternal says true for a port where nothing listens. With no dashboard, on a connection to another
+    machine (its dashboard's address is that machine's loopback), or when the browser does not open: the way by hand. */
 function DkOpenDashboard(props) {
-  const [failed, setFailed] = useState(false);
-  const url = DkDashboardUrl(props.view);
+  const [failed, setFailed] = useState(null);  // null, or { url } of the last try; url null: no dashboard found
   const open = async () => {
-    let ok = false;
-    try { ok = !!(live && live.os && live.os.openExternal) && (await live.os.openExternal(url)) !== false; } catch (e) { ok = false; }
-    setFailed(!ok);
+    const ctx = live, conn = SDK.host.state.connectionId.get();
+    let url = null, ok = false;
+    try {
+      const at = ctx && (!conn || conn === "local") ? await ctx.rest("/desktop/dashboard") : null;
+      url = at && typeof at.url === "string" ? DkDashboardUrl(at.url, props.view) : null;
+      ok = !!(url && ctx.os && ctx.os.openExternal) && (await ctx.os.openExternal(url)) !== false;
+    } catch (e) { ok = false; }
+    setFailed(ok ? null : { url: url });
   };
+  const byHand = !failed ? null : failed.url
+    ? h("span", { role: "alert", style: STYLE.note }, "Open " + failed.url + " in your browser.")
+    : h("span", { role: "alert", style: STYLE.note }, "Start the web dashboard with ",
+        h(DkCommand, { command: "hermes dashboard" }), " on the machine that runs Hermes, then try again.");
   return h("span", { style: { display: "inline-grid", gap: 4, justifyItems: "end" } },
-    h(SDK.Button, { variant: "ghost", size: "sm", onClick: open, title: url }, props.label || "Open in dashboard"),
-    failed ? h("span", { role: "alert", style: STYLE.note }, "Start it with ", h(DkCommand, { command: "hermes dashboard" }),
-      " then open " + url) : null);
+    h(SDK.Button, { variant: "ghost", size: "sm", onClick: open }, props.label || "Open in dashboard"), byHand);
 }
 
 /** Run an action of GET /actions; a slow one runs as a job, polled until it ends. Its result, or an Error to show. */
@@ -2310,7 +2319,7 @@ function DkFreeView(props) {
         action: hl.fix ? h(DkFix, { fix: hl.fix, acts: acts }) : null })
         : props.status ? h(SDK.ListRow, { title: "Health", description: fixRow.line, action: h(ToneWord, { tone: fixRow.tone }) })
           : h("p", { role: "status", style: STYLE.note }, "Checking...")),
-    h(Section, { title: "Free quota", side: h(DkOpenDashboard, { view: "quota" }) },
+    h(Section, { title: "Free quota", side: h(DkOpenDashboard, { view: "freellmapi" }) },
       q.data && q.data.available === false ? h("p", { style: STYLE.note }, q.data.reason || "FreeLLMAPI does not say its quota now.")
         : pools ? (pools.length ? pools.slice(0, 12).map((p) => h(SDK.ListRow, { key: p.pool || p.name,
             title: p.name || p.platform, description: DkPoolText(p) + resets(p),
@@ -2777,7 +2786,7 @@ function DkPolymetisSettings(props) {
     DkApplyDefs.map(([word, label, description]) => h(DkSwitch, { key: word, id: "polymetis-" + word, label: label,
       description: description, checked: apply.indexOf(word) >= 0, disabled: !!busy,
       onChange: (on) => save("apply", apply.filter((x) => x !== word).concat(on ? [word] : [])) })),
-    h(DkSwitch, { id: "polymetis-log", label: "Log Polymetis's choices", description: "The Skills view of the web dashboard reads them.",
+    h(DkSwitch, { id: "polymetis-log", label: "Log Polymetis's choices", description: "The Polymetis view of the web dashboard reads them.",
                   checked: values.log === true, disabled: !!busy, onChange: (on) => save("log", on) }),
     h(DkNumberRow, { title: "Least match for a tip", description: "Below this score a turn gets no skill at all. From 0 to 1000.",
                      value: values.min_score, min: 0, max: 1000, step: 0.5, disabled: !!busy, onSave: (n) => save("min_score", n) }),

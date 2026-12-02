@@ -350,8 +350,8 @@ missing or foreign `state.db`, 60 compactions and the cap, Hermes's order among 
 without `last_activity_at` and `messages`, damaged times), the merge per chat, the lowest pools and the glance file,
 the widget's install and its removal by uninstall, the glance after a turn (only with the widget, at most every five
 minutes, a failed ask, the turn's context on a thread of its own, the `post_llm_call` hook), the `ponytail_local`
-setting, and the three routes through FastAPI's TestClient, 400s included. No network: FreeLLMAPI's quota and the
-router's config are monkeypatched.
+setting, the web dashboard's address from ledger entries, and the four routes through FastAPI's TestClient, 400s
+included. No network: FreeLLMAPI's quota, the router's config and Hermes's spawn ledger are monkeypatched.
 
 CI runs `python scripts/build_desktop.py --check` (`.github/workflows/test.yml`).
 
@@ -400,7 +400,9 @@ Nothing here ran in a real Desktop, a real `hermes serve` or a browser. In parti
   menu's (the smoke test has a stand-in), and that the chat's next `session.info` names the new model;
 - that `session.info` names the provider of a chat on the router `polytropos-router`, as the router's config names
   it (read from the config, not seen); the pill and Keep on this machine go by it;
-- that the web dashboard opens the right view and profile from `?view=<id>&profile=<name>`;
+- that the web dashboard opens the right view and profile from `?view=<id>&profile=<name>`, and that a real
+  `hermes dashboard` lands in the spawn ledger with the fields `GET /desktop/dashboard` reads (read from
+  `web_server.py` and `process_identity.py` of v0.23.2, v0.23.3 and main);
 - the chat lineage against a real `state.db`: its rule, cap and order are read from v0.23.3's `_CHAIN_STEP_SQL`,
   `_CHAIN_CAP` and `_sql_session_last_active`, and the columns it reads from v0.23.3's DDL; main was not compared.
   With another layout each chat counts its own session only;
@@ -431,6 +433,7 @@ other packages can add theirs to the same module scope and the same `<style>`. `
 | What each chat runs (`DkChats`) | the core event `session.info`: its `payload.model` and `payload.provider` | as it comes; without it, a chat's live turns stand in |
 | Today's counts and the lowest pools (`DkGlance`) | `GET /desktop/glance` | with the live poll, at most once a minute |
 | Where the router's models run (`DkMarks`) | `GET /desktop/models` | when the plugin starts, and on a switch of profile or connection |
+| Where the web dashboard runs | `GET /desktop/dashboard` | at each click on Open in dashboard |
 | The chat list's marks (`DkRows`) | `GET /desktop/sessions?ids=` | for the rows on screen, 150 ms after the first shows, at most 100 ids per request; again for every row on screen when a turn ends or the profile or connection changes |
 | Notifications | `GET /status`, which `20-api.js` polls anyway | every 30 seconds, also while the window is hidden |
 | The page's views | `GET /attention` and `GET /actions` (every 15 s), `GET /traces?limit=30&skip=` (every 10 s on the first page), `GET /models` (60 s), `GET /freellmapi/quota` (30 s), `GET /settings` | while the view shows and the window is visible (`DkUseRest`) |
@@ -451,6 +454,16 @@ All `GET` under `/api/plugins/polytropos/`, in the p2-desktop block at the end o
 `GET /desktop/models` says where each model the router offers Hermes can run: `auto` takes every route, `local` and
 `cloud` their pinned models, and a route its own models and the routes it falls back to. `none` means no model at all.
 Without the router in the profile, `marks` is `{}`.
+
+`GET /desktop/dashboard` says where a `hermes dashboard` for this Hermes runs, from Hermes's spawn ledger
+(`process_identity.ledger_entries()`): the first entry with the purpose `dashboard` and a port, skipping an
+`--isolated` one of another profile home (`hermes_home_key`). A loopback or wildcard host becomes `127.0.0.1`. A
+`hermes serve` has no web UI, so it never counts. Without a running dashboard, in an older Hermes or with an
+unreadable ledger, `url` is `null`.
+
+```json
+{"url": "http://127.0.0.1:9119"}
+```
 
 ```json
 {"provider": "polytropos-router",
@@ -545,9 +558,11 @@ the last file and never reaches the turn.
   changes, and a kind counts as said only once its notification went out.
 - `15-dk-style.js` puts `POLY.styles` into one `<style>` element when the plugin starts and removes it when the plugin
   stops. Another package adds its CSS with `POLY.styles.push(...)` from its own src file.
-- "Open in dashboard" opens `http://127.0.0.1:9119/polytropos?view=<view>`, with `&profile=<name>` for a profile other
-  than `default`, through `ctx.os.openExternal`. When that returns false or throws, it shows `hermes dashboard` to copy
-  and the URL. A fix button runs an action of `GET /actions` with `POST /actions/<id>`, asking first when the action
+- "Open in dashboard" asks `GET /desktop/dashboard` at the click, which reads Hermes's spawn ledger for a running
+  `hermes dashboard` (never the headless `hermes serve`). It opens `<that address>/polytropos?view=<view>`, with
+  `&profile=<name>` for a profile other than `default`, through `ctx.os.openExternal`. When no dashboard runs, or the
+  Desktop shows another machine, it shows `hermes dashboard` to copy. When opening fails, it shows the address. A fix
+  button runs an action of `GET /actions` with `POST /actions/<id>`, asking first when the action
   has a `confirm`; a job is polled every 1.5 s through `GET /jobs/<id>` until it ends, for at most 30 minutes. The
   button shows only for an action the list holds (asked every 15 s while the view shows): while the list loads the fix
   says `Checking...`, when it fails it says why, and a fix without its action shows its command to copy or Fix in

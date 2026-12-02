@@ -122,6 +122,7 @@ const API = {
     return { saved: true, view: { polymetis: { ...POLYMETIS, values: pmSaved } } };
   },
   "/doctor": { running: true },
+  "/desktop/dashboard": { url: "http://127.0.0.1:9119" },
 };
 
 function reply(path, opts) {
@@ -370,11 +371,22 @@ says(page.text(), "Use the router: done");
 await page.click("Copy the command hermes polytropos install --only ollama");
 assert.deepEqual(ctx.copied, ["hermes polytropos install --only ollama"]);
 says(page.text(), "Copied");
-ctx.openOk = false;  // the Desktop could not open the browser: the way by hand
+ctx.openOk = false;  // the Desktop could not open the browser: the address by hand
 await page.click("Fix in dashboard");
+assert.equal(lastAsked(ctx), "GET /desktop/dashboard");  // asked at the click: where hermes dashboard runs now
 assert.equal(ctx.opened.at(-1), "http://127.0.0.1:9119/polytropos?view=overview");
-says(page.text(), "Start it with", "hermes dashboard", "then open http://127.0.0.1:9119/polytropos?view=overview");
+says(page.text(), "Open http://127.0.0.1:9119/polytropos?view=overview in your browser.");
 ctx.openOk = true;
+API["/desktop/dashboard"] = { url: null };  // no hermes dashboard runs: the command, and no browser on a dead port
+const openedBefore = ctx.opened.length;
+await page.click("Fix in dashboard");
+assert.equal(ctx.opened.length, openedBefore);
+says(page.text(), "Start the web dashboard with", "hermes dashboard", "then try again");
+API["/desktop/dashboard"] = { url: "http://127.0.0.1:9200" };  // a dashboard on another port: that one opens
+await page.click("Fix in dashboard");
+assert.equal(ctx.opened.at(-1), "http://127.0.0.1:9200/polytropos?view=overview");
+lacks(page.text(), "Start the web dashboard with", "in your browser.");
+API["/desktop/dashboard"] = { url: "http://127.0.0.1:9119" };
 
 // the fixes while GET /actions is still asked, and when it fails: no button without a reason, the way by hand instead
 const ACTIONS = API["/actions"];
@@ -413,6 +425,8 @@ assert.deepEqual(meters.map((m) => [m.props["aria-label"], m.props["aria-valueno
                  [["Groq quota left", 12], ["Gemini quota left", 55]]);
 await page.click("Open FreeLLMAPI");
 assert.equal(ctx.opened.at(-1), "http://127.0.0.1:3001");
+await page.click("Open in dashboard");  // the view the dashboard's nav calls FreeLLMAPI, not its old name
+assert.equal(ctx.opened.at(-1), "http://127.0.0.1:9119/polytropos?view=freellmapi");
 for (const [quota, shown] of [
   [{ available: false, state: "no_key", reason: "This profile has no FreeLLMAPI key." }, "This profile has no FreeLLMAPI key."],
   [new Error('502: {"detail":"FreeLLMAPI did not answer"}'), "Could not be read: FreeLLMAPI did not answer"],
@@ -482,7 +496,8 @@ says(set.text(), "Not saved: Another save holds the settings now. Try again in a
 assert.equal(on("Send stored memories to cloud models"), "false");
 
 // Polymetis: its switches and numbers change here, its lists show here
-says(set.text(), "Polymetis", "Changes apply mostly from the next session.", "Pinned skills come first: git.",
+says(set.text(), "Polymetis", "Changes apply mostly from the next session.", "The Polymetis view of the web dashboard",
+     "Pinned skills come first: git.",
      "Blocked skills leave the index: none.", "Tools for local models clarify, memory.", "telegram: lean.");
 assert.deepEqual(["Give strong models a tip", "Smaller requests for local models", "Log Polymetis's choices"].map(on),
                  ["true", "false", "true"]);

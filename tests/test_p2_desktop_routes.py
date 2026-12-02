@@ -281,6 +281,17 @@ def test_the_hook_after_each_call_refreshes_the_glance_and_never_fails_the_turn(
     hooks.on_post_llm_call("s1")
 
 
+def test_the_dashboard_link_finds_a_running_web_dashboard_and_never_the_headless_backend():
+    serve = {"purpose": "serve", "host": "127.0.0.1", "port": 9119}
+    assert dk.dashboard_url([]) is None and dk.dashboard_url([serve]) is None
+    assert dk.dashboard_url([serve, {"purpose": "dashboard", "host": "0.0.0.0", "port": 9200}]) == "http://127.0.0.1:9200"
+    iso = {"purpose": "dashboard", "host": "127.0.0.1", "port": 9300, "isolated": True, "hermes_home": "/h/profiles/a"}
+    assert dk.dashboard_url([iso], "/h/profiles/b") is None
+    assert dk.dashboard_url([iso], "/h/profiles/a") == "http://127.0.0.1:9300"
+    assert dk.dashboard_url([{"purpose": "dashboard", "host": "127.0.0.1", "port": True}]) is None
+    assert dk.dashboard_url([{"purpose": "dashboard", "host": "fe80::1", "port": 9119}]) == "http://[fe80::1]:9119"
+
+
 # --- the settings API
 
 def test_ponytail_on_local_models_is_a_router_switch_that_is_off_by_default():
@@ -368,3 +379,20 @@ def test_the_glance_route_gives_today_and_the_lowest_pools_and_leaves_them_for_t
     assert body["pools"] == {"available": False, "reason": "FreeLLMAPI could not be asked: RuntimeError",
                              "pools": [], "low": 0}
     assert body["today"]["requests"] == 5 and "secret-looking" not in json.dumps(body)
+
+
+def test_the_dashboard_route_reads_hermess_spawn_ledger_and_says_null_without_it(api, monkeypatch):
+    client, home, _ = api
+    assert client.get(URL + "/desktop/dashboard").json() == {"url": None}  # no hermes_cli here: an older Hermes
+    identity = type(sys)("hermes_cli.process_identity")
+    identity.ledger_entries = lambda: [{"purpose": "serve", "host": "127.0.0.1", "port": 61234},
+                                       {"purpose": "dashboard", "host": "127.0.0.1", "port": 9119}]
+    monkeypatch.setitem(sys.modules, "hermes_cli", type(sys)("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.process_identity", identity)
+    monkeypatch.setattr(sys.modules["hermes_constants"], "hermes_home_key", lambda path: str(path), raising=False)
+    assert client.get(URL + "/desktop/dashboard").json() == {"url": "http://127.0.0.1:9119"}
+
+    def broken():
+        raise OSError("the ledger cannot be read")
+    identity.ledger_entries = broken
+    assert client.get(URL + "/desktop/dashboard").json() == {"url": None}
