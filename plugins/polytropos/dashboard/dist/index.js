@@ -2420,20 +2420,26 @@ function Chips(props) {
       h(Button, { disabled: !text.trim(), onClick: add }, "Add")));
 }
 
-/** A route or a level per platform: a select per platform, each named, and a select to add one. */
+/** A route or a level per platform: a select per platform, each named by Hermes's label, and a select to add one.
+    platforms: [{name, label}] (a plain name is its own label); the keys stay the raw names. */
 function Hints(props) {
-  const entries = Object.entries(props.value || {});
+  const entries = Object.entries(props.value || {}), labels = {};
   const [platform, setPlatform] = useState("");
-  const free = props.platforms.filter(function (p) { return !(p in (props.value || {})); });
+  const known = (props.platforms || []).map(function (p) { return typeof p === "string" ? { name: p, label: p } : p; });
+  known.forEach(function (p) { labels[p.name] = p.label || p.name; });
+  const free = known.filter(function (p) { return !(p.name in (props.value || {})); });
+  function name(k) { return labels[k] || k; }
   function update(k, v) { const n = Object.assign({}, props.value); if (v == null) delete n[k]; else n[k] = v; props.onChange(n); }
   return h("div", { className: "poly-hints" },
     entries.map(function (e) {
-      return h("div", { key: e[0], className: "poly-hint" }, h("span", { className: "poly-mono" }, e[0]),
-        h(Select, { value: e[1], options: props.routes, label: props.itemLabel + " for " + e[0], onChange: function (v) { update(e[0], v); } }),
-        h("button", { type: "button", className: "poly-icon-btn", "aria-label": "Remove " + e[0], onClick: function () { update(e[0], null); } }, "×"));
+      return h("div", { key: e[0], className: "poly-hint" },
+        h("span", null, name(e[0]), name(e[0]) !== e[0] ? h("span", { className: "poly-muted poly-mono" }, " " + e[0]) : null),
+        h(Select, { value: e[1], options: props.routes, label: props.itemLabel + " for " + name(e[0]), onChange: function (v) { update(e[0], v); } }),
+        h("button", { type: "button", className: "poly-icon-btn", "aria-label": "Remove " + name(e[0]), onClick: function () { update(e[0], null); } }, "×"));
     }),
     h("div", { className: "poly-route-add" },
-      h(Select, { id: props.id, value: platform, label: "Platform to add", placeholder: "Add a platform…", options: free,
+      h(Select, { id: props.id, value: platform, label: "Platform to add", placeholder: "Add a platform…",
+        options: free.map(function (p) { return [p.name, name(p.name) !== p.name ? name(p.name) + " (" + p.name + ")" : p.name]; }),
         "aria-describedby": props["aria-describedby"], onChange: setPlatform }),
       h(Button, { disabled: !platform, onClick: function () { update(platform, props.routes[0]); setPlatform(""); } }, "Add")));
 }
@@ -4066,7 +4072,7 @@ function PmUseTools() {
 
 /** The platforms for a level: those Hermes knows, with its labels, from the state; else the settings' own list. */
 function PmPlatforms(state, fallback) {
-  const known = state && PmList(state.platforms).length ? state.platforms : PmList(fallback).map(function (p) { return { name: p, label: p }; });
+  const known = state && PmList(state.platforms).length ? state.platforms : PmList(fallback).map(function (p) { return typeof p === "string" ? { name: p, label: p } : p; });
   return known.filter(function (p) { return p && typeof p.name === "string"; });
 }
 

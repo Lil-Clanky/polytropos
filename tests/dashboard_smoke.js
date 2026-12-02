@@ -232,7 +232,7 @@ function settingsData() {
       upstreams: [{ name: "ollama", local: true, base_url: "http://127.0.0.1:11434/v1" },
         { name: "freellmapi", local: false, base_url: "http://127.0.0.1:3001/v1", api_key_env: "FREELLMAPI_API_KEY" }],
       slots: ["ollama/qwen3:8b", "freellmapi/gemini-2.5-flash", "freellmapi/llama-3.3-70b"],
-      platforms: ["telegram", "discord", "cli"],
+      platforms: [{ name: "telegram", label: "Telegram" }, { name: "whatsapp_cloud", label: "WhatsApp Cloud" }, "cli"],  // a plain name is an older server
     },
     memory: { provider: "holographic", values: { memory_to_cloud: "strip", prefetch_max_tokens: 800 } },
     polytropos: { values: { guard_hook: true, awake: false } },
@@ -613,6 +613,9 @@ async function withComponents() {
   // settings: an edit stays as a draft across views, and a save sends only what changed
   env.go(env.href("settings"));
   tree = await root.settle(roots);
+  findOne(tree, function (n) { return n.tag === "select" && n.props["aria-label"] === "Route for Telegram"; }, "a channel hint, named by Hermes's label");
+  assert.deepStrictEqual(findAll(findOne(tree, function (n) { return n.props.id === "poly-hints"; }, "the platform to add"), function (n) { return n.tag === "option"; }).map(textOf),
+    ["Add a platform…", "WhatsApp Cloud (whatsapp_cloud)", "cli"], "the platforms to add: Hermes's label and its name, or the name alone");
   assert.strictEqual(steps(tree).props["aria-checked"], true);
   click(steps(tree));
   tree = await root.settle(roots);

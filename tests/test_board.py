@@ -316,12 +316,20 @@ def test_the_api_routes_answer(tmp_home, monkeypatch):
     hc.save_config = lambda data: (home / "config.yaml").write_text(yaml.safe_dump(data))
     monkeypatch.setitem(sys.modules, "hermes_cli", type(sys)("hermes_cli"))
     monkeypatch.setitem(sys.modules, "hermes_cli.config", hc)
+    hp = type(sys)("hermes_cli.platforms")
+    hp.get_all_platforms = lambda: {"telegram": type("P", (), {"label": "📱 Telegram"})(),
+                                    "whatsapp_cloud": type("P", (), {"label": "WhatsApp Cloud"})()}
+    monkeypatch.setitem(sys.modules, "hermes_cli.platforms", hp)
     monkeypatch.setattr(api.board, "router_config", lambda h: None)
     monkeypatch.setattr(api, "models_view", lambda h: {"local": [], "cloud": {}})
     url = "/api/plugins/polytropos/settings/"
     saved = client.put(url + "router", json={"show_steps": False, "default_route": "simple"})
     assert saved.status_code == 200 and sorted(saved.json()["saved"]) == [
         "plugins.entries.polytropos-router.default_route", "plugins.entries.polytropos-router.show_steps"]
+    view = saved.json()["view"]  # one list of Hermes's platforms for the route and the level per platform
+    assert view["router"]["platforms"][:2] == [{"name": "telegram", "label": "Telegram"},
+                                               {"name": "whatsapp_cloud", "label": "WhatsApp Cloud"}]
+    assert view["router"]["platforms"] == view["polymetis"]["platforms"]
     written = yaml.safe_load((home / "config.yaml").read_text())
     assert written["plugins"]["entries"]["polytropos-router"] == {"show_steps": False, "default_route": "simple"}
     assert written["model"]["api_key"] == "${FREELLMAPI_API_KEY}"
