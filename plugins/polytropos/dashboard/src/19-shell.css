@@ -1,0 +1,20 @@
+/* the page's header, nav and notices */
+.poly-head { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.poly-sub { margin: 0; color: var(--poly-muted); font-size: 0.85rem; }
+.poly-nav-wrap { max-width: 100%; overflow-x: auto; }
+.poly-nav { display: flex; min-width: max-content; }
+.poly-nav-mark { margin-left: 5px; color: var(--poly-warn-text); }
+.poly-tabs-plain { border-bottom: 1px solid var(--poly-line); }
+.poly-tab { position: relative; background: none; border: 0; color: var(--poly-muted); font: inherit; font-size: 0.8rem; letter-spacing: 0.1em; padding: 6px 12px; cursor: pointer; white-space: nowrap; transition: color 0.15s; }
+.poly-tab:hover, .poly-tab-on { color: var(--poly-text); }
+.poly-tab-on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: currentColor; }
+.poly-view { animation: poly-fade 0.28s var(--poly-ease); min-width: 0; }
+.poly-banner { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--poly-warn) 50%, var(--poly-line)); background: color-mix(in srgb, var(--poly-warn) 8%, transparent); font-size: 0.9rem; }
+.poly-banner p { margin: 3px 0 0; font-size: 0.84rem; color: var(--poly-muted); }
+.poly-banner .poly-dot { margin-top: 5px; }
+.poly-crash { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; border: 1px solid color-mix(in srgb, var(--poly-bad) 45%, var(--poly-line)); }
+.poly-crash-title { margin: 0; font-size: 1rem; }
+.poly-crash p { margin: 0; }
+.poly-crash-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.poly-help { font-size: 0.85rem; }
+.poly-help summary { cursor: pointer; color: var(--poly-muted); }

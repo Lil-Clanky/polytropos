@@ -1,0 +1,11 @@
+/* quota */
+.poly-providers, .poly-pools { list-style: none; margin: 0; padding: 0; }
+.poly-providers li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 7px 0; border-bottom: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent); font-size: 0.86rem; }
+.poly-providers li .poly-link { margin-left: auto; }
+.poly-pools { display: flex; flex-direction: column; gap: 16px; }
+.poly-pools li { animation: poly-rise 0.35s var(--poly-ease) both; animation-delay: calc(var(--poly-i, 0) * 50ms); }
+.poly-pool-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 0.88rem; margin-bottom: 6px; }
+.poly-pool-left { margin-left: auto; font-variant-numeric: tabular-nums; }
+.poly-pool-foot { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; font-size: 0.78rem; }
+.poly-pool-low .poly-pool-left { color: var(--poly-bad-text); }
+.poly-pulse { animation: poly-pulse 1.8s ease-in-out infinite; }

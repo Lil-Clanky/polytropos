@@ -1,0 +1,16 @@
+/* the routing log */
+.poly-row { cursor: pointer; transition: background 0.15s; }
+.poly-row:hover, .poly-row-open { background: var(--poly-sunk); }
+.poly-row-error td:first-child { box-shadow: inset 2px 0 0 var(--poly-bad); }
+.poly-row-new td { animation: poly-row-in 1.6s var(--poly-ease); }
+.poly-row-map td { padding: 4px 6px 14px; background: var(--poly-sunk); }
+.poly-answer { max-width: 280px; }
+.poly-answer-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.poly-memory-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--poly-ok-text); font-size: 0.78rem; }
+.poly-memory-dropped { color: var(--poly-warn-text); }
+.poly-tried { display: inline-flex; flex-direction: column; gap: 2px; font-size: 0.8rem; }
+.poly-tried-skip, .poly-tried-fail { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.poly-tried i { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box; }
+.poly-tried-skip i { border: 1.5px dashed var(--poly-muted); }
+.poly-tried-fail i { background: var(--poly-bad); }
+.poly-more { display: flex; justify-content: center; margin-top: 12px; }

@@ -1,0 +1,15 @@
+/* memory */
+.poly-builtin { border-top: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent); padding: 10px 0; }
+.poly-builtin summary { cursor: pointer; font-size: 0.88rem; margin-bottom: 8px; }
+.poly-entries { margin: 10px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 0.84rem; }
+.poly-entries li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.poly-facts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.poly-fact {
+  padding: 10px 2px; border-bottom: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent); max-height: 400px; overflow: hidden;
+  transition: opacity 0.35s ease, max-height 0.4s var(--poly-ease), padding 0.4s var(--poly-ease);
+}
+.poly-fact-gone { opacity: 0; max-height: 0; padding-top: 0; padding-bottom: 0; border-bottom-color: transparent; }
+.poly-fact-text { font-size: 0.9rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+.poly-fact-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 6px; }
+.poly-forget { margin-left: auto; color: var(--poly-bad-text); text-decoration-color: color-mix(in srgb, var(--poly-bad) 50%, transparent); }
+.poly-facts-card .poly-input[type="search"] { width: 14rem; }
