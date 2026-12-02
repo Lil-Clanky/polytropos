@@ -42,6 +42,13 @@ function useFlip(keys) {
   return function (k) { return function (el) { refs.current[k] = el; }; };
 }
 
+/** Whether a slot ("upstream/model") runs on this machine: its upstream is local, and it is not one of Ollama's cloud
+    models. `upstreams` is GET /settings's router.upstreams. */
+function slotIsLocal(upstreams, slot) {
+  const up = (upstreams || []).filter(function (u) { return u.name === upstreamOf(slot); })[0];
+  return !!(up && up.local) && !/(^|[:-])cloud$/.test(modelOf(slot));
+}
+
 function RouteList(props) {
   const slots = props.slots, local = props.isLocal;
   const ref = useFlip(slots);
@@ -113,8 +120,9 @@ function stable(value) {
 }
 
 // Drafts: a settings card keeps its unsaved edits here, per profile, so they survive a switch of view. A reload or a
-// closed tab would lose them, so the browser asks first while there are any.
-const drafts = { map: {}, subs: new Set(), guarded: false };
+// closed tab would lose them, so the browser asks first while there are any. Hermes runs the bundle again on every
+// switch of profile, so the store lives on window: a new run finds the drafts and the one leave guard of the last.
+const drafts = window.__polytroposDrafts || (window.__polytroposDrafts = { map: {}, subs: new Set(), guarded: false });
 
 function draftKey(id) { return (new URLSearchParams(location.search).get("profile") || "") + "\n" + id; }
 

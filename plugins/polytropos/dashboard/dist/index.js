@@ -72,19 +72,19 @@ function isMissing(error) {
 }
 
 // --- src/12-format.js
-// --- formatting
+// --- formatting. A value the server did not send shows as "unknown": a word, which a screen reader says as one.
 
-function num(n) { return typeof n === "number" ? n.toLocaleString("en-US") : "—"; }
+function num(n) { return typeof n === "number" ? n.toLocaleString("en-US") : "unknown"; }
 function plural(n, one, many) { return num(n) + " " + (n === 1 ? one : many || one + "s"); }
 function tokens(n) {
-  if (typeof n !== "number") return "—";
+  if (typeof n !== "number") return "unknown";
   return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
 }
 function bytes(n) {
-  if (typeof n !== "number") return "—";
+  if (typeof n !== "number") return "unknown";
   return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.round(n / 1e6) + " MB";
 }
-function seconds(ms) { return typeof ms === "number" ? (ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s") : "—"; }
+function seconds(ms) { return typeof ms === "number" ? (ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s") : "unknown"; }
 function clock(t) {
   const d = new Date(t * 1000), today = new Date();
   const hm = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -216,12 +216,14 @@ function viewHref(view) {
 }
 
 /** Go to an address of the dashboard in-app: push an entry shaped like React Router's own ({ usr, key, idx }), then
-    send the popstate event its BrowserRouter listens to. */
+    send the popstate event its BrowserRouter listens to. On the address already shown it only sends the event, so a
+    page that missed a push of Hermes's router (a browser without the Navigation API) catches up. */
 function navigate(href) {
-  if (location.pathname + location.search === href) return;
-  const state = history.state;
-  const idx = state && typeof state.idx === "number" ? state.idx + 1 : 0;
-  history.pushState({ usr: null, key: Math.random().toString(36).slice(2, 10), idx: idx }, "", href);
+  if (location.pathname + location.search !== href) {
+    const state = history.state;
+    const idx = state && typeof state.idx === "number" ? state.idx + 1 : 0;
+    history.pushState({ usr: null, key: Math.random().toString(36).slice(2, 10), idx: idx }, "", href);
+  }
   window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
 }
 
@@ -524,7 +526,8 @@ function Skeleton(props) {
 
 /** Runs a server action, POST /actions/<id>: busy while it runs, then a check or the error, and the job's live log
     folded under it. `action` is an entry of GET /actions ({ id, label, confirm, available, why }); `confirm` asks
-    first, and an unavailable one says why. `args` goes along; `onDone(result, error)` follows. */
+    first. It runs only an entry whose `available` is true: without an entry, or with another value, the button stays
+    off and says why (the entry's `why`, else the `why` prop). `args` goes along; `onDone(result, error)` follows. */
 function ActionButton(props) {
   const a = props.action || {};
   const label = props.label || a.label || a.id;
@@ -555,20 +558,25 @@ function ActionButton(props) {
       else end(null, null, res && res.result);
     }, function (e) { end(problem(e), null, null); });
   }
-  const busy = run.phase === "busy", off = a.available === false;
+  function cancel() { setRun(function (r) { return Object.assign({}, r, { asking: false }); }); }
+  const busy = run.phase === "busy", off = a.available !== true;
+  const why = off ? a.why || props.why || "It cannot run now." : null;
   return h("div", { className: "poly-action" },
     h(Button, { variant: props.variant || "primary", disabled: busy || off, "aria-busy": busy,
-      onClick: function () { if (a.confirm) setRun(function (r) { return Object.assign({}, r, { asking: true }); }); else start(); } },
+      onClick: function () {
+        if (busy || off) return;  // the button is off too; this holds whatever a button component does with disabled
+        if (a.confirm) setRun(function (r) { return Object.assign({}, r, { asking: true }); }); else start();
+      } },
       busy ? h("span", { className: "poly-spinner", "aria-hidden": "true" }) : null,
       run.phase === "done" ? h("span", { className: "poly-check", "aria-hidden": "true" }, "✓") : null,
       busy ? label + "…" : label),
-    off && a.why ? h("span", { className: "poly-muted poly-action-why" }, a.why) : null,
+    why ? h("span", { className: "poly-muted poly-action-why" }, why) : null,
     run.phase === "done" ? h("span", { className: "poly-action-done", role: "status" }, "Done") : null,
     run.error ? h("p", { className: "poly-action-error", role: "alert" }, run.error) : null,
     run.lines.length ? h("details", { className: "poly-job-log", open: run.phase === "failed" },
       h("summary", null, "Log, " + plural(run.lines.length, "line")), h("pre", null, run.lines.join("\n"))) : null,
     h(ConfirmDialog, { open: run.asking, title: label + "?", description: a.confirm || "", confirmLabel: label, cancelLabel: "Cancel",
-      onConfirm: start, onCancel: function () { setRun(function (r) { return Object.assign({}, r, { asking: false }); }); } }));
+      onConfirm: off ? cancel : start, onCancel: cancel }));  // the entry can go off while the dialog is open
 }
 
 /** A titled part of a card or the page, without a frame of its own. */
@@ -648,15 +656,22 @@ function SdkMismatch() {
 // --- the page: its header, the nav of the registered views, and the view the URL names
 
 function Page() {
-  const [search, setSearch] = useState(location.search);
+  const [, setSeen] = useState(location.search);  // the address seen last: a new one renders the page again
   const [focus, setFocus] = useState(null);  // a request opened from the Overview, for the routing log
   useEffect(function () {
-    function follow() { setSearch(location.search); }
+    // Back, Forward and the tab's own links send popstate. Hermes's router sends no event for its own pushes (its
+    // sidebar link to this tab) and does not render the tab again for them, but the Navigation API sees them.
+    const nav = window.navigation;
+    function follow() { setSeen(location.search); }
     window.addEventListener("popstate", follow);
-    return function () { window.removeEventListener("popstate", follow); };
+    if (nav && nav.addEventListener) nav.addEventListener("currententrychange", follow);
+    return function () {
+      window.removeEventListener("popstate", follow);
+      if (nav && nav.removeEventListener) nav.removeEventListener("currententrychange", follow);
+    };
   }, []);
   const views = ordered(POLY.views);
-  const asked = viewOf(search);
+  const asked = viewOf(location.search);  // read on every render: the address decides, whatever renders the page
   const current = views.filter(function (v) { return v.id === asked; })[0] || views.filter(function (v) { return v.id === "overview"; })[0] || views[0];
   const status = usePoll("/status", 15000);
   const drafts = useDrafts();
@@ -836,12 +851,21 @@ function useAttention() {
 /** The worst level of a list sorted by useAttention: "fail", "warn", "info", or null when it is empty. */
 function worstLevel(items) { return items.length ? items[0].level : null; }
 
-/** An item's fix: a button for a server action, a command to copy, or nothing. */
+/** Why a fix's action has no entry of GET /actions (`actions` is that poll), so its button stays off. */
+function noEntry(actions) {
+  if (!actions.data && !actions.error) return "Checking whether it can run…";
+  if (actions.missing) return "This server does not run actions yet.";
+  return actions.data ? "This server does not offer this action." : "Could not check whether it can run: " + actions.error;
+}
+
+/** An item's fix: a button for a server action, a command to copy, or nothing. Only the server's entry of an action
+    says what to confirm and whether it may run, so the button never runs one without it. */
 function Fix(props) {
   const fix = props.fix;
   if (!fix) return null;
   if (fix.action) {
-    return h(ActionButton, { action: props.actions[fix.action] || { id: fix.action, label: fix.label }, label: fix.label, onDone: props.onDone });
+    const entry = props.byId[fix.action];
+    return h(ActionButton, { action: entry, label: fix.label, why: entry ? null : noEntry(props.actions), onDone: props.onDone });
   }
   if (fix.command) return h(CopyCommand, { command: fix.command });
   return null;
@@ -873,7 +897,7 @@ function AttentionPanel(props) {
           h("div", { className: "poly-attention-title" },
             h("span", { className: "poly-attention-level" }, (LEVEL_WORD[item.level] || "Note") + ": "), item.title),
           item.detail ? h("p", { className: "poly-attention-detail" }, item.detail) : null,
-          h(Fix, { fix: item.fix, actions: byId, onDone: done })));
+          h(Fix, { fix: item.fix, byId: byId, actions: actions, onDone: done })));
     })));
 }
 
@@ -938,6 +962,13 @@ function useFlip(keys) {
     last.current = now;
   }, [keys.join("|")]);
   return function (k) { return function (el) { refs.current[k] = el; }; };
+}
+
+/** Whether a slot ("upstream/model") runs on this machine: its upstream is local, and it is not one of Ollama's cloud
+    models. `upstreams` is GET /settings's router.upstreams. */
+function slotIsLocal(upstreams, slot) {
+  const up = (upstreams || []).filter(function (u) { return u.name === upstreamOf(slot); })[0];
+  return !!(up && up.local) && !/(^|[:-])cloud$/.test(modelOf(slot));
 }
 
 function RouteList(props) {
@@ -1011,8 +1042,9 @@ function stable(value) {
 }
 
 // Drafts: a settings card keeps its unsaved edits here, per profile, so they survive a switch of view. A reload or a
-// closed tab would lose them, so the browser asks first while there are any.
-const drafts = { map: {}, subs: new Set(), guarded: false };
+// closed tab would lose them, so the browser asks first while there are any. Hermes runs the bundle again on every
+// switch of profile, so the store lives on window: a new run finds the drafts and the one leave guard of the last.
+const drafts = window.__polytroposDrafts || (window.__polytroposDrafts = { map: {}, subs: new Set(), guarded: false });
 
 function draftKey(id) { return (new URLSearchParams(location.search).get("profile") || "") + "\n" + id; }
 
@@ -1135,9 +1167,27 @@ function HealthTile(props) {
     props.detail ? h("div", { className: "poly-tile-detail" }, props.detail) : null);
 }
 
+/** Nothing was passed over today. When no request went local either, the routes say whether one could, and the fix
+    is where it is: a model joins a route under Settings, Routes, but a local upstream only in config.yaml. */
+function NothingPassedOver(props) {
+  const settings = usePoll(props.wentLocal ? null : "/settings", 60000);
+  const r = settings.data && settings.data.router;
+  const plain = h(EmptyState, null, "No local model was passed over today.");
+  if (props.wentLocal || !r || !r.values) return plain;
+  function local(slot) { return slotIsLocal(r.upstreams, slot); }
+  if (Object.keys(r.values.routes || {}).some(function (k) { return r.values.routes[k].some(local); })) return plain;
+  if (!(r.upstreams || []).some(function (u) { return u.local; })) {
+    return h(EmptyState, { action: h(CopyCommand, { command: "hermes config edit", note: "opens config.yaml" }) },
+      "The router has no local upstream, so every request goes to the cloud. A local model needs an upstream with local: true under plugins.entries.polytropos-router.upstreams.");
+  }
+  return (r.slots || []).some(local)
+    ? h(EmptyState, { action: h(ViewLink, { view: "settings" }, "Add one under Settings, Routes") }, "No route has a local model, so every request goes to the cloud.")
+    : h(EmptyState, { action: h(ViewLink, { view: "models" }, "See the local models") }, "No route has a local model, and Polytropos finds none to add.");
+}
+
 /** Today's numbers, and why the local model was passed over. */
 function TodayCards(props) {
-  const s = props.summary, status = props.status;
+  const s = props.summary;
   if (!s) {
     return props.summaryError ? h(ErrorState, { error: props.summaryError, title: "Could not count today's requests", onRetry: props.reloadSummary })
       : h(Card, { title: "Today" }, h(Skeleton, { lines: 3, label: "Counting today's requests" }));
@@ -1145,14 +1195,13 @@ function TodayCards(props) {
   const skips = Object.entries(s.skipped || {});
   const skipMax = Math.max(1, ...skips.map(function (e) { return e[1]; }));
   const mem = s.memory || {}, used = s.tokens || {}, served = s.served_by || [], series = s.series || [];
-  const noLocal = !!status && !(status.ollama || []).length;
   return h("div", { className: "poly-grid poly-grid-2" },
     h(Card, { title: "Today", extra: h("span", { className: "poly-muted" }, s.turns ? plural(s.turns, "turn") : "") },
       h("div", { className: "poly-stats" },
         h(Stat, { value: s.requests, label: "requests to the router", trend: series.map(dayTotal), trendLabel: "Requests per day, last " + plural(series.length, "day") }),
         h(Stat, { value: s.fallbacks, label: "fell back to the next model" }),
         h(Stat, { value: s.failed, label: "no model took it" }),
-        h(Stat, { value: s.classifier_ms != null ? seconds(s.classifier_ms) : "—", label: "classifier, average per request" })),
+        h(Stat, { value: s.classifier_ms != null ? seconds(s.classifier_ms) : "none", label: "classifier, average per request" })),
       h(Split, { local: s.local, cloud: s.cloud }),
       h("div", { className: "poly-tokens" },
         h("span", null, "Tokens in ", h("strong", null, tokens(used.in))),
@@ -1174,8 +1223,7 @@ function TodayCards(props) {
           h("div", { className: "poly-reason-why" }, SKIP_LONG[e[0]] || ""));
       }))
         : !s.requests ? h(EmptyState, null, "No requests today yet.")
-        : noLocal ? h(EmptyState, { action: h(ViewLink, { view: "settings" }, "Add one under Settings, Routes") }, "No local model is in your routes, so no request can go local.")
-        : h(EmptyState, null, "Every request that could go local, did.")));
+        : h(NothingPassedOver, { wentLocal: s.local > 0 })));
 }
 
 function WeekCard(props) {
@@ -1366,7 +1414,7 @@ function RoutingLog(props) {
             h("td", null, skipped || failed ? h("span", { className: "poly-tried" },
               skipped ? h("span", { className: "poly-tried-skip" }, h("i", { "aria-hidden": "true" }), skipped + " passed over") : null,
               failed ? h("span", { className: "poly-tried-fail" }, h("i", { "aria-hidden": "true" }), failed + " failed") : null)
-              : h("span", { className: "poly-muted" }, "—")),
+              : h("span", { className: "poly-muted" }, "none")),
             h("td", { className: "poly-mono" }, r.usage ? tokens(r.usage.in) + " / " + tokens(r.usage.out) : "≈" + tokens(r.tokens_est)),
             h("td", { className: "poly-mono" }, seconds(r.duration_ms))),
           isOpen ? h("tr", { className: "poly-row-map" }, h("td", { colSpan: 7 }, h(RouteMap, { row: r }))) : null);
@@ -1399,11 +1447,11 @@ function Models() {
           return h("tr", { key: x.upstream + "/" + x.name },
             h("td", null, h("strong", null, x.name), h("div", { className: "poly-muted" }, [x.params, x.quantization, x.family].filter(Boolean).join(" · ")), x.cloud ? h(Pill, { tone: "cloud" }, "runs in the cloud") : null),
             h("td", { className: "poly-mono" }, bytes(x.size)),
-            h("td", { className: "poly-mono" }, x.kv != null ? bytes(x.kv) + " at " + tokens(x.window) : "—"),
+            h("td", { className: "poly-mono" }, x.kv != null ? bytes(x.kv) + " at " + tokens(x.window) : "unknown"),
             h("td", null, x.fits === true ? h(Pill, { tone: "ok" }, "fits") : x.fits === false ? h(Pill, { tone: "bad" }, "too big") : h("span", { className: "poly-muted" }, "unknown")),
             h("td", null, x.loaded ? h("span", null, h(Dot, { state: "ok" }), " loaded") : h("span", { className: "poly-muted" }, "no")),
             h("td", null, x.tools === "pass" ? h(Pill, { tone: "ok" }, "pass") : x.tools === "fail" ? h(Pill, { tone: "bad" }, "fail") : h("span", { className: "poly-muted" }, "not tested")),
-            h("td", null, x.routes.length ? x.routes.map(function (r) { return h(Pill, { key: r, tone: "plain" }, r); }) : h("span", { className: "poly-muted" }, "—")));
+            h("td", null, x.routes.length ? x.routes.map(function (r) { return h(Pill, { key: r, tone: "plain" }, r); }) : h("span", { className: "poly-muted" }, "none")));
         })))) : h(Empty, null, m.loading ? "Loading…" : "No local Ollama upstream in the router's settings, or Ollama is not running.")),
     h(Card, { title: "Free cloud models (FreeLLMAPI)" },
       cloud.available === false ? h(Empty, null, cloud.reason) :
@@ -1480,7 +1528,7 @@ function Skills() {
           h("ul", { className: "poly-legend" }, levels.map(function (e) { return h("li", { key: e[0] }, h("i", { className: "poly-key poly-level-" + e[0] }), e[0] + " " + pct(e[1], total) + "%"); })))
           : h(Empty, null, "No decisions yet.")),
       h(Card, { title: "Tips that were used" },
-        h(Stat, { value: tips.turns ? pct(tips.hits, tips.turns) + "%" : "—", label: tips.hits + " of " + tips.turns + " turns with a tip loaded that skill" })),
+        h(Stat, { value: tips.turns ? pct(tips.hits, tips.turns) + "%" : "no tips", label: tips.hits + " of " + tips.turns + " turns with a tip loaded that skill" })),
       h(Card, { title: "Offered and used" },
         h(Stat, { value: d.used || 0, label: "skills loaded, of " + num(d.offered) + " offered in " + num(d.records) + " turns" }))),
     h("div", { className: "poly-grid poly-grid-2" },
@@ -1502,8 +1550,8 @@ function Skills() {
             h("td", null, r.platform),
             h("td", null, h(Pill, { tone: "level-" + r.level }, r.level), h("span", { className: "poly-muted" }, " " + (r.level_reason || ""))),
             h("td", { className: "poly-muted" }, (r.candidates || []).slice(0, 3).map(function (c) { return c[0] + " " + c[1]; }).join(", ")),
-            h("td", null, (r.tip || []).join(", ") || "—"),
-            h("td", null, (r.used_skills || []).join(", ") || "—"));
+            h("td", null, (r.tip || []).join(", ") || "none"),
+            h("td", null, (r.used_skills || []).join(", ") || "none"));
         })))) : h(Empty, null, "No decisions in the last 30 days.")));
 }
 
@@ -1550,7 +1598,7 @@ function Memory() {
     h("div", { className: "poly-grid poly-grid-2" },
       h(Card, { title: "Memory provider" },
         data.provider ? h("div", { className: "poly-stats" },
-          h(Stat, { value: data.total == null ? "—" : data.total, label: "facts in " + (data.provider === "holographic" ? "Holographic" + (data.holographic ? " " + data.holographic : "") : data.provider) }),
+          h(Stat, { value: data.total == null ? "unknown" : data.total, label: "facts in " + (data.provider === "holographic" ? "Holographic" + (data.holographic ? " " + data.holographic : "") : data.provider) }),
           h(Stat, { value: data.embeddings ? "on" : "off", label: data.embeddings ? "search by meaning, with " + (data.embedding_model || "a local model") : "search by meaning (by words only now)" }),
           h(Stat, { value: data.budget ? tokens(data.budget) : "no limit", label: "recall per turn, tokens" }))
           : h(Empty, null, "No memory provider: Hermes keeps only MEMORY.md and USER.md. Set up Holographic with hermes polytropos install --only memory."),
@@ -1733,9 +1781,7 @@ POLY.settingsSections.push({ id: "router", label: "Router", order: 20, Component
 function RoutesSettings(props) {
   const r = props.data.router || {}, rv = r.values;
   if (!rv) return null;
-  const localUp = {};
-  (r.upstreams || []).forEach(function (u) { localUp[u.name] = u.local; });
-  function isLocal(slot) { const up = slot.slice(0, slot.indexOf("/")), m = slot.slice(slot.indexOf("/") + 1); return !!localUp[up] && !/(^|[:-])cloud$/.test(m); }
+  function isLocal(slot) { return slotIsLocal(r.upstreams, slot); }
   const routeNames = Object.keys(rv.routes || {});
   return h(SettingsCard, { id: "routes", section: "router", title: "Routes", applies: "From the next turn", onSaved: props.onSaved,
     values: { routes: rv.routes, default_route: rv.default_route, channel_hints: rv.channel_hints, classifier: rv.classifier },
@@ -1800,7 +1846,7 @@ function SkillsCard() {
     h("p", { className: "poly-muted" }, (d.apply || []).length ? "Applies " + d.apply.join(" and ") + "." : "Shadow mode: deciding and logging only."),
     h("div", { className: "poly-stats" },
       h(Stat, { value: d.records || 0, label: "decisions, last 30 days" }),
-      h(Stat, { value: tips.turns ? pct(tips.hits, tips.turns) + "%" : "—", label: "of turns with a tip loaded that skill" }),
+      h(Stat, { value: tips.turns ? pct(tips.hits, tips.turns) + "%" : "no tips", label: "of turns with a tip loaded that skill" }),
       h(Stat, { value: (d.unused || []).length, label: "skills never offered or used" }))));
 }
 
@@ -1815,7 +1861,7 @@ const COMPACT_BELOW = 120;  // px of sidebar: Hermes's collapsed sidebar is 56 p
 /** The dot's state and words: from /attention, or from /status on a server without it (as before attention). */
 function headerState(att, status) {
   if (att.supported) {
-    if (!att.loaded) return null;
+    if (!att.loaded) return att.error ? { state: "warn", text: "Polytropos: could not check what needs attention" } : null;
     const worst = worstLevel(att.items);
     if (!worst || worst === "info") return { state: "ok", text: "Polytropos: nothing needs your attention" };
     return { state: worst === "fail" ? "bad" : "warn",

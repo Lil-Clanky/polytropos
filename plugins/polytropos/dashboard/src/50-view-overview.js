@@ -42,9 +42,27 @@ function HealthTile(props) {
     props.detail ? h("div", { className: "poly-tile-detail" }, props.detail) : null);
 }
 
+/** Nothing was passed over today. When no request went local either, the routes say whether one could, and the fix
+    is where it is: a model joins a route under Settings, Routes, but a local upstream only in config.yaml. */
+function NothingPassedOver(props) {
+  const settings = usePoll(props.wentLocal ? null : "/settings", 60000);
+  const r = settings.data && settings.data.router;
+  const plain = h(EmptyState, null, "No local model was passed over today.");
+  if (props.wentLocal || !r || !r.values) return plain;
+  function local(slot) { return slotIsLocal(r.upstreams, slot); }
+  if (Object.keys(r.values.routes || {}).some(function (k) { return r.values.routes[k].some(local); })) return plain;
+  if (!(r.upstreams || []).some(function (u) { return u.local; })) {
+    return h(EmptyState, { action: h(CopyCommand, { command: "hermes config edit", note: "opens config.yaml" }) },
+      "The router has no local upstream, so every request goes to the cloud. A local model needs an upstream with local: true under plugins.entries.polytropos-router.upstreams.");
+  }
+  return (r.slots || []).some(local)
+    ? h(EmptyState, { action: h(ViewLink, { view: "settings" }, "Add one under Settings, Routes") }, "No route has a local model, so every request goes to the cloud.")
+    : h(EmptyState, { action: h(ViewLink, { view: "models" }, "See the local models") }, "No route has a local model, and Polytropos finds none to add.");
+}
+
 /** Today's numbers, and why the local model was passed over. */
 function TodayCards(props) {
-  const s = props.summary, status = props.status;
+  const s = props.summary;
   if (!s) {
     return props.summaryError ? h(ErrorState, { error: props.summaryError, title: "Could not count today's requests", onRetry: props.reloadSummary })
       : h(Card, { title: "Today" }, h(Skeleton, { lines: 3, label: "Counting today's requests" }));
@@ -52,14 +70,13 @@ function TodayCards(props) {
   const skips = Object.entries(s.skipped || {});
   const skipMax = Math.max(1, ...skips.map(function (e) { return e[1]; }));
   const mem = s.memory || {}, used = s.tokens || {}, served = s.served_by || [], series = s.series || [];
-  const noLocal = !!status && !(status.ollama || []).length;
   return h("div", { className: "poly-grid poly-grid-2" },
     h(Card, { title: "Today", extra: h("span", { className: "poly-muted" }, s.turns ? plural(s.turns, "turn") : "") },
       h("div", { className: "poly-stats" },
         h(Stat, { value: s.requests, label: "requests to the router", trend: series.map(dayTotal), trendLabel: "Requests per day, last " + plural(series.length, "day") }),
         h(Stat, { value: s.fallbacks, label: "fell back to the next model" }),
         h(Stat, { value: s.failed, label: "no model took it" }),
-        h(Stat, { value: s.classifier_ms != null ? seconds(s.classifier_ms) : "—", label: "classifier, average per request" })),
+        h(Stat, { value: s.classifier_ms != null ? seconds(s.classifier_ms) : "none", label: "classifier, average per request" })),
       h(Split, { local: s.local, cloud: s.cloud }),
       h("div", { className: "poly-tokens" },
         h("span", null, "Tokens in ", h("strong", null, tokens(used.in))),
@@ -81,8 +98,7 @@ function TodayCards(props) {
           h("div", { className: "poly-reason-why" }, SKIP_LONG[e[0]] || ""));
       }))
         : !s.requests ? h(EmptyState, null, "No requests today yet.")
-        : noLocal ? h(EmptyState, { action: h(ViewLink, { view: "settings" }, "Add one under Settings, Routes") }, "No local model is in your routes, so no request can go local.")
-        : h(EmptyState, null, "Every request that could go local, did.")));
+        : h(NothingPassedOver, { wentLocal: s.local > 0 })));
 }
 
 function WeekCard(props) {

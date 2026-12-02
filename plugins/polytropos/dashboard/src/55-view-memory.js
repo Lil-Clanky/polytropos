@@ -38,7 +38,7 @@ function Memory() {
     h("div", { className: "poly-grid poly-grid-2" },
       h(Card, { title: "Memory provider" },
         data.provider ? h("div", { className: "poly-stats" },
-          h(Stat, { value: data.total == null ? "—" : data.total, label: "facts in " + (data.provider === "holographic" ? "Holographic" + (data.holographic ? " " + data.holographic : "") : data.provider) }),
+          h(Stat, { value: data.total == null ? "unknown" : data.total, label: "facts in " + (data.provider === "holographic" ? "Holographic" + (data.holographic ? " " + data.holographic : "") : data.provider) }),
           h(Stat, { value: data.embeddings ? "on" : "off", label: data.embeddings ? "search by meaning, with " + (data.embedding_model || "a local model") : "search by meaning (by words only now)" }),
           h(Stat, { value: data.budget ? tokens(data.budget) : "no limit", label: "recall per turn, tokens" }))
           : h(Empty, null, "No memory provider: Hermes keeps only MEMORY.md and USER.md. Set up Holographic with hermes polytropos install --only memory."),

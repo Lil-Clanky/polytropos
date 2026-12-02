@@ -14,7 +14,7 @@ python scripts/build_dashboard.py           # write dist/
 python scripts/build_dashboard.py --check   # exit 1 when dist/ is not what src/ builds (CI runs this)
 ```
 
-The build uses the standard library only. Its output is the same bytes on every machine: LF line ends and one newline at the end. Both files start with a comment saying they are generated. Never edit `dist/`; edit `src/` and build again, and commit both.
+The build uses the standard library only. Its output is the same bytes on every machine: LF line ends and one newline at the end, and a byte order mark at the start of a source file is dropped. Both files start with a comment saying they are generated. Never edit `dist/`; edit `src/` and build again, and commit both.
 
 The build writes the plugin's version from `manifest.json` into the bundle as `POLY_VERSION`. It stops with an error when two files declare the same top-level name (`function`, `class`, `const`, `let` or `var` at the start of a line), since the later one would break the bundle. Nested code is indented, so only top-level names count. Pick names that say what they are, such as `RouteMap` or `LOG_CAP`.
 
@@ -88,7 +88,7 @@ POLY.overviewCards.push({ id: "low-quota", order: 25, Component: FreeQuotaCard }
 
 ### `POLY.settingsSections`: a card of the Settings view
 
-`{ id, label, order, Component }`. The component gets `{ data, onSaved }`: `data` is `GET /settings`, and `onSaved` takes the view a save returns. Render nothing when the section does not apply to the profile. Use `SettingsCard`, which keeps unsaved edits as a draft across views (per profile), sends only the keys that changed to `PUT /settings/<section>`, and says saving and saved:
+`{ id, label, order, Component }`. The component gets `{ data, onSaved }`: `data` is `GET /settings`, and `onSaved` takes the view a save returns. Render nothing when the section does not apply to the profile. Use `SettingsCard`, which keeps unsaved edits as a draft across views and switches of profile (per profile, by the URL's `profile`), sends only the keys that changed to `PUT /settings/<section>`, and says saving and saved. Hermes runs the bundle again on every switch of profile, so the drafts live on `window.__polytroposDrafts`, with one leave guard for all runs:
 
 ```js
 function GuardSettings(props) {
@@ -143,7 +143,7 @@ Polytropos's own pieces are in `16-ui-poly.js`:
 | `ErrorState` | `error` (the server's words; nothing renders without one), `title`, `onRetry` |
 | `Skeleton` | `lines`, `label` (what loads, for screen readers) |
 | `CopyCommand` | `command`, `note`. Copies with the clipboard, or selects the command where there is none (plain http). |
-| `ActionButton` | `action` (an entry of `GET /actions`), `label`, `args`, `variant`, `onDone(result, error)`. Posts `/actions/<id>`, follows its job, shows the log, asks first when `confirm` is set, and says why when it is not `available`. |
+| `ActionButton` | `action` (an entry of `GET /actions`), `label`, `args`, `variant`, `why`, `onDone(result, error)`. Posts `/actions/<id>`, follows its job, shows the log and asks first when `confirm` is set. It runs only an entry whose `available` is `true`: without an entry, or with another value, it stays off and says why (the entry's `why`, else the `why` prop). Never make up an entry in the page. |
 | `Switch` | `id`, `on`, `onChange(boolean)`, `label`, `disabled` |
 | `Section` | `title`, `extra`, children: a titled part of a card |
 | `KeyValue` | `items`: `[name, value]` pairs; empty values are left out |
@@ -151,15 +151,15 @@ Polytropos's own pieces are in `16-ui-poly.js`:
 | `Icon` | `name`, one of `ICONS`; hidden from screen readers |
 | `Empty`, `Problem`, `Where` | the older forms: muted text, an error line, a local or cloud badge |
 
-Shared components: `Split` and `Week` (`21-charts.js`), `RouteMap` (`22-route-map.js`), `AttentionPanel` and `useAttention()` (`23-attention.js`), and `Field`, `NumberInput`, `RouteList`, `Chips`, `Hints` and `SettingsCard` (`24-settings-kit.js`).
+Shared components: `Split` and `Week` (`21-charts.js`), `RouteMap` (`22-route-map.js`), `AttentionPanel` and `useAttention()` (`23-attention.js`), and `Field`, `NumberInput`, `RouteList`, `Chips`, `Hints`, `SettingsCard` and `slotIsLocal(upstreams, slot)` (`24-settings-kit.js`).
 
 The rest of the core:
 
 - `usePoll(path, ms)` returns `{ data, error, loading, missing, reload }`. Components that show one path share one request, it asks only while the browser tab is visible, and a path the server lacks (404, `missing`) is not asked again. A `null` path asks nothing.
 - `api(path, init)`, `post(path, body)` and `send(method, path, body)` go to `/api/plugins/polytropos/<path>` through the SDK's `fetchJSON`, which adds the session token. `problem(error)` gives the server's reason, and `isMissing(error)` tells a route the server does not have yet.
-- `ViewLink({ view, children, className, label, title })` is a real link to a view (copy it, open it in a new tab); a plain click stays in the app. `navigate(href)` and `viewHref(view)` do the same from code. The view lives in the URL as `?view=<id>`, beside Hermes's own `profile`, under Hermes's base path when the dashboard has one.
+- `ViewLink({ view, children, className, label, title })` is a real link to a view (copy it, open it in a new tab); a plain click stays in the app. `navigate(href)` and `viewHref(view)` do the same from code. The view lives in the URL as `?view=<id>`, beside Hermes's own `profile`, under Hermes's base path when the dashboard has one. The page reads the view from the address on every render. Hermes's router does not render the tab again for its own pushes (its sidebar link to the tab) and sends no event, so the page also renders again on the Navigation API's `currententrychange` where the browser has it, and `navigate()` to the address already shown sends popstate, so a click on the tab's own nav catches up anywhere.
 - `ErrorBoundary` with `inline` (a part says it broke), `quiet` (renders nothing) or neither (the whole page, with Reload).
-- Formatting in `12-format.js`: `num`, `plural`, `tokens`, `bytes`, `seconds`, `clock`, `ago`, `until`, `pct`.
+- Formatting in `12-format.js`: `num`, `plural`, `tokens`, `bytes`, `seconds`, `clock`, `ago`, `until`, `pct`. A value the server did not send shows as `unknown`; write `none` for an empty list. Never a dash for no value: a screen reader says "em dash".
 
 ## What needs attention
 
@@ -169,7 +169,9 @@ The Overview's first card and the dot in Hermes's sidebar read three routes of t
 - `GET /actions` returns `{ "actions": [{ "id", "label", "part", "confirm", "available", "why" }] }`.
 - `POST /actions/<id>` with `{ "args": {} }` returns `{ "job" }` or `{ "result" }`, and `GET /jobs/<job>` returns `{ "id", "action", "state": "running" | "done" | "failed", "started", "ended", "lines", "result", "error" }`.
 
-The list is asked for at most every 15 seconds, only while the tab is visible, and worst first. On a server without `/attention` (404) the Overview shows the router notes it showed before, and the dot follows `/status` as before.
+The list is asked for at most every 15 seconds, only while the tab is visible, and worst first. On a server without `/attention` (404) the Overview shows the router notes it showed before, and the dot follows `/status` as before. When `/attention` fails otherwise, the Overview says so with Try again, and the dot turns to a warning, "could not check what needs attention".
+
+The confirmation is the page's job, so a fix's button runs only through the server's entry of its action: while `/actions` loads it stays off and says it is checking, and when `/actions` fails, is missing (404) or does not list the action, it stays off and says which. An entry with `confirm` asks first, in Hermes's `ConfirmDialog`.
 
 ## After an update
 
@@ -195,5 +197,5 @@ All animation is CSS. JS at most sets a class or a custom property: the count-up
 
 ## Tests
 
-- `tests/test_dashboard_build.py`: dist is what src builds, the bytes are stable, the manifest matches `plugin.yaml` and the folder, no HTML strings in `src/`, one reduced-motion block, and the build refuses a name declared twice.
-- `tests/dashboard_smoke.js`, run by that test when `node` is on PATH: it loads the bundle with a small stand-in for React and the SDK and canned API answers, and renders every view and slot with the SDK's components and without them. It fails on a render error, hooks out of order, an object as a child, a list without keys, a control without a name, an id used twice or a page that keeps rendering, and it follows links, a settings draft, an action, the 404 fallbacks and the restart banner. Run it alone with `node tests/dashboard_smoke.js`. It does not replace a look in a real browser.
+- `tests/test_dashboard_build.py`: dist is what src builds, the bytes are stable, the manifest matches `plugin.yaml` and the folder, no HTML strings in `src/`, one reduced-motion block, a byte order mark is dropped, and the build refuses a name declared twice.
+- `tests/dashboard_smoke.js`, run by that test when `node` is on PATH: it loads the bundle with a small stand-in for React and the SDK and canned API answers, and renders every view and slot with the SDK's components and without them. It fails on a render error, hooks out of order, an object as a child, a list without keys, a control without a name, an id used twice or a page that keeps rendering, and it follows links, a settings draft (also across a switch of profile, which runs the bundle again), an action (also while `/actions` loads, fails or lacks it, and with a confirmation), the 404 and failure fallbacks, the restart banner, the empty states of the local model, and pushes of Hermes's own router. A route answer `"pending"` never answers and a number fails with that status. Run it alone with `node tests/dashboard_smoke.js`. It does not replace a look in a real browser.

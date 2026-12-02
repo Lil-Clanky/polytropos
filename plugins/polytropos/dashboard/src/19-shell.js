@@ -1,15 +1,22 @@
 // --- the page: its header, the nav of the registered views, and the view the URL names
 
 function Page() {
-  const [search, setSearch] = useState(location.search);
+  const [, setSeen] = useState(location.search);  // the address seen last: a new one renders the page again
   const [focus, setFocus] = useState(null);  // a request opened from the Overview, for the routing log
   useEffect(function () {
-    function follow() { setSearch(location.search); }
+    // Back, Forward and the tab's own links send popstate. Hermes's router sends no event for its own pushes (its
+    // sidebar link to this tab) and does not render the tab again for them, but the Navigation API sees them.
+    const nav = window.navigation;
+    function follow() { setSeen(location.search); }
     window.addEventListener("popstate", follow);
-    return function () { window.removeEventListener("popstate", follow); };
+    if (nav && nav.addEventListener) nav.addEventListener("currententrychange", follow);
+    return function () {
+      window.removeEventListener("popstate", follow);
+      if (nav && nav.removeEventListener) nav.removeEventListener("currententrychange", follow);
+    };
   }, []);
   const views = ordered(POLY.views);
-  const asked = viewOf(search);
+  const asked = viewOf(location.search);  // read on every render: the address decides, whatever renders the page
   const current = views.filter(function (v) { return v.id === asked; })[0] || views.filter(function (v) { return v.id === "overview"; })[0] || views[0];
   const status = usePoll("/status", 15000);
   const drafts = useDrafts();

@@ -95,7 +95,7 @@ function RoutingLog(props) {
             h("td", null, skipped || failed ? h("span", { className: "poly-tried" },
               skipped ? h("span", { className: "poly-tried-skip" }, h("i", { "aria-hidden": "true" }), skipped + " passed over") : null,
               failed ? h("span", { className: "poly-tried-fail" }, h("i", { "aria-hidden": "true" }), failed + " failed") : null)
-              : h("span", { className: "poly-muted" }, "—")),
+              : h("span", { className: "poly-muted" }, "none")),
             h("td", { className: "poly-mono" }, r.usage ? tokens(r.usage.in) + " / " + tokens(r.usage.out) : "≈" + tokens(r.tokens_est)),
             h("td", { className: "poly-mono" }, seconds(r.duration_ms))),
           isOpen ? h("tr", { className: "poly-row-map" }, h("td", { colSpan: 7 }, h(RouteMap, { row: r }))) : null);

@@ -202,7 +202,8 @@ function miniReact(makeDom) {
       }
       throw new Error("the page kept rendering: 60 passes and still changing");
     }
-    return { settle: settle, caught: caught, warnings: warnings };
+    // pending(): a component asked to render again since the last settle, as a browser would now
+    return { settle: settle, caught: caught, warnings: warnings, pending: function () { return run.dirty; } };
   }
 
   return { React: React, createRoot: createRoot };
@@ -334,7 +335,7 @@ function sdkComponents(React, broken) {
     Badge: as("Badge", "span", ["tone"]), Button: as("Button", "button", ["size", "outlined", "ghost", "destructive"]),
     Checkbox: as("Checkbox", "button", ["checked", "onCheckedChange"]),
     ConfirmDialog: function (p) {
-      return p.open ? h("div", { role: "alertdialog", "aria-label": p.title },
+      return p.open ? h("div", { role: "alertdialog", "aria-label": p.title }, h("p", null, p.description),
         h("button", { type: "button", onClick: p.onConfirm }, p.confirmLabel), h("button", { type: "button", onClick: p.onCancel }, p.cancelLabel)) : null;
     },
     Toast: function (p) { return p.toast ? h("div", { role: "status", "data-sdk": "Toast" }, p.toast.message) : null; },
@@ -350,7 +351,8 @@ function sdkToast(React) {
 }
 
 /** Load the bundle as Hermes would. options: components (the SDK's, else none), sdkVersion, broken (SDK component
-    names that throw), url, basePath, asideWidth, fixtures (options of fixtures()) and routes (answers to replace). */
+    names that throw), url, basePath, asideWidth, navigation (the browser has the Navigation API), fixtures (options
+    of fixtures()) and routes (answers to replace: "pending" never answers, a number fails with that status). */
 function load(options) {
   const opts = Object.assign({ components: true, sdkVersion: "1.1.0", broken: [], url: "/polytropos", basePath: "", asideWidth: 256 }, options);
   const env = { calls: [], listeners: {}, registered: { name: null, page: null, slots: {} }, reloads: 0, asideWidth: opts.asideWidth, basePath: opts.basePath };
@@ -366,7 +368,14 @@ function load(options) {
   const start = new URL(opts.url, "http://localhost");
   const location = { pathname: start.pathname, search: start.search, hash: "", reload: function () { env.reloads++; } };
   function setUrl(href) { const u = new URL(href, "http://localhost"); location.pathname = u.pathname; location.search = u.search; }
-  const history = { state: null, pushState: function (state, title, href) { history.state = state; setUrl(href); } };
+  // the Navigation API sees every push, popstate or not
+  const navigation = opts.navigation ? { listeners: [], addEventListener: function (type, fn) { if (type === "currententrychange") navigation.listeners.push(fn); },
+    removeEventListener: function (type, fn) { navigation.listeners = navigation.listeners.filter(function (f) { return f !== fn; }); } } : undefined;
+  const history = { state: null, pushState: function (state, title, href) {
+    history.state = state;
+    setUrl(href);
+    if (navigation) navigation.listeners.slice().forEach(function (f) { f({ type: "currententrychange" }); });
+  } };
   const sdk = {
     React: React,
     components: opts.components ? sdkComponents(React, opts.broken) : undefined,
@@ -377,7 +386,12 @@ function load(options) {
       env.calls.push({ method: method, url: url, body: body });
       if (url.indexOf(API + "/") !== 0) return Promise.reject(new Error("outside the plugin's API: " + url));
       const rest = url.slice(API.length), answer = routes[method + " " + rest.split("?")[0]];
-      if (answer == null || answer === 404) { const e = new Error("404: Not Found"); e.status = 404; return Promise.reject(e); }
+      if (answer === "pending") return new Promise(function () {});
+      if (answer == null || typeof answer === "number") {
+        const status = answer == null ? 404 : answer, e = new Error(status === 404 ? "404: Not Found" : "The server failed (" + status + ")");
+        e.status = status;
+        return Promise.reject(e);
+      }
       return Promise.resolve(JSON.parse(JSON.stringify(typeof answer === "function" ? answer(rest, body) : answer)));
     },
   };
@@ -385,7 +399,7 @@ function load(options) {
   const win = {
     console: console, URL: URL, URLSearchParams: URLSearchParams,
     setTimeout: function () { return 0; }, clearTimeout: function () {}, setInterval: function () { return 0; }, clearInterval: function () {},
-    location: location, history: history, navigator: {}, isSecureContext: false,
+    location: location, history: history, navigation: navigation, navigator: {}, isSecureContext: false,
     document: { hidden: false, addEventListener: function () {}, removeEventListener: function () {},
       createRange: function () { return { selectNodeContents: function () {} }; } },
     getSelection: function () { return { removeAllRanges: function () {}, addRange: function () {} }; },
@@ -403,7 +417,9 @@ function load(options) {
     },
   };
   win.window = win;
-  vm.runInContext(BUNDLE, vm.createContext(win), { filename: "dist/index.js" });
+  const context = vm.createContext(win);
+  vm.runInContext(BUNDLE, context, { filename: "dist/index.js" });
+  env.rerun = function () { vm.runInContext(BUNDLE, context, { filename: "dist/index.js" }); };  // Hermes on a switch of profile
   env.h = React.createElement;
   env.root = mini.createRoot;
   env.location = location;
@@ -438,6 +454,8 @@ function click(n, extra) {
   return e;
 }
 function current(tree) { return findOne(tree, function (n) { return n.props["aria-current"] === "page"; }, "the current tab").props["data-view"]; }
+function steps(tree) { return findOne(tree, function (n) { return n.props.role === "switch" && n.props["aria-label"] === "Show the router's steps"; }, "the steps switch"); }
+function posts(env) { return env.calls.filter(function (c) { return c.method === "POST"; }).map(function (c) { return c.url; }); }
 
 const CONTROLS = ["a", "button", "input", "select", "textarea"];
 
@@ -569,7 +587,6 @@ async function withComponents() {
   // settings: an edit stays as a draft across views, and a save sends only what changed
   env.go(env.href("settings"));
   tree = await root.settle(roots);
-  const steps = function (t) { return findOne(t, function (n) { return n.props.role === "switch" && n.props["aria-label"] === "Show the router's steps"; }, "the steps switch"); };
   assert.strictEqual(steps(tree).props["aria-checked"], true);
   click(steps(tree));
   tree = await root.settle(roots);
@@ -682,11 +699,135 @@ async function brokenComponents() {
   ok("a broken SDK component: the page shows the error and Reload, a slot shows nothing");
 }
 
+/** A fix runs only through the server's own entry of its action, which says what to confirm and whether it may run:
+    while GET /actions loads, after it fails, and for an action it does not list, the button stays off and says why. */
+async function actionsNeedTheServersEntry() {
+  const cases = [["pending", "Checking whether it can run…"], [500, "Could not check whether it can run: The server failed (500)"],
+    [404, "This server does not run actions yet."], [{ actions: [] }, "This server does not offer this action."]];
+  for (const c of cases) {
+    const label = "/actions " + JSON.stringify(c[0]);
+    const env = load({ routes: { "GET /actions": c[0] } });
+    const root = env.root(), roots = [env.h(env.registered.page)];
+    let tree = await root.settle(roots);
+    clean(root, tree, label);
+    ["Start FreeLLMAPI", "Turn on the log"].forEach(function (text) {
+      const fix = findOne(tree, button(text), text);
+      assert(fix.props.disabled, label + ": " + text + " stays off");
+      click(fix);  // even a click that reaches it
+    });
+    tree = await root.settle(roots);
+    assert(textOf(tree).indexOf(c[1]) >= 0, label + ": says " + c[1]);
+    assert.deepStrictEqual(posts(env), [], label + ": nothing runs");
+  }
+  // with its entry, an action that asks first runs only after the confirmation
+  const entries = fixtures()["GET /actions"];
+  entries.actions[1] = Object.assign({}, entries.actions[1], { available: true, why: null });
+  const env = load({ routes: { "GET /actions": entries, "POST /actions/polymetis.log": { result: { ok: true } } } });
+  const root = env.root(), roots = [env.h(env.registered.page)];
+  let tree = await root.settle(roots);
+  click(findOne(tree, button("Turn on the log"), "the fix"));
+  tree = await root.settle(roots);
+  const dialog = findOne(tree, function (n) { return n.props.role === "alertdialog"; }, "the confirmation");
+  assert.strictEqual(textOf(dialog).indexOf("This changes config.yaml."), 0, "the dialog says the server's confirmation");
+  assert.deepStrictEqual(posts(env), [], "nothing runs before the confirmation");
+  click(findOne(dialog, button("Turn on the log"), "Confirm"));
+  tree = await root.settle(roots);
+  clean(root, tree, "confirmed action");
+  assert.deepStrictEqual(posts(env), [API + "/actions/polymetis.log"], "the confirmation runs it");
+  ok("an attention fix runs only through the server's entry, and after its confirmation");
+}
+
+async function headerWhenAttentionFails() {
+  const env = load({ url: "/sessions", routes: { "GET /attention": 500 } });
+  const root = env.root();
+  const tree = await root.settle([env.h(env.registered.slots["header-right"])]);
+  clean(root, tree, "header, /attention failing");
+  const pill = findOne(tree, hasClass("poly-header-pill"), "the header pill");
+  assert.strictEqual(pill.props["aria-label"], "Polytropos: could not check what needs attention");
+  assert(findAll(pill, hasClass("poly-dot-warn")).length === 1 && pill.props.href === "/polytropos", "a warning that opens the Overview");
+  ok("the header dot warns when /attention fails");
+}
+
+/** Nothing passed over today: the routes say whether a request could go local, and the fix is where it really is. */
+async function nothingPassedOver() {
+  const quiet = function (local) { return function (rest) { const s = fixtures()["GET /summary"](rest); s.skipped = {}; s.local = local; return s; }; };
+  const settings = function (change) { return function () { const d = settingsData(); change(d.router); return d; }; };
+  function cloudOnly(r) { r.values.routes = { simple: ["freellmapi/gemini-2.5-flash"], complex: ["freellmapi/gemini-2.5-flash"] }; }
+  const cases = [
+    ["a route with a local model", quiet(0), settingsData, "No local model was passed over today.", null],
+    ["no local upstream", quiet(0), settings(function (r) { cloudOnly(r); r.upstreams = r.upstreams.filter(function (u) { return !u.local; }); r.slots = r.slots.slice(1); }),
+      "The router has no local upstream, so every request goes to the cloud.", "Copy the command hermes config edit"],
+    ["a local model in no route", quiet(0), settings(cloudOnly), "No route has a local model, so every request goes to the cloud.", "Add one under Settings, Routes"],
+    ["no local model to add", quiet(0), settings(function (r) { cloudOnly(r); r.slots = r.slots.slice(1); }),
+      "No route has a local model, and Polytropos finds none to add.", "See the local models"],
+    ["requests went local", quiet(5), 500, "No local model was passed over today.", null],
+  ];
+  for (const c of cases) {
+    const env = load({ routes: { "GET /summary": c[1], "GET /settings": c[2] } });
+    const root = env.root();
+    const tree = await root.settle([env.h(env.registered.page)]);
+    clean(root, tree, c[0]);
+    assert(textOf(tree).indexOf(c[3]) >= 0, c[0] + ": says " + c[3]);
+    if (c[4]) findOne(tree, function (n) { return n.props["aria-label"] === c[4] || textOf(n) === c[4]; }, c[0] + ": " + c[4]);
+    if (c[2] === 500) assert.strictEqual(env.asked("/settings"), 0, c[0] + ": no need to read the routes");
+  }
+  ok("nothing passed over: what the routes allow, and the real way to change it");
+}
+
+/** Hermes's router pushes its own entries (its sidebar link to the tab) without popstate and does not render the tab
+    again: the page follows through the Navigation API, and without it on its next render or a click on its tabs. */
+async function followsHermesRouter() {
+  for (const api of [true, false]) {
+    const label = api ? "with the Navigation API" : "without the Navigation API";
+    const env = load({ url: "/polytropos?view=log", navigation: api });
+    const root = env.root(), roots = [env.h(env.registered.page)];
+    let tree = await root.settle(roots);
+    assert.strictEqual(current(tree), "log");
+    env.history.pushState({ usr: null, key: "x", idx: 5 }, "", "/polytropos");
+    assert.strictEqual(root.pending(), api, label + ": the push asks the page to render again");
+    if (!api) {
+      click(findOne(tree, function (n) { return n.props["data-view"] === "overview"; }, "the Overview tab"));  // on the page as it still shows
+      assert(root.pending(), label + ": a click on the tab of the address shown renders the page again");
+    }
+    tree = await root.settle(roots);
+    assert.strictEqual(current(tree), "overview", label + ": the page shows the address's view");
+  }
+  ok("the view follows Hermes's own router");
+}
+
+/** Hermes runs the bundle again on every switch of profile: a draft waits for its profile, another profile does not
+    see it, and the leave guard is added once. */
+async function draftsSurviveAProfileSwitch() {
+  const env = load({ url: "/polytropos?view=settings" });
+  let root = env.root();
+  let tree = await root.settle([env.h(env.registered.page)]);
+  click(steps(tree));
+  tree = await root.settle([env.h(env.registered.page)]);
+  assert.strictEqual(steps(tree).props["aria-checked"], false);
+  for (const [url, edited] of [["/polytropos?view=settings&profile=beta", false], ["/polytropos?view=settings", true]]) {
+    await root.settle([]);  // Hermes unmounts the page of the profile it leaves
+    env.go(url);
+    env.rerun();
+    root = env.root();
+    tree = await root.settle([env.h(env.registered.page)]);
+    clean(root, tree, url);
+    assert.strictEqual(steps(tree).props["aria-checked"], !edited, url + (edited ? ": the draft is back" : ": another profile has no draft"));
+    assert.strictEqual(textOf(tree).indexOf("Not saved") >= 0, edited, url + ": the card says whether it is saved");
+  }
+  assert.strictEqual(env.listeners.beforeunload.length, 1, "one leave guard, however often the bundle runs");
+  ok("settings drafts across a switch of profile");
+}
+
 (async function main() {
   await withComponents();
   await withoutComponents();
   await unknownSdk();
   await brokenComponents();
+  await actionsNeedTheServersEntry();
+  await headerWhenAttentionFails();
+  await nothingPassedOver();
+  await followsHermesRouter();
+  await draftsSurviveAProfileSwitch();
   console.log("all dashboard smoke checks passed");
 })().catch(function (error) {
   console.error("FAIL: " + (error && error.stack || error));

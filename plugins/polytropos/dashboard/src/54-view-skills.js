@@ -18,7 +18,7 @@ function Skills() {
           h("ul", { className: "poly-legend" }, levels.map(function (e) { return h("li", { key: e[0] }, h("i", { className: "poly-key poly-level-" + e[0] }), e[0] + " " + pct(e[1], total) + "%"); })))
           : h(Empty, null, "No decisions yet.")),
       h(Card, { title: "Tips that were used" },
-        h(Stat, { value: tips.turns ? pct(tips.hits, tips.turns) + "%" : "—", label: tips.hits + " of " + tips.turns + " turns with a tip loaded that skill" })),
+        h(Stat, { value: tips.turns ? pct(tips.hits, tips.turns) + "%" : "no tips", label: tips.hits + " of " + tips.turns + " turns with a tip loaded that skill" })),
       h(Card, { title: "Offered and used" },
         h(Stat, { value: d.used || 0, label: "skills loaded, of " + num(d.offered) + " offered in " + num(d.records) + " turns" }))),
     h("div", { className: "poly-grid poly-grid-2" },
@@ -40,8 +40,8 @@ function Skills() {
             h("td", null, r.platform),
             h("td", null, h(Pill, { tone: "level-" + r.level }, r.level), h("span", { className: "poly-muted" }, " " + (r.level_reason || ""))),
             h("td", { className: "poly-muted" }, (r.candidates || []).slice(0, 3).map(function (c) { return c[0] + " " + c[1]; }).join(", ")),
-            h("td", null, (r.tip || []).join(", ") || "—"),
-            h("td", null, (r.used_skills || []).join(", ") || "—"));
+            h("td", null, (r.tip || []).join(", ") || "none"),
+            h("td", null, (r.used_skills || []).join(", ") || "none"));
         })))) : h(Empty, null, "No decisions in the last 30 days.")));
 }
 

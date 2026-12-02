@@ -152,7 +152,8 @@ function Skeleton(props) {
 
 /** Runs a server action, POST /actions/<id>: busy while it runs, then a check or the error, and the job's live log
     folded under it. `action` is an entry of GET /actions ({ id, label, confirm, available, why }); `confirm` asks
-    first, and an unavailable one says why. `args` goes along; `onDone(result, error)` follows. */
+    first. It runs only an entry whose `available` is true: without an entry, or with another value, the button stays
+    off and says why (the entry's `why`, else the `why` prop). `args` goes along; `onDone(result, error)` follows. */
 function ActionButton(props) {
   const a = props.action || {};
   const label = props.label || a.label || a.id;
@@ -183,20 +184,25 @@ function ActionButton(props) {
       else end(null, null, res && res.result);
     }, function (e) { end(problem(e), null, null); });
   }
-  const busy = run.phase === "busy", off = a.available === false;
+  function cancel() { setRun(function (r) { return Object.assign({}, r, { asking: false }); }); }
+  const busy = run.phase === "busy", off = a.available !== true;
+  const why = off ? a.why || props.why || "It cannot run now." : null;
   return h("div", { className: "poly-action" },
     h(Button, { variant: props.variant || "primary", disabled: busy || off, "aria-busy": busy,
-      onClick: function () { if (a.confirm) setRun(function (r) { return Object.assign({}, r, { asking: true }); }); else start(); } },
+      onClick: function () {
+        if (busy || off) return;  // the button is off too; this holds whatever a button component does with disabled
+        if (a.confirm) setRun(function (r) { return Object.assign({}, r, { asking: true }); }); else start();
+      } },
       busy ? h("span", { className: "poly-spinner", "aria-hidden": "true" }) : null,
       run.phase === "done" ? h("span", { className: "poly-check", "aria-hidden": "true" }, "✓") : null,
       busy ? label + "…" : label),
-    off && a.why ? h("span", { className: "poly-muted poly-action-why" }, a.why) : null,
+    why ? h("span", { className: "poly-muted poly-action-why" }, why) : null,
     run.phase === "done" ? h("span", { className: "poly-action-done", role: "status" }, "Done") : null,
     run.error ? h("p", { className: "poly-action-error", role: "alert" }, run.error) : null,
     run.lines.length ? h("details", { className: "poly-job-log", open: run.phase === "failed" },
       h("summary", null, "Log, " + plural(run.lines.length, "line")), h("pre", null, run.lines.join("\n"))) : null,
     h(ConfirmDialog, { open: run.asking, title: label + "?", description: a.confirm || "", confirmLabel: label, cancelLabel: "Cancel",
-      onConfirm: start, onCancel: function () { setRun(function (r) { return Object.assign({}, r, { asking: false }); }); } }));
+      onConfirm: off ? cancel : start, onCancel: cancel }));  // the entry can go off while the dialog is open
 }
 
 /** A titled part of a card or the page, without a frame of its own. */

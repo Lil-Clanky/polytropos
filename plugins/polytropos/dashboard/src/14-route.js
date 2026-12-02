@@ -23,12 +23,14 @@ function viewHref(view) {
 }
 
 /** Go to an address of the dashboard in-app: push an entry shaped like React Router's own ({ usr, key, idx }), then
-    send the popstate event its BrowserRouter listens to. */
+    send the popstate event its BrowserRouter listens to. On the address already shown it only sends the event, so a
+    page that missed a push of Hermes's router (a browser without the Navigation API) catches up. */
 function navigate(href) {
-  if (location.pathname + location.search === href) return;
-  const state = history.state;
-  const idx = state && typeof state.idx === "number" ? state.idx + 1 : 0;
-  history.pushState({ usr: null, key: Math.random().toString(36).slice(2, 10), idx: idx }, "", href);
+  if (location.pathname + location.search !== href) {
+    const state = history.state;
+    const idx = state && typeof state.idx === "number" ? state.idx + 1 : 0;
+    history.pushState({ usr: null, key: Math.random().toString(36).slice(2, 10), idx: idx }, "", href);
+  }
   window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
 }
 

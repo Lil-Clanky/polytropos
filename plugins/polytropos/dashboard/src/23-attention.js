@@ -20,12 +20,21 @@ function useAttention() {
 /** The worst level of a list sorted by useAttention: "fail", "warn", "info", or null when it is empty. */
 function worstLevel(items) { return items.length ? items[0].level : null; }
 
-/** An item's fix: a button for a server action, a command to copy, or nothing. */
+/** Why a fix's action has no entry of GET /actions (`actions` is that poll), so its button stays off. */
+function noEntry(actions) {
+  if (!actions.data && !actions.error) return "Checking whether it can run…";
+  if (actions.missing) return "This server does not run actions yet.";
+  return actions.data ? "This server does not offer this action." : "Could not check whether it can run: " + actions.error;
+}
+
+/** An item's fix: a button for a server action, a command to copy, or nothing. Only the server's entry of an action
+    says what to confirm and whether it may run, so the button never runs one without it. */
 function Fix(props) {
   const fix = props.fix;
   if (!fix) return null;
   if (fix.action) {
-    return h(ActionButton, { action: props.actions[fix.action] || { id: fix.action, label: fix.label }, label: fix.label, onDone: props.onDone });
+    const entry = props.byId[fix.action];
+    return h(ActionButton, { action: entry, label: fix.label, why: entry ? null : noEntry(props.actions), onDone: props.onDone });
   }
   if (fix.command) return h(CopyCommand, { command: fix.command });
   return null;
@@ -57,7 +66,7 @@ function AttentionPanel(props) {
           h("div", { className: "poly-attention-title" },
             h("span", { className: "poly-attention-level" }, (LEVEL_WORD[item.level] || "Note") + ": "), item.title),
           item.detail ? h("p", { className: "poly-attention-detail" }, item.detail) : null,
-          h(Fix, { fix: item.fix, actions: byId, onDone: done })));
+          h(Fix, { fix: item.fix, byId: byId, actions: actions, onDone: done })));
     })));
 }
 

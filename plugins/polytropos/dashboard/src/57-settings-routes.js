@@ -3,9 +3,7 @@
 function RoutesSettings(props) {
   const r = props.data.router || {}, rv = r.values;
   if (!rv) return null;
-  const localUp = {};
-  (r.upstreams || []).forEach(function (u) { localUp[u.name] = u.local; });
-  function isLocal(slot) { const up = slot.slice(0, slot.indexOf("/")), m = slot.slice(slot.indexOf("/") + 1); return !!localUp[up] && !/(^|[:-])cloud$/.test(m); }
+  function isLocal(slot) { return slotIsLocal(r.upstreams, slot); }
   const routeNames = Object.keys(rv.routes || {});
   return h(SettingsCard, { id: "routes", section: "router", title: "Routes", applies: "From the next turn", onSaved: props.onSaved,
     values: { routes: rv.routes, default_route: rv.default_route, channel_hints: rv.channel_hints, classifier: rv.classifier },

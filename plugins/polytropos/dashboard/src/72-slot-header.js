@@ -6,7 +6,7 @@ const COMPACT_BELOW = 120;  // px of sidebar: Hermes's collapsed sidebar is 56 p
 /** The dot's state and words: from /attention, or from /status on a server without it (as before attention). */
 function headerState(att, status) {
   if (att.supported) {
-    if (!att.loaded) return null;
+    if (!att.loaded) return att.error ? { state: "warn", text: "Polytropos: could not check what needs attention" } : null;
     const worst = worstLevel(att.items);
     if (!worst || worst === "info") return { state: "ok", text: "Polytropos: nothing needs your attention" };
     return { state: worst === "fail" ? "bad" : "warn",

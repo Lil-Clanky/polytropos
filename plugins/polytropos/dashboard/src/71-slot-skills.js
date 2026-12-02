@@ -10,7 +10,7 @@ function SkillsCard() {
     h("p", { className: "poly-muted" }, (d.apply || []).length ? "Applies " + d.apply.join(" and ") + "." : "Shadow mode: deciding and logging only."),
     h("div", { className: "poly-stats" },
       h(Stat, { value: d.records || 0, label: "decisions, last 30 days" }),
-      h(Stat, { value: tips.turns ? pct(tips.hits, tips.turns) + "%" : "—", label: "of turns with a tip loaded that skill" }),
+      h(Stat, { value: tips.turns ? pct(tips.hits, tips.turns) + "%" : "no tips", label: "of turns with a tip loaded that skill" }),
       h(Stat, { value: (d.unused || []).length, label: "skills never offered or used" }))));
 }
 

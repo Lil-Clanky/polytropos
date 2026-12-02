@@ -12,11 +12,11 @@ function Models() {
           return h("tr", { key: x.upstream + "/" + x.name },
             h("td", null, h("strong", null, x.name), h("div", { className: "poly-muted" }, [x.params, x.quantization, x.family].filter(Boolean).join(" · ")), x.cloud ? h(Pill, { tone: "cloud" }, "runs in the cloud") : null),
             h("td", { className: "poly-mono" }, bytes(x.size)),
-            h("td", { className: "poly-mono" }, x.kv != null ? bytes(x.kv) + " at " + tokens(x.window) : "—"),
+            h("td", { className: "poly-mono" }, x.kv != null ? bytes(x.kv) + " at " + tokens(x.window) : "unknown"),
             h("td", null, x.fits === true ? h(Pill, { tone: "ok" }, "fits") : x.fits === false ? h(Pill, { tone: "bad" }, "too big") : h("span", { className: "poly-muted" }, "unknown")),
             h("td", null, x.loaded ? h("span", null, h(Dot, { state: "ok" }), " loaded") : h("span", { className: "poly-muted" }, "no")),
             h("td", null, x.tools === "pass" ? h(Pill, { tone: "ok" }, "pass") : x.tools === "fail" ? h(Pill, { tone: "bad" }, "fail") : h("span", { className: "poly-muted" }, "not tested")),
-            h("td", null, x.routes.length ? x.routes.map(function (r) { return h(Pill, { key: r, tone: "plain" }, r); }) : h("span", { className: "poly-muted" }, "—")));
+            h("td", null, x.routes.length ? x.routes.map(function (r) { return h(Pill, { key: r, tone: "plain" }, r); }) : h("span", { className: "poly-muted" }, "none")));
         })))) : h(Empty, null, m.loading ? "Loading…" : "No local Ollama upstream in the router's settings, or Ollama is not running.")),
     h(Card, { title: "Free cloud models (FreeLLMAPI)" },
       cloud.available === false ? h(Empty, null, cloud.reason) :
