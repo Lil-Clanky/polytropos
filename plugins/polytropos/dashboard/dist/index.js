@@ -6792,7 +6792,7 @@ POLY.help.push(
 // --- Token savers (p2-rtk-graphify): rtk, which shortens what the agent's commands print before the model reads it,
 // and graphify, which answers questions about a project's code from a graph instead of many files. The numbers come
 // from GET /rtk, /rtk/projects and /graphify, with a graph's /graphify/graph, /report and /explain; the controls run the
-// actions of actions_rtk_graphify.py, and Hermes's own plugin switch for rtk's Hermes plugin. Contract:
+// actions of actions_rtk_graphify.py, and the Parts actions parts.enable and parts.disable for rtk's Hermes plugin. Contract:
 // docs/dev/rtk-graphify.md.
 
 const RgDays = [7, 30, 90];
@@ -6872,34 +6872,25 @@ function RgLive(props) {
     h("p", null, h("strong", null, look[1] + ": "), l.text || ""));
 }
 
-/** rtk's Hermes plugin in this profile: Hermes's own switch when its SDK has one, else the command for this profile. */
+/** rtk's Hermes plugin in this profile, switched by the Parts view's actions parts.enable and parts.disable: they run
+    Hermes's own switch on the server, for the profile on screen. SDK.api.enableAgentPlugin would not do, as its route
+    writes the profile the dashboard was started with. Without the action (a Hermes before 0.23.2), the command. */
 function RgPluginSwitch(props) {
-  const p = props.plugin || {}, sdkApi = SDK.api;
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState(null);
+  const p = props.plugin || {};
+  const [note, setNote] = useState(null);  // what the last switch said: it stays when the button swaps
   if (!p.installed) {
     return h(RgAction, { id: "install.rtk", label: "Install rtk and its Hermes plugin", byId: props.byId, acts: props.acts, onDone: props.onDone });
   }
-  const can = !!(sdkApi && typeof sdkApi.enableAgentPlugin === "function" && typeof sdkApi.disableAgentPlugin === "function");
-  if (!can) {
+  const turn = p.enabled ? "parts.disable" : "parts.enable", entry = props.byId[turn];
+  if (!entry || entry.available !== true) {
     const profile = RgProfile.test(props.profile || "") ? "-p " + props.profile + " " : "";
     return p.enabled ? h("span", null, "On") : h(CopyCommand, { command: "hermes " + profile + "plugins enable " + RgPlugin, note: "then restart the gateway" });
   }
-  function flip(on) {
-    setBusy(true);
-    Promise.resolve(on ? sdkApi.enableAgentPlugin(RgPlugin) : sdkApi.disableAgentPlugin(RgPlugin)).then(function (res) {
-      setBusy(false);
-      setNote(res && res.restart_required ? "Restart the gateway, so the change takes effect." : null);
-      notify(on ? "rtk's Hermes plugin is on" : "rtk's Hermes plugin is off");
-      props.onDone();
-    }, function (e) {
-      setBusy(false);
-      notify(problem(e), "error");
-    });
-  }
   return h("span", { className: "poly-inline" },
-    h(Switch, { on: !!p.enabled, disabled: busy, label: "Rewrite this profile's commands with rtk", onChange: flip }),
     h("span", null, p.enabled ? "On" : "Off"),
+    h(RgAction, { key: turn, id: turn, args: { part: "rtk" }, label: p.enabled ? "Turn off rtk's Hermes plugin" : "Turn on rtk's Hermes plugin",
+      variant: p.enabled ? "ghost" : "outline", byId: props.byId, acts: props.acts,
+      onDone: function (res, err) { setNote(err ? null : (res && res.message) || null); props.onDone(); } }),
     note ? h("span", { className: "poly-muted", role: "status" }, note) : null);
 }
 

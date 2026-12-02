@@ -179,9 +179,11 @@ its record, or takes out a section that has none. `filechanges.fill(path, values
 a record. graphify's hooks are graphify's own: its uninstall keeps the user's hook lines and removes the merge driver it
 registered.
 
-Hermes's own switch turns rtk's Hermes plugin on and off: the view calls `SDK.api.enableAgentPlugin("rtk-rewrite")` or
-`disableAgentPlugin`, and shows the command `hermes -p <profile> plugins enable rtk-rewrite` on a Hermes whose SDK
-lacks them.
+The view turns rtk's Hermes plugin on and off with the Parts actions `parts.enable` and `parts.disable`
+(`{"part": "rtk"}`, actions_parts.py). They run Hermes's own switch on the server, for the request's profile. The view
+does not call `SDK.api.enableAgentPlugin`: that route runs in `_config_profile_scope(None)` and writes the profile the
+dashboard was started with, whichever profile the page shows. Without the action (a Hermes before 0.23.2, or no entry
+in GET /actions), the view shows `hermes -p <profile> plugins enable rtk-rewrite`.
 
 ## Doctor
 
