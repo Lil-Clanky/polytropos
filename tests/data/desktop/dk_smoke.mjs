@@ -173,6 +173,9 @@ function fakeCtx({ events = true } = {}) {
 const part = (ctx, area) => ctx.parts.find((p) => p.area === area);
 const off = (ctx) => ctx.disposers.splice(0).forEach((fn) => fn());
 const asked = (ctx, what) => ctx.asked.filter((a) => a.includes(what));
+// the last request the test made: the live poll runs on real timers and can ask in between
+const lastAsked = (ctx) => ctx.asked.filter((a) => !["GET /live", "GET /desktop/glance", "GET /desktop/models"]
+  .includes(a)).at(-1);
 
 // --- a live turn, as the router's event carries it (docs/dev/live.md), and what Hermes says a chat runs
 
@@ -457,10 +460,10 @@ says(set.text(), "simple qwen3:8b on ollama, then auto on freellmapi", "complex 
      "Edit in dashboard", "Hermes Desktop changes the memory guard, keep awake and the FreeLLMAPI key itself");
 assert.equal(asked(ctx, "GET /settings").length, 1);  // one request for the page's sections
 await set.click("Show the router's steps", "switch");
-assert.equal(ctx.asked.at(-1), 'PUT /settings/router {"show_steps":false}');
+assert.equal(lastAsked(ctx), 'PUT /settings/router {"show_steps":false}');
 assert.equal(on("Show the router's steps"), "false");
 await set.click("Ponytail's rules for local models", "switch");
-assert.equal(ctx.asked.at(-1), 'PUT /settings/router {"ponytail_local":"keep"}');
+assert.equal(lastAsked(ctx), 'PUT /settings/router {"ponytail_local":"keep"}');
 assert.equal(on("Ponytail's rules for local models"), "true");
 API["/settings/router"] = new Error('409: {"detail":"Another save holds the settings now. Try again in a moment."}');
 await set.click("Send stored memories to cloud models", "switch");
@@ -473,10 +476,10 @@ says(set.text(), "Polymetis", "Changes apply mostly from the next session.", "Pi
 assert.deepEqual(["Give strong models a tip", "Smaller requests for local models", "Log Polymetis's choices"].map(on),
                  ["true", "false", "true"]);
 await set.click("Smaller requests for local models", "switch");
-assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"apply":["tips","local_tools"]}');
+assert.equal(lastAsked(ctx), 'PUT /settings/polymetis {"apply":["tips","local_tools"]}');
 assert.equal(on("Smaller requests for local models"), "true");
 await set.click("Give strong models a tip", "switch");
-assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"apply":["local_tools"]}');
+assert.equal(lastAsked(ctx), 'PUT /settings/polymetis {"apply":["local_tools"]}');
 assert.equal(on("Give strong models a tip"), "false");
 const field = (name) => set.find(name, "input");
 assert.equal(field("Least match for a tip").props.value, "5");
@@ -486,14 +489,14 @@ assert.equal(field("Least match for a tip").props.value, "12.5");
 assert.equal(asked(ctx, "PUT /settings/polymetis {\"min_score\"").length, 0);  // not saved at each key
 field("Least match for a tip").props.onBlur();
 await set.flush();
-assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"min_score":12.5}');
+assert.equal(lastAsked(ctx), 'PUT /settings/polymetis {"min_score":12.5}');
 assert.equal(field("Least match for a tip").props.value, "12.5");
 API["/settings/polymetis"] = new Error('400: {"detail":{"field":"max_tips","message":"expected a whole number from 0 to 5"}}');
 field("Skills per tip").props.onChange({ target: { value: "9" } });
 await set.flush();
 field("Skills per tip").props.onKeyDown({ key: "Enter" });
 await set.flush();
-assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"max_tips":9}');
+assert.equal(lastAsked(ctx), 'PUT /settings/polymetis {"max_tips":9}');
 says(set.text(), "Not saved: expected a whole number from 0 to 5");
 assert.equal(field("Skills per tip").props.value, "2");  // the saved value again
 set.unmount();

@@ -156,3 +156,4 @@ globalThis.document.hidden = false;
 
 Date.now = realNow;
 console.log("desktop achievements ok");
+process.exit(0);  // the Desktop half's live poll keeps a 10 s timer pending
