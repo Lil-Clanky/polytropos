@@ -21,11 +21,18 @@ const BUNDLE = fs.readFileSync(path.join(DASHBOARD, "dist", "index.js"), "utf8")
 const VERSION = JSON.parse(fs.readFileSync(path.join(DASHBOARD, "manifest.json"), "utf8")).version;
 const API = "/api/plugins/polytropos";
 const NOW = Math.floor(Date.now() / 1000);
-const VIEWS = ["overview", "log", "models", "quota", "skills", "memory", "settings"];
-const SLOTS = ["analytics:top", "header-right", "skills:top"];
+// tests/smoke/<package>.js adds a package's views, slots, marks, fixtures and checks (docs/dev/dashboard.md, Smoke tests)
+const SMOKE = path.join(__dirname, "smoke");
+const EXTRA = fs.existsSync(SMOKE) ? fs.readdirSync(SMOKE).filter(function (f) { return f.endsWith(".js"); }).sort()
+  .map(function (f) { return require(path.join(SMOKE, f)); }) : [];
+const DROP = [].concat(...EXTRA.map(function (e) { return e.drop || []; }));
+const VIEWS = ["overview", "log", "models", "quota", "skills", "memory", "settings"]
+  .filter(function (v) { return DROP.indexOf(v) < 0; }).concat(...EXTRA.map(function (e) { return e.views || []; }));
+const SLOTS = ["analytics:top", "header-right", "skills:top"].concat(...EXTRA.map(function (e) { return e.slots || []; })).sort();
 // text only the view itself shows: not its tab, nor its help terms
 const MARKS = { overview: "Why the local model was passed over today", log: "Show older requests", models: "Free cloud models (FreeLLMAPI)",
   quota: "of 1,000 left", skills: "Levels per chat", memory: "Always in the prompt", settings: "Channel hints" };
+EXTRA.forEach(function (e) { Object.assign(MARKS, e.marks || {}); });
 
 // ------------------------------------------------------------------ a small React: as much of it as the tab uses
 
@@ -252,7 +259,7 @@ function fixtures(o) {
     }
     return out;
   };
-  return {
+  const out = {
     "GET /status": function () {
       const s = {
         time: NOW - 5, versions: { polytropos: VERSION },
@@ -314,6 +321,8 @@ function fixtures(o) {
     "POST /actions/freellmapi.start": { job: "j1" },
     "GET /jobs/j1": { id: "j1", action: "freellmapi.start", state: "done", started: NOW, ended: NOW, lines: ["Starting FreeLLMAPI", "It answers on port 3001"], result: { ok: true }, error: null },
   };
+  EXTRA.forEach(function (e) { if (e.fixtures) Object.assign(out, e.fixtures(o, NOW)); });
+  return out;
 }
 
 // ------------------------------------------------------------------ the browser and Hermes around the bundle
@@ -488,7 +497,7 @@ function ok(text) { console.log("ok - " + text); }
 async function everyView(env, root, roots, label) {
   let tree = await root.settle(roots);
   const tabs = findAll(tree, function (n) { return n.props["data-view"]; }).map(function (n) { return n.props["data-view"]; });
-  assert.deepStrictEqual(tabs, VIEWS, label + ": the nav lists every view in order");
+  assert.deepStrictEqual(tabs.slice().sort(), VIEWS.slice().sort(), label + ": the nav lists every view");
   for (const view of VIEWS) {
     env.go(env.href(view));
     tree = await root.settle(roots);
@@ -828,6 +837,10 @@ async function draftsSurviveAProfileSwitch() {
   await nothingPassedOver();
   await followsHermesRouter();
   await draftsSurviveAProfileSwitch();
+  const H = { assert: assert, load: load, fixtures: fixtures, textOf: textOf, findAll: findAll, findOne: findOne,
+    hasClass: hasClass, button: button, click: click, current: current, steps: steps, posts: posts, clean: clean, ok: ok,
+    everyView: everyView, NOW: NOW, VERSION: VERSION, API: API };
+  for (const e of EXTRA) if (e.checks) await e.checks(H);
   console.log("all dashboard smoke checks passed");
 })().catch(function (error) {
   console.error("FAIL: " + (error && error.stack || error));

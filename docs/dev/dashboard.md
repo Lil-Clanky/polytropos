@@ -199,3 +199,28 @@ All animation is CSS. JS at most sets a class or a custom property: the count-up
 
 - `tests/test_dashboard_build.py`: dist is what src builds, the bytes are stable, the manifest matches `plugin.yaml` and the folder, no HTML strings in `src/`, one reduced-motion block, a byte order mark is dropped, and the build refuses a name declared twice.
 - `tests/dashboard_smoke.js`, run by that test when `node` is on PATH: it loads the bundle with a small stand-in for React and the SDK and canned API answers, and renders every view and slot with the SDK's components and without them. It fails on a render error, hooks out of order, an object as a child, a list without keys, a control without a name, an id used twice or a page that keeps rendering, and it follows links, a settings draft (also across a switch of profile, which runs the bundle again), an action (also while `/actions` loads, fails or lacks it, and with a confirmation), the 404 and failure fallbacks, the restart banner, the empty states of the local model, and pushes of Hermes's own router. A route answer `"pending"` never answers and a number fails with that status. Run it alone with `node tests/dashboard_smoke.js`. It does not replace a look in a real browser.
+
+## Smoke tests
+
+`tests/dashboard_smoke.js` renders every view and slot under a stand-in React. Do not edit its lists. A package adds
+`tests/smoke/<package>.js`, a CommonJS module, and the harness loads every file there in name order:
+
+```js
+module.exports = {
+  views: ["freellmapi"],      // view ids this package adds to the nav
+  drop: ["quota"],            // base view ids this package takes out of the nav (only the package that owns that change)
+  slots: ["env:top"],         // slot names this package registers
+  marks: { freellmapi: "Getting started" },  // text only that view shows: not its tab, nor its help terms
+  fixtures: function (o, NOW) {              // answers for this package's routes, keyed "METHOD /path"
+    return { "GET /freellmapi/quota": { pools: [] } };
+  },
+  checks: async function (H) {               // extra checks; see the H object at the end of the harness
+    const env = H.load({});
+    H.ok("freellmapi: renders");
+  },
+};
+```
+
+A value can be an object, a function `(rest, body) => answer`, `"pending"` (never answers) or a status number (fails).
+Each view is rendered through `?view=<id>` and passes `clean()`: no thrown error, no React key warning, no control
+without a name.
