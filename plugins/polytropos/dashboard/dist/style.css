@@ -529,6 +529,103 @@
 .poly-forget { margin-left: auto; color: var(--poly-bad-text); text-decoration-color: color-mix(in srgb, var(--poly-bad) 50%, transparent); }
 .poly-facts-card .poly-input[type="search"] { width: 14rem; }
 
+/* --- src/58-view-ponytail.css */
+/* p2-ponytail: the Ponytail view, laid out like ponytail's own board in Hermes's square look. Its motion uses the
+   keyframes of 99-motion.css, so the one reduced-motion block turns it off. */
+
+.poly-pt-c0 { --poly-pt-c: var(--poly-local); }
+.poly-pt-c1 { --poly-pt-c: var(--poly-cloud); }
+.poly-pt-c2 { --poly-pt-c: var(--poly-warn); }
+.poly-pt-c3 { --poly-pt-c: color-mix(in srgb, var(--poly-bad) 60%, var(--poly-warn)); }
+.poly-pt-c4 { --poly-pt-c: color-mix(in srgb, var(--poly-local) 50%, var(--poly-cloud)); }
+.poly-pt-c5 { --poly-pt-c: color-mix(in srgb, var(--poly-warn) 50%, var(--poly-cloud)); }
+.poly-pt-c-other { --poly-pt-c: var(--poly-strong); }
+.poly-pt-c-none { --poly-pt-c: color-mix(in srgb, var(--poly-strong) 45%, transparent); }
+
+/* the top: the scope, its chats and the period */
+.poly-pt-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; }
+.poly-pt-title { margin: 0; font-family: var(--poly-display); font-size: 1.35rem; font-weight: 600; line-height: 1.2; }
+.poly-pt-sub { margin: 2px 0 0; font-size: 0.78rem; }
+.poly-pt-projects .poly-key, .poly-pt-legend .poly-key { background: var(--poly-pt-c); }
+
+/* four numbers, each with its line per day */
+.poly-pt-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.poly-pt-kpi-chats { --poly-pt-k: var(--poly-cloud); }
+.poly-pt-kpi-busy { --poly-pt-k: var(--poly-local); }
+.poly-pt-kpi-cost { --poly-pt-k: var(--poly-warn); }
+.poly-pt-kpi-tokens { --poly-pt-k: color-mix(in srgb, var(--poly-bad) 60%, var(--poly-warn)); }
+.poly-pt-kpi-label { display: flex; align-items: center; gap: 8px; color: var(--poly-muted); font-size: 0.8rem; }
+.poly-pt-kpi-label::before { content: ""; width: 7px; height: 7px; flex: none; background: var(--poly-pt-k); }
+.poly-pt-kpi-value { margin-top: 2px; font-family: var(--poly-display); font-size: 1.7rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.poly-pt-kpi-note { font-size: 0.75rem; }
+.poly-pt-spark { display: block; width: 100%; height: 40px; margin-top: 8px; overflow: visible; animation: poly-fade 0.6s var(--poly-ease); }
+.poly-pt-spark-fill { fill: color-mix(in srgb, var(--poly-pt-k) 18%, transparent); }
+.poly-pt-spark-line { fill: none; stroke: var(--poly-pt-k); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+
+/* the period per day */
+.poly-pt-big { margin-bottom: 10px; font-family: var(--poly-display); font-size: 2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.poly-pt-big .poly-pt-sub { font-family: inherit; font-weight: 400; }
+.poly-pt-bars { display: block; width: 100%; height: 180px; }
+.poly-pt-bars rect { fill: var(--poly-pt-c); }
+.poly-pt-bars-grow { transform-box: fill-box; transform-origin: bottom; animation: poly-grow-y 0.7s var(--poly-ease); }
+.poly-pt-axis { display: flex; justify-content: space-between; margin-top: 6px; color: var(--poly-muted); font-size: 0.72rem; font-variant-numeric: tabular-nums; }
+.poly-pt-legend { margin-top: 10px; }
+
+/* the chats beside the activity */
+.poly-pt-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.poly-pt-search { width: 200px; max-width: 100%; }
+.poly-pt-chat { min-width: 180px; max-width: 360px; white-space: normal; }
+.poly-pt-chat-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.poly-pt-chat-bar { display: block; height: 3px; margin-top: 6px; background: linear-gradient(90deg, var(--poly-pt-c), transparent); transform-origin: left center; animation: poly-grow-x 0.6s var(--poly-ease); }
+.poly-pt-honey { display: block; width: 100%; max-width: 560px; height: auto; margin-top: 10px; }
+.poly-pt-heat { transform-box: fill-box; transform-origin: center; animation: poly-pop-in 0.35s var(--poly-ease) both; }
+.poly-pt-heat-0 { fill: var(--poly-sunk); stroke: var(--poly-line); }
+.poly-pt-heat-1 { fill: color-mix(in srgb, var(--poly-local) 30%, var(--poly-sunk)); }
+.poly-pt-heat-2 { fill: color-mix(in srgb, var(--poly-local) 55%, var(--poly-sunk)); }
+.poly-pt-heat-3 { fill: color-mix(in srgb, var(--poly-local) 80%, var(--poly-sunk)); }
+.poly-pt-heat-4 { fill: var(--poly-local); }
+.poly-pt-heat-day { fill: var(--poly-muted); font-family: var(--poly-mono); font-size: 12px; }
+.poly-pt-heroes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0 8px; }
+.poly-pt-hero-label { color: var(--poly-muted); font-size: 0.78rem; }
+.poly-pt-hero-value { font-family: var(--poly-display); font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* the level per chat */
+.poly-pt-split { display: flex; height: 12px; gap: 2px; margin: 4px 0 10px; overflow: hidden; }
+.poly-pt-split span { display: block; min-width: 4px; transform-origin: left center; animation: poly-grow-x 0.6s var(--poly-ease); }
+.poly-pt-lv-ultra { background: var(--poly-warn); }
+.poly-pt-lv-full { background: var(--poly-local); }
+.poly-pt-lv-lite { background: color-mix(in srgb, var(--poly-local) 50%, var(--poly-sunk)); }
+.poly-pt-lv-off { background: var(--poly-strong); }
+.poly-pt-lv-none { background: var(--poly-sunk); box-shadow: inset 0 0 0 1px var(--poly-line); }
+
+/* the ponytail card */
+.poly-pt-levelset .poly-chip { min-width: 3.5rem; }
+.poly-pt-levelset .poly-chip:disabled { cursor: not-allowed; opacity: 0.6; }
+.poly-pt-override { margin: 10px 0 0; padding: 8px 10px; border-left: 3px solid var(--poly-warn); background: color-mix(in srgb, var(--poly-warn) 10%, transparent); font-size: 0.85rem; }
+.poly-pt-warn { color: var(--poly-warn-text); }
+.poly-pt-manual { margin-top: 8px; }
+.poly-pt-local-count { margin: 0 0 6px; }
+.poly-pt-local-count strong { font-family: var(--poly-display); font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.poly-pt-commands, .poly-pt-findings { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.poly-pt-commands li { display: grid; gap: 2px; font-size: 0.85rem; }
+.poly-pt-findings li { font-size: 0.88rem; }
+
+/* the shortcut ledger */
+.poly-pt-marker { margin: 10px 0 14px; }
+.poly-pt-marker-input { width: 12rem; max-width: 100%; }
+.poly-pt-root { margin: 0 0 8px; white-space: normal; overflow-wrap: anywhere; }
+.poly-pt-project + .poly-pt-project { padding-top: 14px; border-top: 1px solid var(--poly-line); }
+.poly-pt-verdicts { display: grid; gap: 8px; margin-top: 10px; font-size: 0.85rem; }
+
+@media (max-width: 1100px) {
+  .poly-pt-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .poly-pt-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .poly-pt-kpis { grid-template-columns: minmax(0, 1fr); }
+  .poly-pt-big { font-size: 1.6rem; }
+}
+
 /* --- src/70-slots.css */
 /* cards on Hermes's own pages */
 .poly-slot { margin-bottom: 16px; }

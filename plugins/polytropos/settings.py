@@ -18,6 +18,9 @@ LEVELS = ("none", "lean", "full")
 APPLY = ("tips", "local_tools")
 ROUTER_KEYS = ("routes", "default_route", "channel_hints", "classifier", "show_steps", "save_traces",
                "cloud_window_default", "memory_to_cloud")
+# --- p2-ponytail: the Ponytail view's card saves the router's ponytail_local [49]; the router's own parser checks it
+ROUTER_KEYS += ("ponytail_local",)
+# --- end p2-ponytail
 POLYMETIS_DEFAULTS = {"apply": [], "log": True, "min_score": 5.0, "max_tips": 2, "pin": [], "block": [],
                       "platform_levels": {}, "local_tools": ["clarify", "memory", "read_file", "search_files",
                                                              "terminal", "web_search", "write_file"],

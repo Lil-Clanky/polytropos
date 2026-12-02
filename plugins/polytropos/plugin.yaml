@@ -6,7 +6,9 @@ description: Doctor, FreeLLMAPI service, memory guard and sleep hold for Polytro
 author: Lil-Clanky
 manifest_version: 2
 api_version: 1
-provides_hooks: [pre_llm_call, pre_api_request, post_llm_call, on_session_end]
+# --- p2-ponytail: post_tool_call counts test runs and code changes for the Ponytail view (ponytail_ledger.py)
+provides_hooks: [pre_llm_call, pre_api_request, post_llm_call, on_session_end, post_tool_call]
+# --- end p2-ponytail
 # router WP: names the session and turn of each router request (docs/dev/live.md)
 provides_middleware: [llm_execution]
 # A form in Hermes's desktop app and TUI plugin settings; the web dashboard's Polytropos tab has every setting.

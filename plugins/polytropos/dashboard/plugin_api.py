@@ -592,3 +592,76 @@ def freellmapi_action(action_id: str, body: dict | None = Body(None)):
     """Run one action of fl.ACTIONS; one with a confirm question needs {"confirm": true}."""
     home = _home()
     return _fl_run(home, lambda: fl.run_action(action_id, home, body or {}))
+
+
+# --- p2-ponytail: the Ponytail view and the Desktop band. Thin routes over ponytail_board, ponytail_card and
+# ponytail_debt (docs/dev/ponytail.md); the level switch is the action ponytail.set_level, ponytail_local a router
+# setting (PUT /settings/router). Errors are {"detail": "..."}, never a traceback.
+import re as _pt_re  # noqa: E402
+
+pt_board = importlib.import_module(_pkg.__name__ + ".ponytail_board")
+pt_card = importlib.import_module(_pkg.__name__ + ".ponytail_card")
+pt_debt = importlib.import_module(_pkg.__name__ + ".ponytail_debt")
+_PT_SESSION = _pt_re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+
+
+def _pt(what: str, make):
+    try:
+        return make()
+    except HTTPException:
+        raise
+    except Exception as error:  # one broken source must not show a traceback
+        raise HTTPException(status_code=500, detail=f"{what} could not be read ({type(error).__name__})") from None
+
+
+@router.get("/ponytail/board")
+def pt_board_view(response: Response, days: int = Query(30)):
+    if days not in pt_board.PERIODS:
+        raise HTTPException(status_code=400, detail="days must be 7, 30, 90 or 365")
+    response.headers["Cache-Control"] = "no-store"  # chat titles: not for the browser's disk cache
+    _pkg._stub_router()  # a router installed after the dashboard started
+    home = _home()
+    return _pt("The session store", lambda: board.cached(("ponytail-board", str(home), days),
+                                                         lambda: pt_board.view(home, days), ttl=30.0))
+
+
+@router.get("/ponytail/card")
+def pt_card_view():
+    _pkg._stub_router()
+    home = _home()
+
+    def make():  # the level and the router's setting are cheap, and a change must show at once
+        out = dict(board.cached(("ponytail-card", str(home)), lambda: pt_card.card(home, _hermes_version())))
+        return {**out, "level": pt_card.level(home), "local": pt_card.local(home)}
+    return _pt("ponytail's state", make)
+
+
+@router.get("/ponytail/projects")
+def pt_projects(response: Response, fresh: bool = Query(False)):
+    response.headers["Cache-Control"] = "no-store"
+    home = _home()
+    if fresh:
+        pt_debt.forget(home)
+    return _pt("The projects", lambda: pt_debt.view(home))
+
+
+@router.put("/ponytail/marker")
+def pt_marker(body: Any = Body(default=None)):
+    if not isinstance(body, dict) or set(body) != {"marker"}:
+        raise HTTPException(status_code=400, detail='The body must be {"marker": "<word>"} or {"marker": null}')
+    try:
+        return pt_debt.set_marker(_home(), body["marker"])
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except OSError as error:
+        raise HTTPException(status_code=500, detail=f"The marker could not be saved ({type(error).__name__})")
+
+
+@router.get("/ponytail/band")
+def pt_band(response: Response, session: str = Query("", max_length=128)):
+    if session and not _PT_SESSION.fullmatch(session):
+        raise HTTPException(status_code=400, detail="session must be a session id")
+    response.headers["Cache-Control"] = "no-store"
+    home = _home()  # default: the level of a chat that has no marker yet
+    return _pt("The session store", lambda: {**pt_board.band(home, session), "default": pt_card.level(home)["mode"]})
+# --- end p2-ponytail

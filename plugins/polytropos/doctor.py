@@ -131,10 +131,12 @@ def check_plugins(ctx: DoctorContext) -> list[CheckResult]:
             elif at:
                 results.append(CheckResult("warn", f"plugin ponytail is at {at[:7]}, the pack pins {pinned[:7]}",
                                            fix="hermes polytropos install --only ponytail", id=part, part=part))
-            elif clone.is_dir():
+            elif clone.is_dir():  # [50] p2-ponytail: removed, the fix above installs the pinned commit as a clone
                 results.append(CheckResult("info", "plugin ponytail was installed without Hermes's installer",
                                            "Neither Hermes nor Polytropos keeps a record of it, so its commit is not "
-                                           "checked", id=part, part=part))
+                                           "checked. To have Polytropos keep it at the pinned commit, remove it, then "
+                                           "run hermes polytropos install --only ponytail",
+                                           fix="hermes plugins remove ponytail", id=part, part=part))
             else:
                 results.append(CheckResult("info", f"plugin {label} is not installed", "Polytropos works without it",
                                            fix="hermes polytropos install --only ponytail", id=part, part=part))
@@ -152,6 +154,7 @@ def check_plugins(ctx: DoctorContext) -> list[CheckResult]:
         if revision != pinned:  # [50] ponytail: Hermes cannot move it, so the detail says what does
             results.append(CheckResult("warn", f"plugin {name} is at {revision[:7] or 'an unknown commit'}, "
                                                f"the pack pins {pinned[:7]}", ponytail.MOVE if part == "ponytail" else "",
+                                       "hermes plugins remove ponytail" if part == "ponytail" else "",  # p2-ponytail
                                        id=part, part=part))
         else:
             good.append(name)
@@ -495,14 +498,20 @@ def ponytail_mode(platform: str, environ=os.environ, home: Path | None = None) -
 def check_ponytail(ctx: DoctorContext) -> list[CheckResult]:
     if not (ctx.hermes_home / "plugins" / "ponytail").is_dir():
         return []
-    mode, source = ponytail_mode(ctx.platform, home=ctx.home)
+    from . import ponytail_card  # [50] p2-ponytail: the level as the Ponytail view shows it, the profile's .env too
+    level = ponytail_card.level(ctx.hermes_home, ctx.platform, home=ctx.home)
+    mode, env, file = level["mode"], level["env"], level["file"]
     label = (f"ponytail adds about {PONYTAIL_TOKENS} tokens to each turn, at level {mode}" if mode != "off"
              else "ponytail is off, so it adds nothing to the turns")
-    detail = (f"Its level comes from defaultMode in {ponytail_config(ctx.platform, home=ctx.home)}, which every agent "
-              f"that ponytail serves on this machine shares: {', '.join(PONYTAIL_MODES)}. PONYTAIL_DEFAULT_MODE in the "
-              "gateway's environment overrides that file")
-    if source == "PONYTAIL_DEFAULT_MODE":
-        detail += f", and here it is set to {mode}, so the file does not count"
+    if env:
+        detail = (f"PONYTAIL_DEFAULT_MODE={mode} in {env['where']} sets the level, so defaultMode in {file['path']} "
+                  "does not count, and the level switch in the dashboard's Ponytail view is off. Remove "
+                  "PONYTAIL_DEFAULT_MODE to choose the level there")
+    else:
+        detail = (f"Its level comes from defaultMode in {file['path']}, which every agent that ponytail serves for "
+                  f"this user shares: {', '.join(PONYTAIL_MODES)}. Change it with the level switch in the dashboard's "
+                  "Ponytail view. PONYTAIL_DEFAULT_MODE in the gateway's environment overrides that file"
+                  + (f". {file['problem']}" if file["problem"] else ""))
     return [CheckResult("info", label, detail)]
 
 

@@ -40,7 +40,7 @@ def _get(kind: str, text: str, key: str):
     if kind == "env":
         found = [m.group(2) for m in map(_ENV.match, text.splitlines()) if m and m.group(1) == key]
         return found[-1] if found else _GONE  # the last one counts, as in a shell
-    data = (json.loads(text) if text.strip() else {}) if kind == "json" else tomllib.loads(text)
+    data = (json.loads(text.removeprefix("\ufeff")) if text.strip() else {}) if kind == "json" else tomllib.loads(text)
     table, _, name = key.rpartition(".") if kind == "toml" else ("", "", key)
     for part in table.split(".") if table else ():
         data = data.get(part, {}) if isinstance(data, dict) else None
@@ -159,7 +159,8 @@ def _put_env(text: str, key: str, value) -> str:
 def _put(kind: str, text: str, key: str, value) -> str:
     """The text with the key set to value, or without the key for _GONE."""
     if kind == "json":
-        data = json.loads(text) if text.strip() else {}
+        bom = "\ufeff" if text.startswith("\ufeff") else ""  # [44] ponytail's config.json as Windows PowerShell writes it
+        data = json.loads(text[len(bom):]) if text.strip() else {}
         if not isinstance(data, dict):
             raise ValueError("the file holds no JSON object")
         if value is _GONE:
@@ -167,7 +168,7 @@ def _put(kind: str, text: str, key: str, value) -> str:
         else:
             data[key] = value
         *_, nl, final = _split(text)
-        new = json.dumps(data, indent=2).replace("\n", nl) + (nl if final else "")  # JSON escapes its own newlines
+        new = bom + json.dumps(data, indent=2).replace("\n", nl) + (nl if final else "")  # JSON escapes its own newlines
     else:
         new = (_put_toml if kind == "toml" else _put_env)(text, key, value)
     # The file must read back as meant. A .env may hold an earlier definition of the key, the user's, which counts
@@ -251,7 +252,8 @@ def undo(record: dict) -> str | None:
         text = _put(kind, _text(path) or "", key, old)
     except ValueError:  # such as a value that now spans several lines
         return f"{where(record)} no longer reads as Polytropos wrote it, so uninstall leaves it as it is."
-    empty = not text.strip() if kind == "env" else _no_values(json.loads(text) if kind == "json" else tomllib.loads(text))
+    empty = not text.strip() if kind == "env" else _no_values(json.loads(text.removeprefix("\ufeff")) if kind == "json"
+                                                              else tomllib.loads(text))
     if record.get("created") and empty:
         path.unlink()  # the file came with the key
     else:

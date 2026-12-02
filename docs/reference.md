@@ -850,3 +850,44 @@ The job needs the repository setting "Allow GitHub Actions to create and approve
 ### Tests
 
 CI (`.github/workflows/test.yml`) runs on `ubuntu-latest`, `macos-latest` and `windows-latest` with Python 3.11 and 3.13. It installs `openai>=2`, `pytest`, `pyyaml`, `fastapi` and `httpx`, runs `python scripts/sync_shared.py --check` and then `python -m pytest -q -m "not e2e"`. The router tests run against a fake OpenAI-compatible server on loopback, `tests/fake_openai.py`, and the `tmp_home` fixture points `HOME`, `HERMES_HOME` and the XDG folders at a temporary folder. The end-to-end tests in `tests/e2e` are marked `e2e` and run only on your own machine with `POLYTROPOS_E2E=1`. `python scripts/hermes_sandbox.py build-root .sandbox/e2e` builds their root, and `scripts/hermes_sandbox.py` makes the isolated Hermes homes inside it. The README's development section says how to run them.
+
+<!-- p2-ponytail -->
+## The Ponytail view
+
+The dashboard tab has a view **Ponytail** (`/polytropos?view=ponytail`), laid out like the board of [ponytail](https://github.com/DietrichGebert/ponytail)'s band in Claude Code, for the profile the dashboard shows. It reads Hermes's session store, `state.db` in the profile, read-only for each request, as Hermes's own dashboard pages do. [dev/ponytail.md](dev/ponytail.md) is the contract.
+
+### The board
+
+| Part | What it shows |
+|---|---|
+| Period and project | 7 days, 30 days, 90 days or a year, and all projects or one. A project is the working folder of a chat, its git root when Hermes knows it. The six with the most busy time have a colour; the rest are other projects. |
+| Chats, busy time, cost, tokens | Each with its line per day and the change against the same number of days before. A chat is a Hermes session with the sessions that carry it on: the one after a context compression, and the sessions of its subagents and tools. Busy time is the agent's time from your message to its last reply before your next one, at most two hours a turn. |
+| Per day | A bar per day, split by project, for the measure you pick. |
+| Chats list | The chats of the period with their busy time, cost, tokens in and out, turns, ponytail's level, the tests after the last change, and reuse. Search filters by title, project, model and platform. |
+| Activity | Busy time per day over the last 12 weeks as a honeycomb, the active days and the streak of active days in a row up to today (or yesterday while today has none yet), and the busiest day, the longest chat and the averages. |
+| Level per chat | ponytail's level per chat (off, lite, full or ultra), read from the marker ponytail writes into the messages it changes. A chat without a marker is "no marker". |
+| Claude Code | Only when ponytail's band in Claude Code has written its files to `~/.config/ponytail/band/` (`$XDG_CONFIG_HOME/ponytail/band/` when that is set; also `~/.config` on Windows). Read only, labelled as Claude Code, and never mixed into Hermes's numbers. |
+
+Cost is $0 for turns that FreeLLMAPI or Ollama answered and for turns a plan includes. Otherwise it is the cost Hermes recorded, marked "about" when Hermes estimated it. A turn without a recorded price has no price, and the board says how many there are; it never makes one up. Tokens and cost count on the day their session started, because Hermes keeps them per session.
+
+**Tests and reuse.** The polytropos plugin's `post_tool_call` hook counts what ponytail's band counts in Claude Code, with ponytail's own rules: a terminal command that runs tests, with its exit status and its passed and failed counts, and each `write_file` or `patch` of a code file in a git project. Tests shows the last run after the last change: passed, failed, stale (code changed after it) or not run. Reuse is the share of the functions a chat's changes used that the project already had, against the ones it defined; it needs at least three names. The hook writes `plugin-data/polytropos/ponytail-ledger.jsonl` in the profile: times, session ids, exit status, counts, and 12-character hashes of function names. It never stores command output, file content or file paths. The file moves to `.1` past 1 MB, so the two stay under about 2 MB. Git runs on a thread of its own, so a tool call never waits for it.
+
+### The ponytail card
+
+- **Installed.** ponytail's version and commit against the pin in `versions.lock`, and who installed it: Polytropos (recorded, so `uninstall` removes it), Hermes's installer, or neither. When it is missing, the doctor's fix installs it.
+- **Default level.** The level for new turns, with a switch for off, lite, full and ultra. The switch runs the action `ponytail.set_level`, which writes `defaultMode` into ponytail's `config.json` (`$XDG_CONFIG_HOME/ponytail/`, `%APPDATA%\ponytail\` on Windows, or `~/.config/ponytail/`), keeps the file's other keys, and records the change, so `hermes polytropos uninstall` puts the old value back. The file is per user of the computer: the level also changes for ponytail in Claude Code, in Codex and in every Hermes profile. Chats pick it up from their next turn without a restart; a Hermes process where someone typed `/ponytail <level>` keeps that level for all its chats until it restarts. When `PONYTAIL_DEFAULT_MODE` is set, in the profile's `.env` or in the environment Hermes runs in, it wins over the file: the card says "Overridden by environment" with where it is set, and the switch is off. When the server does not offer the action, the switch gives the command to type in a chat instead.
+- **Added to each turn.** What ponytail adds to every turn at each level, measured on its installed rules, in characters and about tokens.
+- **Local models.** "Left out on N local turns today": the turns whose request to a local model went without ponytail's rules, with the router's setting `ponytail_local` (`strip`, the default, or `keep`) to change it. The router counts these turns only while its routing log is on (`save_traces`). See [Ponytail and local models](#ponytail-and-local-models).
+- **Platforms.** Per platform (CLI, Telegram, WhatsApp and the others) the chats of the last 30 days, and how many got ponytail's rules.
+- **Commands.** ponytail's commands in Hermes with what they do.
+- **Benchmark.** ponytail's published benchmark, Claude Code + Opus 5.5, labelled as a benchmark with a link to its numbers. The board shows no saving per repository, because nothing measures one.
+- **Doctor.** The doctor's ponytail findings, each with its fix: an action the server runs, or a command to copy. A ponytail folder that neither Hermes nor Polytropos recorded, and a ponytail that Hermes recorded at another commit than the pin, get `hermes plugins remove ponytail` and then `hermes polytropos install --only ponytail`. The doctor's info line names the level, where it comes from and about 700 tokens a turn.
+
+### Shortcut debt and reviews
+
+For the git projects that this profile's chats worked in over the last 90 days, the eight with the most chats, the view lists the comments that mark a deliberate shortcut, as ponytail's `/ponytail-debt` does: `git grep --no-index --exclude-standard -nE '(#|//|/[*]) ?(shortcut|ponytail):'`, so ignored and binary files are skipped. No model reads the code, and only the text after the marker reaches the page. Each row shows the limit and the upgrade path of the convention `shortcut: <the limit>, <when to upgrade>`, and "no trigger" when the comment says neither when nor to what. The count per project and day is kept 90 days in `plugin-data/polytropos/ponytail-debt.json` for the trend. A scan is kept five minutes; Scan again scans now. The marker word can be one of your own (letters, digits, `_` or `-`), kept in `plugin-data/polytropos/ponytail.json`. Below each project are the last `/ponytail-review` and `/ponytail-audit` of the last year in a chat in that project, with their verdict line and counts, read from the answer as well as its form allows.
+
+### The band in Hermes Desktop
+
+Above the chat input, Hermes Desktop shows a ponytail band for that chat: buttons for the four levels with the chat's level pressed (or the default, marked so), today's tokens in and out of the profile, the chat's last test run, and Review and Audit. A button sends `/ponytail <level>`, `/ponytail-review` or `/ponytail-audit` to that chat as if you typed it. A level picked so applies to every chat of that Hermes process until it restarts, as `/ponytail <level>` typed by hand does. The band shows nothing while ponytail is not installed or the Polytropos API is not loaded.
+<!-- end p2-ponytail -->
