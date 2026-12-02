@@ -83,7 +83,8 @@ change that leaves `config.yaml` as it was, such as a download or a delete.
 does not list them. `status` is `disabled` for a model FreeLLMAPI turned off (its `unavailable_reason`; its
 `execution_status` says `needsKey` then too), else FreeLLMAPI's `execution_status`, else its `unavailable_reason`. `small` is a window
 under 64,000 tokens. `counts` counts the models only, by status, over the whole catalog; `total` counts every row.
-Without `all=true`, `models` holds the ready rows and those a route holds.
+Without `all=true`, `models` holds the ready rows and those a route holds. The catalog comes from FreeLLMAPI at the port
+it uses now (`board.freellmapi_base`), not the router default's port from when the dashboard imported it.
 
 ### GET /machine
 
@@ -122,14 +123,15 @@ match, a number must be one of its list.
 | `llamacpp.add_local` | `window`, `model` (an id of Hermes's server, or `none`) | yes | the router plugin is installed | the same for Hermes's own llama.cpp server, at the smaller of the model's window (`models[].window` above) and `window`; refused when neither is known |
 | `ollama.pull` | `model`, `url`, `window` (a preset), `force` (`yes`) | yes | Ollama is installed or an upstream | says the size and the fit at `window` (else the router's window for Ollama, else 32768), as `/ollama/advice` does; stops with "will not fit this machine at a N-token window" before the download unless `force`; streams Ollama's stages and each tenth of a large file; then the fit from Ollama's `/api/show`, and the router's window when it is another |
 | `ollama.delete` | `model`, `url` | yes | as `ollama.pull` | deletes a model nothing uses; refused, with what holds it, while a route holds it, the router's classifier runs on it, or memory recall searches by meaning with it (`models[].held_by`) |
-| `ollama.start` | none | no | macOS, with the Ollama that `install --only ollama` linked into `~/.local/bin` | writes the LaunchAgent `io.github.lil-clanky.polytropos.ollama` (recorded for uninstall) and bootstraps it, so Ollama runs now and after every login |
+| `ollama.start` | none | no | macOS, with the Ollama that `install --only ollama` linked into `~/.local/bin` | writes the LaunchAgent `io.github.lil-clanky.polytropos.ollama` (machine-wide, not a profile's file record; uninstall boots it out and deletes it when the last profile releases `ollama`) and bootstraps it, so Ollama runs now and after every login |
 | `canary.run` | `model` (`<upstream>/<model>`) | yes | stack-canary is installed | runs `canary run`, with `--model` when given: that model only, local ones too |
 
 The page never sends `force`: a model that will not fit gets the command to run instead. It sends `window` with
 `ollama.pull`, the one the fit was checked at. Writing the router section
 goes through the router's own `parse_config` first, under Hermes's config lock, and is recorded in `state.json` like
-setup's changes. A section without `upstreams` gets FreeLLMAPI's upstream, routes and classifier written out, since
-an `upstreams` section replaces the router's defaults.
+setup's changes. A section without `upstreams` gets FreeLLMAPI's upstream, at the port FreeLLMAPI uses now
+(`board.freellmapi_base`), routes and classifier written out, since an `upstreams` section replaces the router's
+defaults.
 
 ## Hermes's llama.cpp key
 
@@ -161,7 +163,6 @@ the names Hermes asked for. A 404 renders nothing.
 
 ## Limits
 
-- Uninstall deletes the macOS LaunchAgent but does not run `launchctl bootout`, so that Ollama runs until logout.
 - Models a download added stay in Ollama after uninstall.
 - Before a download the fit uses the registry's manifest and the head of the weights file, after it Ollama's
   `/api/show`. A model whose layer numbers neither gives (another registry, metadata past the first 512 KiB, or a

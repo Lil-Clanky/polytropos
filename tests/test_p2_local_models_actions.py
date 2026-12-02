@@ -3,6 +3,7 @@ ollama.delete as jobs, canary.run on one model [7], the router taking a test run
 llama.cpp key, and the dashboard's routes. No network: Ollama, Hermes and stack-canary are fakes."""
 
 import importlib.util
+import plistlib
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from polytropos import actions, board, cli, localmodels as lm, state
+from polytropos import actions, board, cli, localmodels as lm, programs, state
 from polytropos import actions_local_models as alm
 from polytropos.jobs import JobError
 from polytropos_router.config import parse_config
@@ -112,7 +113,15 @@ def test_add_ollama_says_how_to_start_or_install_ollama(hermes, monkeypatch):
         alm.add_ollama({}, Job(hermes))
 
 
+def test_add_local_writes_the_port_freellmapi_uses_now(hermes, monkeypatch):
+    """The router module took FreeLLMAPI's port when it was imported; the desktop app may have moved since."""
+    monkeypatch.setattr(board.paths, "freellmapi_port", lambda: 31416)
+    alm.add_ollama({"model": "none"}, Job(hermes))
+    assert router_section(hermes)["upstreams"]["freellmapi"]["base_url"] == "http://127.0.0.1:31416/v1"
+
+
 def test_add_llamacpp_uses_hermes_server_and_writes_no_key(hermes, monkeypatch):
+    monkeypatch.setattr(board.paths, "freellmapi_port", lambda: 31416)
     server = {"url": "http://127.0.0.1:18434", "answers": True,
               "models": [{"id": "qwen3-4b", "state": "loaded", "window": 16384}]}
     monkeypatch.setattr(lm, "hermes_server", lambda: server)
@@ -120,6 +129,7 @@ def test_add_llamacpp_uses_hermes_server_and_writes_no_key(hermes, monkeypatch):
     assert (result["upstream"], result["slot"], result["window"]) == ("llamacpp", "llamacpp/qwen3-4b", 16384)
     up = router_section(hermes)["upstreams"]["llamacpp"]
     assert up == {"base_url": "http://127.0.0.1:18434/v1", "local": True, "runtime": "llamacpp", "context_window": 16384}
+    assert router_section(hermes)["upstreams"]["freellmapi"]["base_url"] == "http://127.0.0.1:31416/v1"
     monkeypatch.setattr(lm, "hermes_server", lambda: None)
     with pytest.raises(JobError, match="not running"):
         alm.add_llamacpp({}, Job(hermes))
@@ -187,6 +197,41 @@ def test_delete_refuses_a_model_the_routes_the_classifier_or_memory_recall_use(h
     (hermes / "config.yaml").write_text(yaml.safe_dump(config))
     alm.delete({"model": "nomic-embed-text:latest"}, Job(hermes))
     assert deleted == ["nomic-embed-text:latest"]
+
+
+def test_delete_says_when_ollama_lacks_the_model_or_fails(hermes, monkeypatch):
+    alm.add_ollama({}, Job(hermes))
+    monkeypatch.setattr(lm, "delete", lambda root, name: False)
+    with pytest.raises(JobError, match="Ollama has no model qwen3:8b"):
+        alm.delete({"model": "qwen3:8b"}, Job(hermes))
+
+    def broken(root, name):
+        raise RuntimeError("Ollama answered HTTP 500")
+    monkeypatch.setattr(lm, "delete", broken)
+    with pytest.raises(JobError, match="Ollama could not delete qwen3:8b: Ollama answered HTTP 500"):
+        alm.delete({"model": "qwen3:8b"}, Job(hermes))
+
+
+def test_start_ollama_writes_its_agent_for_the_machine_not_the_profile(hermes, tmp_home, monkeypatch):
+    binary = tmp_home / ".local" / "bin" / "ollama"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("")
+    ran, answer = [], SimpleNamespace(returncode=0, stderr="")
+    monkeypatch.setattr(alm.subprocess, "run", lambda argv, **kw: ran.append(argv) or answer)
+    monkeypatch.setattr(alm.os, "getuid", lambda: 501, raising=False)
+    job = Job(hermes)
+    out = alm.start_ollama({}, job)
+    assert out == {"plist": str(programs.ollama_agent())}
+    agent = plistlib.loads(programs.ollama_agent().read_bytes())
+    assert agent["Label"] == programs.OLLAMA_AGENT and agent["ProgramArguments"] == [str(binary), "serve"]
+    assert agent["RunAtLoad"] is True and agent["KeepAlive"] == {"SuccessfulExit": False}
+    assert ran == [["launchctl", "bootout", f"gui/501/{programs.OLLAMA_AGENT}"],  # an older one
+                   ["launchctl", "bootstrap", "gui/501", out["plist"]]]
+    assert job.lines == ["Ollama runs, and starts again at every login."]
+    assert str(hermes) not in state.load_state().profiles  # no profile's uninstall deletes what another one uses
+    answer.returncode, answer.stderr = 5, "Bootstrap failed: 5: Input/output error"
+    with pytest.raises(JobError, match="launchctl could not start Ollama: Bootstrap failed"):
+        alm.start_ollama({}, Job(hermes))
 
 
 # --- canary.run on one model, local ones too [7]
@@ -277,7 +322,8 @@ def api(tmp_home, monkeypatch):
 def test_routes_answer_from_the_boards_and_check_the_model_name(api, monkeypatch):
     lmod = api.api.localmodels
     monkeypatch.setattr(lmod, "local_board", lambda cfg, config: {"runtimes": [], "models": [], "problems": []})
-    monkeypatch.setattr(lmod, "cloud_board", lambda cfg, key, everything, get: {"available": True, "all": everything})
+    monkeypatch.setattr(lmod, "cloud_board",
+                        lambda cfg, key, everything, get, root: {"available": True, "all": everything})
     monkeypatch.setattr(lmod, "machine", lambda home: {"platform": "linux", "home": str(home)})
     monkeypatch.setattr(lmod, "download_advice", lambda home, model, root, window: {"model": model, "window": window})
     assert api.client.get("/api/local-models").json() == {"runtimes": [], "models": [], "problems": []}

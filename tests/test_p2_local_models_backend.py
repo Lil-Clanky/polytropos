@@ -410,6 +410,16 @@ def test_delete_tells_a_missing_model():
     assert lm.delete("http://127.0.0.1:11434", "nope", open_=missing) is False
     assert lm.delete("http://127.0.0.1:11434", "qwen3:8b", open_=lambda request, timeout: Streamed(b"")) is True
 
+    def failing(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 500, "boom", {}, None)
+    with pytest.raises(RuntimeError, match="HTTP 500"):
+        lm.delete("http://127.0.0.1:11434", "qwen3:8b", open_=failing)
+
+    def refused(request, timeout):
+        raise ConnectionRefusedError
+    with pytest.raises(RuntimeError, match="Ollama does not answer: ConnectionRefusedError"):
+        lm.delete("http://127.0.0.1:11434", "qwen3:8b", open_=refused)
+
 
 def test_machine_reports_ram_the_guard_hermes_and_the_last_sleep_check(tmp_home):
     home = tmp_home / ".hermes"
@@ -541,3 +551,11 @@ def test_linux_sleep_check(tmp_path):
     assert logind.status == "warn" and logind.fix == sleepcheck.MASK
     assert sleepcheck.check(ctx_for(tmp_path, "linux", {"busctl": 's "ignore"\n'})[0])[0].status == "ok"
     assert sleepcheck.check(ctx_for(tmp_path, "darwin", {})[0]) == []
+
+
+def test_cloud_board_asks_freellmapi_at_the_root_it_is_given():
+    """The dashboard passes the port FreeLLMAPI uses now; the router default keeps the port of its import."""
+    seen = []
+    lm.cloud_board(router(), "k", get=lambda url, key, timeout: (seen.append(url), (None, None))[1], results=dict,
+                   root="http://127.0.0.1:31415")
+    assert seen == ["http://127.0.0.1:31415/v1/models"]

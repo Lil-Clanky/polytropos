@@ -306,6 +306,10 @@ def check_programs(ctx: DoctorContext) -> list[CheckResult]:
     if skipped := rtk_skipped(ctx.platform, ctx.machine):  # [43]
         results.append(CheckResult("info", "rtk has no release for this machine", skipped, id="rtk", part="rtk"))
     for p in programs(ctx.lock, platform=ctx.platform, machine=ctx.machine):
+        outside = False  # an rtk earlier on PATH than Polytropos's copy, which install leaves alone
+        if p.name == "rtk" and (on_path := ctx.which("rtk")):  # the rtk its Hermes plugin runs, as check_rtk finds it
+            outside = Path(on_path) != Path(p.version_cmd[0])
+            p = replace(p, version_cmd=[on_path, "--version"])
         found = installed_version(p, ctx.run)
         if p.name == "graphify" and found and (copy := graphify_skill(ctx.hermes_home, found)):
             results.append(CheckResult(
@@ -326,7 +330,7 @@ def check_programs(ctx: DoctorContext) -> list[CheckResult]:
             what = f"{p.name} runs, but its commit is unknown"
         else:
             what = f"{p.name} {found} differs from pinned {p.version}"
-            if shared.get(p.name, {}).get("installed_by_us") is False:  # an install would replace the user's own
+            if outside or shared.get(p.name, {}).get("installed_by_us") is False:  # install would not change it
                 status, detail, fix = "info", "It was installed outside Polytropos, which leaves it as it is", ""
         results.append(CheckResult(status, what, detail, fix, id=p.name, part=p.name))
     return ([CheckResult("ok", ", ".join(present))] if present else []) + results

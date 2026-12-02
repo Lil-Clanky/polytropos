@@ -1183,3 +1183,23 @@ def test_uninstall_deletes_rtk_exe_on_windows(tmp_home):
     (exe.parent / "rtk.exe.old").write_bytes(b"MZ")  # the copy an update set aside
     cli._remove_program(rtk, cli.Effects(run=FakeRun()))
     assert not list(exe.parent.iterdir())
+
+
+def test_uninstall_stops_the_ollama_agent_once_no_profile_holds_ollama(tmp_home, monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    monkeypatch.setattr(cli.os, "getuid", lambda: 501, raising=False)
+    plist = cli.programs.ollama_agent()
+    plist.parent.mkdir(parents=True)
+    plist.write_text("<plist/>")  # what the tab's Start Ollama wrote
+    work = tmp_home / ".hermes" / "profiles" / "work"
+    state = State()
+    for profile in (tmp_home / ".hermes", work):
+        use_shared(state, "ollama", str(profile), version="0.40.16", installed_by_us=False)
+    save_state(state)
+    run, bootout = FakeRun(), ["launchctl", "bootout", f"gui/501/{cli.programs.OLLAMA_AGENT}"]
+    fx = cli.Effects(run=run, ask=no_questions, freellm=SimpleNamespace(root=tmp_home / "freellmapi"))
+    assert cli.handle(parse("uninstall"), fx) == 0
+    assert plist.is_file() and bootout not in run.commands()  # the work profile still uses Ollama
+    monkeypatch.setenv("HERMES_HOME", str(work))
+    assert cli.handle(parse("uninstall"), fx) == 0
+    assert not plist.exists() and bootout in run.commands()
