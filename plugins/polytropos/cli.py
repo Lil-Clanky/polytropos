@@ -21,6 +21,7 @@ from . import board, doctor, filechanges, ponytail, programs, purge, recall, vau
 from ._shared import canary, guard, paths
 from .freellm import DESKTOP_PORT, PORT, REPO_URL, FreeLLM, Pin, PortBusy, _default_get, secret
 from .services import ServiceManager
+from .settings import shown_url
 from .state import (State, config_changes, load_state, record_config_change, release_shared, save_state, set_mode,
                     use_shared)
 
@@ -105,6 +106,11 @@ def _yes(fx: Effects, question: str, needs: str | None = None) -> bool | None:
 
 def _ask_router_default(fx: Effects, needs: str | None = None) -> bool | None:
     return _yes(fx, "Make the Polytropos router the default model (provider polytropos-router, model auto)?", needs)
+
+
+def _point_to_tab(fx: Effects) -> None:
+    if not fx.yes:  # [133]; --yes is how the tab runs a command, and there the tab is open already
+        print(DASHBOARD_NEXT)
 
 
 def _repo_file(name: str) -> Path | None:
@@ -201,6 +207,7 @@ def _doctor(args, fx: Effects) -> int:
     results = doctor.run_checks(doctor_context(home, lock, fx, _hermes_version(fx)))
     if not as_json:
         print(doctor.format_report(results))
+        _point_to_tab(fx)
     try:  # the dashboard shows the last run
         board.save_doctor(home, [asdict(r) for r in results])
     except OSError as err:
@@ -230,9 +237,11 @@ def _doctor(args, fx: Effects) -> int:
 # --- setup ---
 
 def _setup(args, fx: Effects) -> int:
-    if not doctor.api_key():
-        print("This profile has no FREELLMAPI_API_KEY. Copy the unified API key from FreeLLMAPI's dashboard and store "
-              "it with this command, then run hermes polytropos setup again:")
+    if not doctor.api_key():  # [133]: the dashboard is FreeLLMAPI's root, also in its desktop app (window.ts)
+        where = shown_url(doctor.freellmapi_root(hermes_home()))
+        tray =", or click the tray icon of its desktop app" if sys.platform == "win32" else ""
+        print(f"This profile has no FREELLMAPI_API_KEY. Open FreeLLMAPI's dashboard at {where}{tray}, copy the unified "
+              "API key and store it with this command, then run hermes polytropos setup again:")
         print("  hermes config set FREELLMAPI_API_KEY <key>")
         return 1
     home, state = hermes_home(), load_state()
@@ -256,7 +265,7 @@ def _setup(args, fx: Effects) -> int:
         print("The router's routes were set already, so setup left them and the classifier as they are.")
     if _get(_read_config(home), "model.provider") != "polytropos-router":
         print("To make the Polytropos router the default model, run: hermes polytropos default")
-    print(DASHBOARD_NEXT)
+    _point_to_tab(fx)
     return 0
 
 
@@ -528,7 +537,7 @@ def _install(args, fx: Effects) -> int:
         print("Some parts were not installed. Fix the errors above and run hermes polytropos install again.")
         return 1
     print("Install finished." + (" Next, run hermes polytropos setup." if not only or "freellmapi" in only else ""))
-    print(DASHBOARD_NEXT)
+    _point_to_tab(fx)
     return 0
 
 
@@ -998,6 +1007,7 @@ def _status(args, fx: Effects) -> int:
     from . import slash  # slash imports this module
 
     print(slash.handle(""))
+    _point_to_tab(fx)
     return 0
 
 

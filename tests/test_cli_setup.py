@@ -111,3 +111,19 @@ def test_the_make_default_action_stands_for_hermes_polytropos_default(tmp_home, 
     assert router["actions"] == ["router.make_default"] and "hermes polytropos default" in router["notes"][0]
     (home / "config.yaml").write_text(yaml.safe_dump({"model": {"provider": "polytropos-router"}}))
     assert actions.why_not(a, home) == "The router is the default model already"
+
+
+def test_setup_without_the_key_names_freellmapis_dashboard(tmp_home, monkeypatch, capsys):
+    home_with(tmp_home)
+    monkeypatch.delenv("FREELLMAPI_API_KEY", raising=False)
+    assert cli.handle(parse("setup"), cli.Effects(run=FakeRun(), ask=no_questions)) == 1
+    assert f"FreeLLMAPI's dashboard at http://127.0.0.1:{PORT}, copy" in capsys.readouterr().out  # [133]
+
+
+def test_status_points_to_the_tab_but_not_with_yes(tmp_home, monkeypatch, capsys):
+    from polytropos import slash
+    monkeypatch.setattr(slash, "handle", lambda args: "FreeLLMAPI: healthy on 127.0.0.1:3001")
+    assert cli.handle(parse("status"), cli.Effects(run=FakeRun())) == 0
+    assert capsys.readouterr().out.rstrip().endswith(cli.DASHBOARD_NEXT)  # [133]
+    assert cli.handle(parse("status"), cli.Effects(run=FakeRun(), yes=True)) == 0
+    assert cli.DASHBOARD_NEXT not in capsys.readouterr().out  # the tab runs commands with --yes
