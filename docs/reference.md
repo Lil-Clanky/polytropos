@@ -850,3 +850,30 @@ The job needs the repository setting "Allow GitHub Actions to create and approve
 ### Tests
 
 CI (`.github/workflows/test.yml`) runs on `ubuntu-latest`, `macos-latest` and `windows-latest` with Python 3.11 and 3.13. It installs `openai>=2`, `pytest`, `pyyaml`, `fastapi` and `httpx`, runs `python scripts/sync_shared.py --check` and then `python -m pytest -q -m "not e2e"`. The router tests run against a fake OpenAI-compatible server on loopback, `tests/fake_openai.py`, and the `tmp_home` fixture points `HOME`, `HERMES_HOME` and the XDG folders at a temporary folder. The end-to-end tests in `tests/e2e` are marked `e2e` and run only on your own machine with `POLYTROPOS_E2E=1`. `python scripts/hermes_sandbox.py build-root .sandbox/e2e` builds their root, and `scripts/hermes_sandbox.py` makes the isolated Hermes homes inside it. The README's development section says how to run them.
+
+<!-- p2-onboarding -->
+## Setup and the welcome dialog
+
+The Polytropos tab's **Setup** view is the first-run checklist of the profile the dashboard shows. Each step checks the profile as it is now and offers the one action that completes it. The dashboard runs that action on its own server, as the Overview's fixes run. When the server does not offer the action, or may not run it on this machine, the step shows the command to run in a terminal instead. When an action ends, the checklist checks again.
+
+| Step | Done when | What completes it |
+|---|---|---|
+| FreeLLMAPI runs | FreeLLMAPI answers | Start FreeLLMAPI or install it; by hand `hermes polytropos service start` or `hermes polytropos install --only freellmapi` |
+| Connect FreeLLMAPI | the profile has FreeLLMAPI's key and providers answer | Connect; by hand `hermes config set FREELLMAPI_API_KEY <key>` with the unified key from FreeLLMAPI's dashboard |
+| The router is the default model | `model.provider` is `polytropos-router` | Make it the default; by hand `hermes polytropos default`. Uninstall puts back the model you had |
+| A local model, optional | a route holds a model of a local upstream | Add Ollama, or use the llama.cpp server Hermes runs; by hand `hermes config edit` |
+| Memory, optional | a memory provider is set | Set up memory; by hand `hermes polytropos install --only memory`, then restart the gateway |
+| Token savers, optional | ponytail, rtk and graphify are in place | Their installs, ponytail's level and graphify's code graph |
+| Which providers may see prompts, optional | Kilo, AI Horde and OVH are off | Turn them off, or choose providers in FreeLLMAPI's dashboard |
+| Hermes Desktop, optional | you mark it done | In Hermes Desktop, Capabilities, Plugins, turn on Polytropos; a new half shows after Rescan, Reload desktop plugins or a restart |
+| FreeLLMAPI starts at login, optional, Windows only | FreeLLMAPI starts when you sign in | Start at login, or the switch in the tray icon's Compact Panel |
+| Done | you press Finish setup | |
+
+A step's state is Done, To do, Waits (an earlier step comes first), Skipped, Not checked (the check itself failed; `hermes polytropos doctor` says why) or Not for this machine. Skip marks an optional step as not wanted, and it counts as handled until you undo it. A skipped step that gets done later counts as done. Hermes Desktop keeps its plugin switches to itself, so you mark that step done yourself. The Router step warns when FreeLLMAPI's own Connect Hermes has made one of its models the default model: turns then skip the router, and only the key that Connect Hermes saved helps Polytropos.
+
+ponytail adds about 700 tokens to each turn at every level but off; the router keeps its rules out of requests to local models unless `ponytail_local` is `keep`. ponytail's own benchmark finds no gain on small local models such as llama3.2. The level shown is the one the dashboard's process reads: `PONYTAIL_DEFAULT_MODE`, else `defaultMode` in ponytail's `config.json`, else full. `hermes config set PONYTAIL_DEFAULT_MODE <level>` sets it in the profile's `.env`; restart the gateway after it. graphify maps a codebase from its code alone, without a model and for free; `graphify update` brings an existing map up to date.
+
+Once you press Finish setup, Setup shows a short summary: each step in a line, the steps that need a look now with their fix, and Show the checklist. The Overview shows a Setup card with the next step until then.
+
+The first time a profile opens Hermes's web dashboard, a welcome dialog opens over whichever page it shows. It says in three lines what Polytropos does and offers **Set up**, which opens the checklist, and **Later**. Escape and its close button count as Later. The answer is saved in the profile's `plugin-data/polytropos/onboarding.json` and never in the browser, so the welcome shows once per profile, in any browser; the Setup summary has Show the welcome again. When that file cannot be read, the welcome stays closed. Its animation, paths fanning out from a turn to the models, is off when the system asks for reduced motion.
+<!-- end p2-onboarding -->

@@ -592,3 +592,43 @@ def freellmapi_action(action_id: str, body: dict | None = Body(None)):
     """Run one action of fl.ACTIONS; one with a confirm question needs {"confirm": true}."""
     home = _home()
     return _fl_run(home, lambda: fl.run_action(action_id, home, body or {}))
+
+
+# --- p2-onboarding
+# The Setup view's checklist and the welcome dialog's answer, per profile (docs/dev/onboarding.md).
+from fastapi.responses import JSONResponse  # noqa: E402
+
+onboarding = importlib.import_module(_pkg.__name__ + ".onboarding")
+
+
+def _onb_error(message: str, status_code: int) -> JSONResponse:
+    return JSONResponse({"error": message, "detail": message}, status_code=status_code)
+
+
+@router.get("/onboarding")
+def get_onboarding():
+    """The welcome's answer and the step marks: {"state": "new" | "seen" | "skipped" | "done", "marks", "updated"}."""
+    return onboarding.load(_home())
+
+
+@router.put("/onboarding")
+def put_onboarding(body: Any = Body(None)):
+    """{"state": ...}, {"marks": {step: "skipped" | "done" | null}} or both; answers with the saved whole."""
+    try:
+        return onboarding.save(_home(), body)
+    except onboarding.BadChange as error:
+        return _onb_error(str(error), 400)
+    except OSError as error:
+        return _onb_error(f"Polytropos could not save the setup state: {type(error).__name__}", 500)
+
+
+@router.get("/onboarding/checklist")
+def get_onboarding_checklist():
+    """Every step's live state, from /status and the parts list, with the saved answer and marks."""
+    home = _home()
+    try:
+        current = status()
+    except Exception:  # the steps that need the status say they could not check it
+        current = {}
+    return onboarding.checklist(home, current)
+# --- end p2-onboarding

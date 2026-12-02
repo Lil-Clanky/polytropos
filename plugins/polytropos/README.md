@@ -23,6 +23,10 @@ Run `hermes dashboard` and open the Polytropos tab, at http://127.0.0.1:9119/pol
 
 On Windows `install` builds no FreeLLMAPI. Install FreeLLMAPI's desktop app from the [Microsoft Store](https://apps.microsoft.com/detail/9PBN6G8K2B7F) or its [releases](https://github.com/tashfeenahmed/freellmapi/releases) and open it. It serves the API on `127.0.0.1:31415`, and a click on its tray icon opens the dashboard, whose Keys page shows the unified API key. A FreeLLMAPI that you run yourself, for example from its source with `npm run dev`, serves it on `127.0.0.1:3001`, where Polytropos looks when the desktop app is not installed.
 
+<!-- p2-onboarding -->
+On a new profile, start with the tab's **Setup** view. It checks each step of the install as the profile is now, and offers the button or the command that completes it. The first time a profile opens the dashboard, a welcome dialog points there.
+<!-- end p2-onboarding -->
+
 ## Requirements
 
 - Hermes Agent v0.23.2 or newer. Polytropos is tested on v0.23.2 and v0.23.3.

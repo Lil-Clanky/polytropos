@@ -158,6 +158,10 @@ Hermes's web dashboard, `hermes dashboard`, gets a tab **Polytropos** for the pr
 - **Memory.** Holographic's facts, which you can search and forget, how full `MEMORY.md` and `USER.md` are, and the notes folder, which you can index again.
 - **Settings.** The router's routes, which you can reorder, the default route, the classifier, channel hints, the steps, the routing log and the windows of the upstreams; whether stored memories go to cloud models; the memory guard and the sleep hold; and Polymetis's settings. A change applies from the next turn. Where an upstream is and which key it uses stay in `config.yaml`, so that no save from the browser can send a key elsewhere.
 
+<!-- p2-onboarding -->
+The tab's **Setup** view is the first-run checklist: FreeLLMAPI, its key, the router as the default model, a local model, memory, the token savers, which providers may see prompts, Hermes Desktop and, on Windows, FreeLLMAPI at login. Each step shows its state now and the one action that completes it, or the command when the dashboard cannot run it, and checks again when the action ends. Optional steps can be skipped, and a finished setup becomes a short summary. The first time a profile opens the dashboard, a welcome dialog says what Polytropos does and offers Set up, which opens the checklist, or Later. It shows once per profile, because the answer is saved in the profile and not in the browser. See [Setup and the welcome dialog](docs/reference.md#setup-and-the-welcome-dialog).
+<!-- end p2-onboarding -->
+
 Hermes's Analytics page gets a card with the split between local and cloud, which Hermes itself cannot show because every turn runs on the model `auto`. The Skills page gets a card on Polymetis, and the header a status dot. The tab reads files and asks the services on this machine, and FreeLLMAPI's key stays in the dashboard's server. See [Dashboard](docs/reference.md#dashboard).
 
 ## Memory
