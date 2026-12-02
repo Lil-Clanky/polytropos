@@ -1,6 +1,7 @@
-/* p2-achievements on Hermes's own pages: the Polytropos section on its Achievements page, and the moment of an unlock.
-   The moment's keyframes are here rather than in 99-motion.css, so this package touches no shared file; 99-motion.css
-   still turns them off, since the moment is a .poly element. Without its animation the moment stays invisible. */
+/* p2-achievements on Hermes's own pages: the Polytropos section on its Achievements page (pre-main), and the moment of
+   an unlock (overlay). The moment's keyframes are here rather than in 99-motion.css, so this package touches no shared
+   file; 99-motion.css still turns them off, since the moment is a .poly element. Without its animation the moment
+   stays invisible, and the script leaves it out under reduced motion anyway. */
 
 .poly-ach-section { display: flex; flex-direction: column; gap: 12px; }
 .poly-ach-section-head {

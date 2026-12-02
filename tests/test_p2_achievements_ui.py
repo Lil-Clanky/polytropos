@@ -1,7 +1,7 @@
 """P2-achievements, the pages: the answers of GET /achievements that the dashboard's smoke test renders
-(tests/smoke/achievements.js) have the server's shape, the manifest offers the pre-main slot, and the Desktop half says
-new unlocks once (tests/data/desktop/p2_achievements.mjs, with the stand-ins for React and the SDK). The parts that
-need node skip without it."""
+(tests/smoke/achievements.js) have the server's shape, the manifest offers the pre-main and overlay slots, and the
+Desktop half says new unlocks once (tests/data/desktop/p2_achievements.mjs, with the stand-ins for React and the SDK).
+The parts that need node skip without it."""
 
 import datetime as dt
 import json
@@ -41,7 +41,8 @@ def _server_answer(tmp_path: Path) -> dict:
     """GET /achievements of a profile with two days of routing, a local chat in the log and rtk's ledger, after a look
     that took in the past, with every unlock still news."""
     home, state = tmp_path / "home", tmp_path / "state"
-    home.mkdir()
+    (home / "plugins" / "polytropos-router").mkdir(parents=True)
+    (home / "plugins" / "polytropos-router" / "plugin.yaml").write_text("name: polytropos-router\n")
     now = dt.datetime(2026, 12, 2, 18, 0).timestamp()
     days = {}
     for back, local in ((2, 3), (1, 120)):
@@ -57,11 +58,12 @@ def _server_answer(tmp_path: Path) -> dict:
     (state / "router-traces.jsonl").write_text(json.dumps(
         {"time": now - 3600, "profile": str(home), "session": "s1", "slot": "ollama/qwen3:8b", "local": True}) + "\n")
     rtk = lambda home: {"saved": 25_000, "scope": "machine", "problem": None}  # noqa: E731
-    ach.view(home, state=state, now=now, gain=rtk)
+    graphs = lambda home: {"fresh": ["0123456789ab"], "problem": None}  # noqa: E731
+    ach.view(home, state=state, now=now, gain=rtk, graphs=graphs)
     record = json.loads(ach.path(home).read_text())
     record["seen"] = 0
     ach.path(home).write_text(json.dumps(record))
-    return ach.view(home, state=state, now=now, gain=rtk)
+    return ach.view(home, state=state, now=now, gain=rtk, graphs=graphs)
 
 
 @needs_node
@@ -78,11 +80,12 @@ def test_the_smoke_answers_have_the_servers_shape(tmp_path):
     assert set(empty) == set(server) and empty["news"] == [] and empty["recording"] is False
 
 
-def test_the_manifest_offers_the_pre_main_slot():
+def test_the_manifest_offers_the_pre_main_and_overlay_slots():
     manifest = json.loads((DASHBOARD / "manifest.json").read_text(encoding="utf-8"))
-    assert "pre-main" in manifest["slots"]
+    assert {"pre-main", "overlay"} <= set(manifest["slots"])
     bundle = (DASHBOARD / "dist" / "index.js").read_text(encoding="utf-8")
-    assert 'POLY.slots.push({ slot: "pre-main", Component: AchPreMain });' in bundle
+    assert ('POLY.slots.push({ slot: "pre-main", Component: AchPageSection }, '
+            '{ slot: "overlay", Component: AchMoment });') in bundle
     assert 'POLY.views.push({ id: "achievements", label: "Achievements", order: 85, Component: AchView });' in bundle
 
 

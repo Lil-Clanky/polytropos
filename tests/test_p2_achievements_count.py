@@ -1,9 +1,13 @@
-"""P2-achievements (docs/dev/achievements.md): badges, levels and unlocks counted only from the tally, the traces and
-rtk's ledger, kept with their time, and the news that the dashboard and the Desktop announce once."""
+"""P2-achievements (docs/dev/achievements.md): badges, levels and unlocks counted only from the tally, the traces,
+rtk's ledger and the graphify graphs, kept with their time and never going back, and the news that the dashboard and
+the Desktop announce once."""
 
 import datetime as dt
 import json
+import shutil
 import subprocess
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -45,15 +49,23 @@ def no_rtk(home):
     return {"saved": None, "scope": None, "problem": "rtk is not installed."}
 
 
+NO_GRAPHS = "This Polytropos cannot read graphify's graphs yet."
+
+
+def no_graphs(home):
+    return {"fresh": None, "problem": NO_GRAPHS}
+
+
 @pytest.fixture
 def profile(tmp_path):
     home = tmp_path / "home"
-    home.mkdir()
+    (home / "plugins" / "polytropos-router").mkdir(parents=True)  # the router, installed in this profile
+    (home / "plugins" / "polytropos-router" / "plugin.yaml").write_text("name: polytropos-router\n")
     return home, tmp_path / "state"
 
 
-def look(home: Path, state: Path, now: float = NOW, gain=no_rtk) -> dict:
-    return ach.view(home, state=state, now=now, gain=gain)
+def look(home: Path, state: Path, now: float = NOW, gain=no_rtk, graphs=no_graphs) -> dict:
+    return ach.view(home, state=state, now=now, gain=gain, graphs=graphs)
 
 
 def badge(view: dict, badge_id: str) -> dict:
@@ -76,9 +88,10 @@ DAY1 = {"requests": 2, "local": 2, "tokens": tokens(3000, 500),
 
 def test_the_catalog_has_hermes_tiers_and_its_four_model_badges():
     assert ach.TIERS == ("Copper", "Silver", "Gold", "Diamond", "Olympian")
-    assert len({b.id for b in ach.CATALOG}) == len(ach.CATALOG) == 15
+    assert len({b.id for b in ach.CATALOG}) == len(ach.CATALOG) == 17
     for b in ach.CATALOG:
-        assert list(b.tiers) == sorted(set(b.tiers)) and len(b.tiers) == 5 and b.source in ("tally", "trace", "rtk")
+        assert list(b.tiers) == sorted(set(b.tiers)) and len(b.tiers) == 5
+        assert b.source in ("tally", "trace", "rtk", "graphify")
     hermes = {b.id: (b.name, b.category, b.tiers) for b in ach.CATALOG[:4]}
     assert hermes == {  # as plugins/hermes-achievements has them
         "open_weights_pilgrim": ("Open Weights Pilgrim", "Model Lore", (1, 3, 10, 30, 100)),
@@ -94,19 +107,24 @@ def test_levels_come_with_xp_and_have_a_rank():
     assert ach.level_of(49)["level"] == 1 and ach.level_of(50)["level"] == 2
     assert ach.level_of(200)["pct"] == (200 - 50) * 100 // (283 - 50)
     assert ach.rank(20) == ach.rank(31) == "Polytropos"
+    held = ach.level_of(10, at_least=3)  # a level once reached stays, also when the XP behind it is lost
+    assert (held["level"], held["rank"], held["pct"], held["to_next"]) == (3, "Lookout", 0, ach.xp_for(4) - 10)
 
 
 def test_a_profile_without_records_has_every_badge_locked(profile):
     home, state = profile
     view = look(home, state)
     assert view["level"]["level"] == 1 and view["level"]["xp"] == 0 and view["level"]["rules"][0]["xp"] == 3
-    assert (view["unlocked"], view["total"], view["recent"], view["news"], view["since"]) == (0, 75, [], [], None)
+    assert (view["unlocked"], view["total"], view["recent"], view["news"], view["since"]) == (0, 85, [], [], None)
     assert view["recording"] is True and view["router"] is True
+    assert view["activity"] == {"days": 84, "active": 0, "streak": 0, "longest": 0}
     quota = badge(view, "quota_saver")
     assert (quota["value"], quota["tier"], quota["next_tier"], quota["next_threshold"], quota["pct"]) == \
         (0, None, "Copper", 1, 0)
     assert badge(view, "output_trimmer")["note"] == "rtk is not installed." and not badge(view, "output_trimmer")[
         "available"]
+    maker = badge(view, "mapmaker")
+    assert (maker["value"], maker["available"], maker["note"]) == (0, False, NO_GRAPHS)
     assert json.loads(ach.path(home).read_text())["seen"] == 0
 
 
@@ -123,7 +141,8 @@ def test_the_tally_unlocks_tiers_on_the_day_they_were_crossed(profile):
     assert values == {"open_weights_pilgrim": 0, "five_model_flight": 3, "multi_model_mage": 3,
                       "provider_polyglot": 3, "quota_saver": 4, "home_grown": 10_500, "unbroken_hearth": 4,
                       "home_majority": 2, "free_lunch": 0, "many_ways": 1, "fallback_survivor": 0, "long_voyage": 2,
-                      "privacy_keeper": 1, "lean_ponytail": 4, "output_trimmer": None}
+                      "steady_course": 2, "privacy_keeper": 1, "lean_ponytail": 4, "output_trimmer": None,
+                      "mapmaker": 0}
     assert view["level"]["xp"] == 3 * 4 + 1 * 1 + 1 * 1
     assert view["unlocked"] == 9 and view["since"] == stamp(D0, 9)
     polyglot = badge(view, "provider_polyglot")
@@ -144,14 +163,14 @@ def test_new_unlocks_are_news_until_a_page_has_shown_them(profile):
     last = stamp(TODAY, 16)
     assert [(u["n"], u["kind"], u.get("name") or u.get("rank"), u.get("tier"), u["at"]) for u in view["news"]] == [
         (10, "badge", "Quota Saver", "Silver", last), (11, "badge", "Unbroken Hearth", "Copper", last),
-        (12, "badge", "Unbroken Hearth", "Silver", last), (13, "level", "Oarsman", None, last),
-        (14, "level", "Lookout", None, last)]
+        (12, "badge", "Unbroken Hearth", "Silver", last), (13, "badge", "Steady Course", "Copper", last),
+        (14, "level", "Oarsman", None, last), (15, "level", "Lookout", None, last)]
     assert view["news"][0]["icon"] == "cpu" and view["level"]["level"] == 3
     assert look(home, state)["news"] == view["news"], "news stay until a page says it showed them"
     assert ach.mark_seen(home, 12) == 12
-    assert [u["n"] for u in look(home, state)["news"]] == [13, 14]
-    assert ach.mark_seen(home, 99) == 14, "never past the newest"
-    assert ach.mark_seen(home, 3) == 14, "never back"
+    assert [u["n"] for u in look(home, state)["news"]] == [13, 14, 15]
+    assert ach.mark_seen(home, 99) == 15, "never past the newest"
+    assert ach.mark_seen(home, 3) == 15, "never back"
     assert look(home, state)["news"] == []
 
 
@@ -183,8 +202,14 @@ def test_trace_lines_count_chats_free_tokens_and_rescues_once(profile):
         {"time": t0 + 6, "profile": p, "session": "s3", "slot": "freellmapi/auto", "local": False, "tokens_est": 9e4},
         {"time": t0 + 7, "profile": p, "session": "s3", "ended": "failed", "fell_back_from": ["freellmapi/auto"]},
         {"time": t0 + 8, "profile": p, "slot": "freellmapi/auto", "local": False, "hops_total": 2, "ended": "cut"},
-        {"time": t0 + 9, "profile": p, "slot": "freellmapi/auto", "local": False, "hops": [{"model": "x"}]},
-        {"time": t0 + 10, "profile": p, "session": "s5", "slot": "ollama/qwen3:8b-cloud", "local": False}]
+        {"time": t0 + 9, "profile": p, "slot": "freellmapi/auto", "local": False, "served_by": "groq/llama-3.3-70b",
+         "hops": [{"model": "gemini/gemini-2.5-flash", "key": 1, "why": "429"}]},  # FreeLLMAPI went on to another model
+        {"time": t0 + 10, "profile": p, "session": "s5", "slot": "ollama/qwen3:8b-cloud", "local": False},
+        # not rescues: the router kept a broken first answer, a key of the same model failed, a bare hop count
+        {"time": t0 + 11, "profile": p, "slot": "freellmapi/auto", "local": False, "fell_back_from": ["freellmapi/auto"]},
+        {"time": t0 + 12, "profile": p, "slot": "freellmapi/auto", "local": False, "served_by": "groq/llama-3.3-70b",
+         "hops": [{"model": "Groq/Llama-3.3-70B", "key": 0, "why": "429"}]},
+        {"time": t0 + 13, "profile": p, "slot": "freellmapi/auto", "local": False, "hops_total": 3}]
     write_traces(state, lines)
     view = look(home, state)
     assert [badge(view, i)["value"] for i in ("open_weights_pilgrim", "free_lunch", "fallback_survivor")] == \
@@ -227,9 +252,120 @@ def test_home_majority_wants_days_in_a_row_and_keeps_its_best(profile):
     write_tally(state, str(home), dict([day(5, 1, 0), day(4, 2, 2), day(2, 1, 0), day(1, 0, 1), day(0, 3, 1)]))
     view = look(home, state)
     assert badge(view, "home_majority")["value"] == 2
-    assert unlocks(view)[-1] == ("home_majority", "Copper", stamp(TODAY - dt.timedelta(days=4), 10))
+    assert ("home_majority", "Copper", stamp(TODAY - dt.timedelta(days=4), 10)) in unlocks(view)
     write_tally(state, str(home), dict([day(0, 3, 1)]))
     assert badge(look(home, state), "home_majority")["value"] == 2, "the best run outlives the tally's days"
+
+
+def test_steady_course_and_the_streak_count_days_in_a_row(profile):
+    home, state = profile
+
+    def day(offset, local=1):
+        when = TODAY - dt.timedelta(days=offset)
+        return when.isoformat(), {"requests": local, "local": local, "first": stamp(when, 9), "last": stamp(when, 10)}
+    write_tally(state, str(home), dict([day(6), day(5), day(4), day(2), day(1), day(0, 0)]))
+    view = look(home, state)
+    steady = badge(view, "steady_course")
+    assert (steady["value"], steady["tier"]) == (3, "Copper")
+    assert ("steady_course", "Copper", stamp(TODAY - dt.timedelta(days=4), 10)) in unlocks(view)
+    assert view["activity"] == {"days": 84, "active": 5, "streak": 2, "longest": 3}, "a quiet today ends nothing yet"
+    write_tally(state, str(home), dict([day(1), day(0)]))
+    assert look(home, state)["activity"] == {"days": 84, "active": 2, "streak": 2, "longest": 3}
+
+
+def test_final_days_go_into_the_carry_after_the_look_that_kept_their_unlocks(profile):
+    home, state = profile
+    write_tally(state, str(home), {D0.isoformat(): DAY0, D1.isoformat(): DAY1})
+    first = look(home, state)
+    carry = json.loads(ach.path(home).read_text())["carry"]
+    assert carry["until"] == D0.isoformat() and carry["day"]["local"] == 2, "a day two days old is final"
+    assert ("quota_saver", "Copper", stamp(D0, 17)) in unlocks(first), "kept with the time it was crossed"
+    write_tally(state, str(home), {})  # a new machine without the state folder: the tally is gone
+    view = look(home, state)
+    assert [badge(view, i)["value"] for i in ("quota_saver", "home_grown", "provider_polyglot")] == [4, 10_500, 3]
+    assert view["level"] == first["level"] and view["unlocked"] == first["unlocked"] and view["news"] == []
+    write_tally(state, str(home), {TODAY.isoformat(): {"requests": 3, "local": 3, "first": stamp(TODAY, 8),
+                                                       "last": stamp(TODAY, 9)}})
+    assert badge(look(home, state), "quota_saver")["value"] == 5, "the carry and the new days, nothing counted twice"
+
+
+def test_a_level_and_a_badge_never_show_less_than_they_reached(profile):
+    home, state = profile
+    write_tally(state, str(home), {D0.isoformat(): DAY0, D1.isoformat(): DAY1})
+    look(home, state)
+    record = json.loads(ach.path(home).read_text())
+    record["unlocks"].append({"n": record["n"] + 1, "kind": "level", "level": 3, "at": None})
+    record["n"] += 1
+    del record["high"]
+    ach.path(home).write_text(json.dumps(record))
+    view = look(home, state)
+    assert (view["level"]["level"], view["level"]["rank"], view["level"]["pct"]) == (3, "Lookout", 0)
+    look(home, state, gain=lambda h: {"saved": 150_000, "scope": "machine", "problem": None})
+    trimmer = badge(look(home, state, gain=lambda h: {"saved": 50, "scope": "profile", "problem": None}), "output_trimmer")
+    assert (trimmer["value"], trimmer["tier"], trimmer["next_threshold"], trimmer["pct"]) == \
+        (100_000, "Silver", 1_000_000, 0), "a new ledger starts low; the card shows what the tier proved"
+    grown = badge(look(home, state, gain=lambda h: {"saved": 200_000, "scope": "profile", "problem": None}),
+                  "output_trimmer")
+    assert grown["value"] == 200_000
+
+
+def test_broken_days_and_times_are_skipped_not_a_failed_page(profile):
+    home, state = profile
+    write_tally(state, str(home), {"2026-13-45": DAY0, "2026-02-30": DAY0, "someday": DAY0, D1.isoformat(): DAY1})
+    p, t0 = str(home), NOW - 3600
+    write_traces(state, [{"time": when, "profile": p, "session": f"s{i}", "slot": "ollama/a", "local": True}
+                         for i, when in enumerate((float("inf"), float("nan"), 1e20, NOW + 2 * 86400, -5.0, t0))])
+    view = look(home, state)
+    assert badge(view, "quota_saver")["value"] == 2 and badge(view, "open_weights_pilgrim")["value"] == 1
+    assert json.loads(ach.path(home).read_text())["trace"]["through"] == t0
+    record = json.loads(ach.path(home).read_text())
+    record["trace"]["through"] = 1e20  # a hand-edited mark from the future
+    ach.path(home).write_text(json.dumps(record))
+    look(home, state)
+    assert json.loads(ach.path(home).read_text())["trace"]["through"] <= NOW + 86400, "it cannot stop counting"
+
+
+def test_the_router_counts_only_in_a_profile_that_has_it(profile, monkeypatch):
+    home, state = profile
+    shutil.rmtree(home / "plugins")
+    monkeypatch.setattr(ach.board, "router_config", lambda h: object())  # another profile's router in this process
+    write_tally(state, str(home), {D0.isoformat(): DAY0})
+    view = look(home, state)
+    assert (view["router"], view["recording"]) == (False, False)
+    quota = badge(view, "quota_saver")
+    assert not quota["available"] and quota["tier"] == "Copper"
+    assert quota["note"] == "The Polytropos router is not installed in this profile, so nothing new counts."
+    assert badge(view, "output_trimmer")["note"] == "rtk is not installed.", "a source of its own says its own"
+
+
+def test_mapmaker_counts_each_project_seen_with_a_fresh_graph_once(profile):
+    home, state = profile
+    two = lambda h: {"fresh": ["0123456789ab", "ba9876543210"], "problem": None}  # noqa: E731
+    maker = badge(look(home, state, graphs=two), "mapmaker")
+    assert (maker["value"], maker["tier"], maker["available"], maker["note"]) == (2, "Silver", True, None)
+    assert [t["at"] for t in maker["tiers"][:2]] == [iso(NOW)] * 2
+    stale = badge(look(home, state, graphs=lambda h: {"fresh": [], "problem": None}), "mapmaker")
+    assert stale["value"] == 2, "a graph that falls behind keeps what it counted"
+    gone = badge(look(home, state), "mapmaker")
+    assert (gone["value"], gone["tier"], gone["available"], gone["note"]) == (2, "Silver", False, NO_GRAPHS)
+    assert badge(look(home, state, graphs=two), "mapmaker")["value"] == 2, "a project counts once"
+
+
+def test_graph_scan_takes_the_token_savers_scan(tmp_path, monkeypatch):
+    panel = types.ModuleType("polytropos.graphify_panel")
+    panel.panel = lambda home: {"projects": [
+        {"id": "0123456789ab", "graph": {"fresh": True}}, {"id": "ba9876543210", "graph": {"fresh": False}},
+        {"id": "cccccccccccc", "graph": None}, {"id": "../etc", "graph": {"fresh": True}},
+        {"id": "dddddddddddd", "graph": {"fresh": None}}, "not a project"]}
+    monkeypatch.setitem(sys.modules, "polytropos.graphify_panel", panel)
+    assert ach.graph_scan(tmp_path) == {"fresh": ["0123456789ab"], "problem": None}
+
+    def broken(home):
+        raise RuntimeError("git is gone")
+    panel.panel = broken
+    assert ach.graph_scan(tmp_path) == {"fresh": None, "problem": "The projects' graphs could not be read."}
+    monkeypatch.setitem(sys.modules, "polytropos.graphify_panel", None)  # a Polytropos without the panel
+    assert ach.graph_scan(tmp_path) == {"fresh": None, "problem": NO_GRAPHS}
 
 
 def test_with_traces_off_nothing_new_counts_and_what_was_unlocked_stays(profile):
@@ -280,13 +416,14 @@ def _ran(stdout: str, code: int = 0):
     calls = []
 
     def run(cmd, **kwargs):
-        calls.append((cmd, kwargs["env"]))
+        calls.append((cmd, kwargs["env"], kwargs))
         return subprocess.CompletedProcess(cmd, code, stdout=stdout, stderr="")
     return run, calls
 
 
 def test_rtk_gain_reads_the_profiles_own_ledger_else_the_machines(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
+    monkeypatch.delenv("RTK_DB_PATH", raising=False)
     home = tmp_path / "home"
     home.mkdir()
     out = json.dumps({"summary": {"total_commands": 4, "total_saved": 123_456, "avg_savings_pct": 80.0}})
@@ -295,9 +432,15 @@ def test_rtk_gain_reads_the_profiles_own_ledger_else_the_machines(tmp_path, monk
                                                                     "problem": None}
     assert calls[0][0] == ["/bin/rtk", "gain", "--format", "json"] and "RTK_DB_PATH" not in calls[0][1]
     assert "OPENAI_API_KEY" not in calls[0][1], "a downloaded tool gets no provider keys"
+    assert calls[0][1]["RTK_TELEMETRY_DISABLED"] == "1", "reading the ledger sends nothing anywhere"
+    assert calls[0][2]["stdin"] is subprocess.DEVNULL, "no console to wait on"
+    assert calls[0][2]["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0), "no window on Windows"
+    monkeypatch.setenv("RTK_DB_PATH", "/m/rtk.db")
+    assert ach.rtk_gain(home, run=run, exe=lambda: "/bin/rtk")["scope"] == "machine"
+    assert calls[1][1]["RTK_DB_PATH"] == "/m/rtk.db", "the machine's own ledger, where the machine keeps it"
     (home / ".env").write_text('OPENAI_API_KEY=x\nexport RTK_DB_PATH="/p/rtk.db"\n')
     assert ach.rtk_gain(home, run=run, exe=lambda: "/bin/rtk")["scope"] == "profile"
-    assert calls[1][1]["RTK_DB_PATH"] == "/p/rtk.db"
+    assert calls[2][1]["RTK_DB_PATH"] == "/p/rtk.db"
     assert ach.rtk_gain(home, run=_ran("no json here")[0], exe=lambda: "/bin/rtk")["problem"] == \
         "rtk's ledger could not be read."
     assert ach.rtk_gain(home, run=_ran(out, code=1)[0], exe=lambda: "/bin/rtk")["saved"] is None
@@ -334,6 +477,7 @@ def api(tmp_home, monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     monkeypatch.setattr(module.achievements, "_gain", no_rtk)
+    monkeypatch.setattr(module.achievements, "_graphs", no_graphs)
     app = fastapi.FastAPI()
     app.include_router(module.router, prefix="/api/plugins/polytropos")
     return TestClient(app), home, module

@@ -1,6 +1,7 @@
-// --- p2-achievements: the Achievements view. The level and its XP, the badges by category in Hermes's five tiers, and
-// the recent unlocks, all from GET /achievements (docs/dev/achievements.md). The moment of an unlock and the section
-// on Hermes's own Achievements page are in 76-slot-achievements.js. Every top-level name here starts with Ach.
+// --- p2-achievements: the Achievements view. The level and its XP, the days with requests, the badges by category in
+// Hermes's five tiers, and the recent unlocks, all from GET /achievements (docs/dev/achievements.md). A badge's share
+// card is in 67-ach-share.js; the moment of an unlock and the section on Hermes's own Achievements page are in
+// 76-slot-achievements.js. Every top-level name here starts with Ach.
 
 const AchPollMs = 60000;  // the server counts again at most every 20 s; news can wait a minute
 
@@ -21,6 +22,8 @@ const AchIcons = {
   shield: ICONS.shield,
   feather: "M12.67 19a2 2 0 0 0 1.416-.588l6.154-6.172a6 6 0 0 0-8.49-8.49L5.586 9.914A2 2 0 0 0 5 11.328V18a1 1 0 0 0 1 1zM16 8 2 22M17.5 15H9",
   zap: "M13 2 3 14h9l-1 8 10-12h-9l1-8z",
+  anchor: "M12 22V8M5 12H2a10 10 0 0 0 20 0h-3M15 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+  map: "M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0zM15 5.764v15M9 3.236v15",
   trophy: "M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22M18 2H6v7a6 6 0 0 0 12 0V2Z",
 };
 
@@ -74,7 +77,8 @@ function AchLadder(props) {
 }
 
 /** One badge as a card in the style of Hermes's own: its icon in its tier's colour, the tier it reached (or, while
-    locked, the one it aims at), what counts, and the way to the next tier. `heading` is its name's element. */
+    locked, the one it aims at), what counts, and the way to the next tier. `heading` is its name's element; with
+    `onShare(id, button)` an unlocked badge offers its share card. */
 function AchBadge(props) {
   const a = props.a, got = a.tier, top = !!got && !a.next_tier;
   const value = typeof a.value === "number" ? a.value : null;
@@ -103,7 +107,9 @@ function AchBadge(props) {
       h(Bar, { value: a.pct, className: "poly-ach-track", label: said }),
       h("span", { className: "poly-ach-progress-text", "aria-hidden": "true" }, shown)),
     h("p", { className: "poly-ach-next" }, top ? "All five tiers unlocked."
-      : "Next: " + a.next_tier + " at " + AchHow(a.next_threshold, a.one, a.unit) + "."));
+      : "Next: " + a.next_tier + " at " + AchHow(a.next_threshold, a.one, a.unit) + "."),
+    got && props.onShare ? h(Button, { variant: "ghost", className: "poly-ach-share-open", "aria-label": "Share " + a.name + ", " + got,
+      onClick: function (e) { props.onShare(a.id, e.currentTarget); } }, "Share") : null);
 }
 
 /** Hermes's five tiers, lowest first, in their colours. */
@@ -113,9 +119,10 @@ function AchTierLegend(props) {
   }));
 }
 
-/** The level: its rank, the XP bar to the next level, the totals, and how XP is earned. */
+/** The level: its rank, the XP bar to the next level, the totals, the days with requests as ponytail's board counts
+    them (the streak up to today, which a quiet today does not end yet), and how XP is earned. */
 function AchLevel(props) {
-  const d = props.data, lv = d.level || {};
+  const d = props.data, lv = d.level || {}, act = d.activity || {};
   return h(Card, { title: "Level", className: "poly-ach-level-card" },
     h("div", { className: "poly-ach-level" },
       h("span", { className: "poly-ach-level-mark", "aria-hidden": "true" }, AchNum(lv.level)),
@@ -128,7 +135,9 @@ function AchLevel(props) {
     h("div", { className: "poly-stats poly-ach-stats" },
       h(Stat, { value: AchNum(d.unlocked) + " of " + AchNum(d.total), label: "badge tiers unlocked" }),
       h(Stat, { value: AchBest(d) || "none yet", label: "highest tier" }),
-      h(Stat, { value: d.since ? AchDay(d.since) : "no request yet", label: "counting since" })),
+      h(Stat, { value: AchHow(act.streak, "day", "days"), label: "streak, longest " + AchHow(act.longest, "day", "days") }),
+      h(Stat, { value: AchNum(act.active), label: "active days of the last " + AchNum(act.days) })),
+    h("p", { className: "poly-muted poly-ach-since" }, d.since ? "Counting since " + AchDay(d.since) + "." : "Counting since the first request: none yet."),
     h(AchTierLegend, { tiers: d.tiers }),
     h("details", { className: "poly-ach-rules" },
       h("summary", null, "How XP is earned"),
@@ -166,11 +175,13 @@ function AchCategory(props) {
   const got = items.reduce(function (n, a) { return n + (a.tiers || []).filter(function (t) { return t.unlocked; }).length; }, 0);
   return h(Card, { title: props.name, label: props.name + " badges",
     extra: h("span", { className: "poly-muted" }, AchNum(got) + " of " + AchNum(items.length * 5) + " tiers") },
-    h("ul", { className: "poly-ach-grid" }, items.map(function (a) { return h(AchBadge, { key: a.id, a: a }); })));
+    h("ul", { className: "poly-ach-grid" }, items.map(function (a) { return h(AchBadge, { key: a.id, a: a, onShare: props.onShare }); })));
 }
 
 function AchView() {
   const q = usePoll("/achievements", AchPollMs);
+  const [share, setShare] = useState(null);  // the badge whose share card is open
+  const opener = useRef(null);  // its Share button, which has the focus back when the card closes
   const d = q.data;
   if (q.missing) {
     return h(Card, { title: "Achievements" }, h(EmptyState, null,
@@ -180,20 +191,29 @@ function AchView() {
     return q.error ? h(ErrorState, { error: q.error, title: "Could not count the achievements", onRetry: q.reload })
       : h(Card, { title: "Achievements" }, h(Skeleton, { lines: 4, label: "Counting the achievements" }));
   }
+  const shared = (d.achievements || []).filter(function (a) { return a.id === share && a.tier; })[0];
+  function open(id, button) { opener.current = button; setShare(id); }
+  function close() {
+    setShare(null);
+    if (opener.current && opener.current.focus) opener.current.focus();
+  }
   return h("div", { className: "poly-stack poly-ach" },
     h(ErrorState, { error: q.error, title: "Could not count the achievements again", onRetry: q.reload }),
     h(AchNotice, { data: d }),
+    shared ? h(AchShare, { a: shared, level: d.level, onClose: close }) : null,
     h("div", { className: "poly-grid poly-grid-2" }, h(AchLevel, { data: d }), h(AchRecent, { data: d })),
     (d.categories || []).map(function (c) {
-      return h(AchCategory, { key: c, name: c, items: (d.achievements || []).filter(function (a) { return a.category === c; }) });
+      return h(AchCategory, { key: c, name: c, onShare: open, items: (d.achievements || []).filter(function (a) { return a.category === c; }) });
     }));
 }
 
 POLY.views.push({ id: "achievements", label: "Achievements", order: 85, Component: AchView });
 POLY.help.push(
-  { view: "achievements", term: "Badge", text: "A goal counted from what the router recorded in this profile: its daily counts, its routing log and rtk's ledger. What the records cannot show is not counted." },
+  { view: "achievements", term: "Badge", text: "A goal counted from what was recorded for this profile: the router's daily counts and routing log, rtk's ledger and the graphify graphs of its projects. What the records cannot show is not counted." },
   { view: "achievements", term: "Tier", text: "A badge's five steps, as on Hermes's own Achievements page: Copper, Silver, Gold, Diamond and Olympian. Each needs a larger count than the one before." },
   { view: "achievements", term: "Locked", text: "No tier of the badge is unlocked yet. Its card shows the tier it aims at and the count that unlocks it." },
   { view: "achievements", term: "XP", text: "Points for the requests the router answered. How XP is earned, under the level, lists them." },
   { view: "achievements", term: "Level and rank", text: "XP adds up to levels, each with a rank of its own. A level needs more XP than the one before it." },
-  { view: "achievements", term: "Unlock day", text: "The day a count reached the tier: the last request of that day for a daily count, the request itself for a count from the routing log, and the first look for rtk's ledger. An unlock stays, also after the router prunes its old days and logs." });
+  { view: "achievements", term: "Unlock day", text: "The day a count reached the tier: the last request of that day for a daily count, the request itself for a count from the routing log, and the first look for rtk's ledger and the graphs. An unlock stays, also after the router prunes its old days and logs." },
+  { view: "achievements", term: "Streak", text: "Days in a row, up to today, on which the router answered at least one request. A day without one ends it; today counts once it has a request. Active days counts such days among the last 84, as ponytail's board does." },
+  { view: "achievements", term: "Share card", text: "An unlocked badge as an image of 1200 by 630 pixels, the size social sites show whole. It is drawn in this browser and goes nowhere until you save or copy it." });

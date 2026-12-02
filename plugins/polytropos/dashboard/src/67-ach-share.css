@@ -1,0 +1,17 @@
+/* p2-achievements: a badge's share card. The probes give the canvas the page's colours and fonts: each takes one
+   token, and the script reads the colour the browser worked out. */
+
+.poly-ach-inks { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.poly-ach-ink-card { color: var(--poly-card); }
+.poly-ach-ink-text { color: var(--poly-text); font-family: var(--poly-display); }
+.poly-ach-ink-muted { color: var(--poly-muted); font-family: var(--poly-mono); }
+.poly-ach-ink-line { color: var(--poly-line); }
+.poly-ach-ink-tier { color: var(--poly-ach-tier); }
+.poly-ach-ink-label { color: var(--poly-ach-text); }
+
+.poly-ach-share-open { align-self: flex-start; }
+.poly-ach-share-panel { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--poly-line); background: var(--poly-card); }
+.poly-ach-share-title { margin: 0; font-family: var(--poly-display); font-size: 1.1rem; font-weight: 700; }
+.poly-ach-share-panel > p { margin: 0; font-size: 0.86rem; }
+.poly-ach-share-body { position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.poly-ach-share-card { display: block; width: 100%; max-width: 720px; height: auto; border: 1px solid var(--poly-line); }

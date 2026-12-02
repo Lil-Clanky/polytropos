@@ -1,18 +1,23 @@
 """Achievements and levels of a profile (docs/dev/achievements.md).
 
-Badges in Hermes's five tiers, Copper to Olympian, and levels with XP, computed only from what the router recorded for
-this profile: its daily tally (docs/dev/tally.md), its trace lines, and rtk's own ledger. Hermes's Achievements page
-sees the model `auto` while the router answers [114], so the four model badges it cannot unlock are counted here from
-what really answered. What the data cannot prove is not counted: a badge whose source is missing says so.
+Badges in Hermes's five tiers, Copper to Olympian, and levels with XP, computed only from what was recorded for this
+profile: the router's daily tally (docs/dev/tally.md) and trace lines, rtk's own ledger, and the graphify graphs of
+the profile's projects. Hermes's Achievements page sees the model `auto` while the router answers [114], so the four
+model badges it cannot unlock are counted here from what really answered. What the data cannot prove is not counted:
+a badge whose source is missing says so.
 
 The unlocks, with their time, stay in <profile>/plugin-data/polytropos/achievements.json, with what this module has
-counted so far: the tally keeps 400 days and the traces rotate within days, but a badge, a level and the counts behind
-them never go back. Nothing runs in the background: GET /achievements looks when the dashboard or the Desktop asks."""
+counted so far: a tally day goes into the carry once it is final, a trace line counts once it is read, and every count
+keeps the highest value it showed. So a badge, a level and the counts behind them never go back, also when the tally
+or the traces lose days, as on a new machine after `hermes backup`. Nothing runs in the background: GET /achievements
+looks when the dashboard or the Desktop asks."""
 
 import contextlib
 import datetime as _dt
 import hashlib
+import importlib
 import json
+import math
 import os
 import re
 import shutil
@@ -32,13 +37,17 @@ from .state import _hold
 VERSION = 1
 FILE = "achievements.json"
 TIERS = ("Copper", "Silver", "Gold", "Diamond", "Olympian")  # Hermes's names and order (plugins/hermes-achievements)
-CARRY_AFTER_DAYS = 365  # an older day of the tally goes into the carry; the tally keeps 400, so none is lost between
+FINAL_AFTER_DAYS = 2  # a tally day this old gets no more requests, so it goes into the carry: a lost tally loses less
+ACTIVE_DAYS = 84  # active days and the streak over 12 weeks, as ponytail's board counts them
 SESSIONS_KEPT = 5000  # chats remembered for Open Weights Pilgrim, far past its Olympian 100
 RECENT = 10
 NEWS = 10
 LOCK_WAIT_S = 2.0
 RTK_TTL_S = 600.0
+GRAPHS_TTL_S = 600.0  # the graph scan runs git in every project
+FUTURE_S = 86400.0  # a trace line from further ahead than this has a broken clock
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_PROJECT = re.compile(r"[0-9a-f]{12}")  # a project id of the graphify panel
 _lock = threading.Lock()
 
 
@@ -52,7 +61,7 @@ class Badge:
     counts: str  # what is counted, after "Counts ": "requests a model on this machine answered"
     unit: tuple[str, str]  # one, many
     tiers: tuple[int, int, int, int, int]
-    source: str  # tally, trace or rtk
+    source: str  # tally, trace, rtk or graphify
 
 
 _TOKENS = (10_000, 100_000, 1_000_000, 10_000_000, 100_000_000)
@@ -98,12 +107,16 @@ CATALOG = (
           (1, 25, 250, 2_500, 25_000), "tally"),
     Badge("fallback_survivor", "Fallback Survivor", "Routing", "buoy",
           "A model answered after another one failed: the router, or FreeLLMAPI, went on to the next.",
-          "requests that a model answered after another model failed", ("request", "requests"),
-          (1, 25, 250, 2_500, 25_000), "trace"),
+          "requests that another model answered after one failed; a first answer kept because no other model "
+          "answered does not count", ("request", "requests"), (1, 25, 250, 2_500, 25_000), "trace"),
     Badge("long_voyage", "Long Voyage", "Routing", "ship",
           "Days on which the router answered requests.",
           "days on which a model answered at least one request through the router", ("day", "days"),
           (1, 7, 30, 100, 365), "tally"),
+    Badge("steady_course", "Steady Course", "Routing", "anchor",
+          "Days in a row on which the router answered requests.",
+          "the longest run of days in a row on which a model answered at least one request through the router; a "
+          "day without one ends a run", ("day", "days"), (3, 7, 30, 90, 365), "tally"),
     Badge("privacy_keeper", "Privacy Keeper", "Privacy and Thrift", "shield",
           "Stored memories stayed out of requests to cloud models.",
           "requests to a cloud model that left stored memories out", ("request", "requests"),
@@ -115,6 +128,10 @@ CATALOG = (
     Badge("output_trimmer", "Output Trimmer", "Privacy and Thrift", "zap",
           "Tokens that rtk kept out of the agent's context by trimming command output.",
           "tokens that rtk's ledger says it saved", ("token", "tokens"), _TOKENS, "rtk"),
+    Badge("mapmaker", "Mapmaker", "Privacy and Thrift", "map",
+          "Keep a project's graphify graph at its latest commit, so the agent reads the map instead of every file.",
+          "projects whose graphify graph Polytropos saw built at the project's latest commit", ("project", "projects"),
+          (1, 2, 4, 8, 16), "graphify"),
 )
 BY_ID = {b.id: b for b in CATALOG}
 CATEGORIES = list(dict.fromkeys(b.category for b in CATALOG))
@@ -138,13 +155,14 @@ def rank(level: int) -> str:
     return RANKS[min(level, len(RANKS)) - 1]
 
 
-def level_of(xp: int) -> dict:
-    level = 1
+def level_of(xp: int, at_least: int = 1) -> dict:
+    """The level of ``xp``, never below ``at_least``: a level once reached stays."""
+    level = max(1, at_least)
     while xp_for(level + 1) <= xp:
         level += 1
     floor, top = xp_for(level), xp_for(level + 1)
     return {"level": level, "rank": rank(level), "xp": xp, "floor": floor, "next": top, "to_next": top - xp,
-            "next_rank": rank(level + 1), "pct": min(99, (xp - floor) * 100 // (top - floor))}
+            "next_rank": rank(level + 1), "pct": max(0, min(99, (xp - floor) * 100 // (top - floor)))}
 
 
 def path(home: Path) -> Path:
@@ -175,6 +193,15 @@ def _answered(day: dict) -> int:
     return _n(day, "local") + _n(day, "cloud")
 
 
+def _home(day: dict) -> bool:
+    """Models on this machine answered at least half of the day's requests."""
+    return 0 < _answered(day) <= 2 * _n(day, "local")
+
+
+def _active(day: dict) -> bool:
+    return _answered(day) > 0
+
+
 def _last(day: dict) -> str | None:
     return day.get("last") if isinstance(day.get("last"), str) else None
 
@@ -190,13 +217,34 @@ def _ts(iso: str | None) -> float:
         return -1.0
 
 
+def _day(key: Any) -> bool:
+    """A tally key that is a real date; a hand-edited or broken one is skipped, never a failed page."""
+    if not isinstance(key, str) or not _DATE.fullmatch(key):
+        return False
+    try:
+        _dt.date.fromisoformat(key)
+    except ValueError:
+        return False
+    return True
+
+
+def _moment(t: Any, now: float) -> bool:
+    """A trace line's time that can be one: a finite number, from no further ahead than a day."""
+    return isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t) and 0 <= t <= now + FUTURE_S
+
+
 def _days(profile: str, state: Path | None) -> dict[str, dict]:
     """The days of this profile's tally, each made whole; {} without one."""
     data = tallyfile.read(tallyfile.path(profile, state))
     if data.get("v") != tallyfile.VERSION or data.get("profile") != profile or not isinstance(data.get("days"), dict):
         return {}
     return {key: tallyfile.merge(tallyfile.new_day(), day) for key, day in data["days"].items()
-            if isinstance(key, str) and _DATE.fullmatch(key) and isinstance(day, dict)}
+            if _day(key) and isinstance(day, dict)}
+
+
+def _saves_traces(home: Path) -> bool:
+    """save_traces of this profile's router, read as the router reads it: on unless it is false."""
+    return board.dig(board.config(home), "plugins.entries.polytropos-router.save_traces", True) is not False
 
 
 _SUMS: dict[str, Callable[[dict], int]] = {
@@ -226,7 +274,7 @@ def _walk(carry: dict, rows: list[tuple[str, dict]]) -> list[tuple[str | None, d
     for _, day in rows:
         for key, count in _SUMS.items():
             sums[key] += count(day)
-        sums["long_voyage"] += _answered(day) > 0
+        sums["long_voyage"] += _active(day)
         models |= {m for m in map(_model, _counts(day, "served_by")) if m}
         providers |= {p for p in _counts(day, "providers") if p != "freellmapi"}
         run = max(run, _n(day, "local_streak"))
@@ -234,13 +282,13 @@ def _walk(carry: dict, rows: list[tuple[str, dict]]) -> list[tuple[str | None, d
     return points
 
 
-def _majority(days: dict[str, dict], best: int) -> list[tuple[str | None, int]]:
-    """The longest run of days in a row on which local models answered at least half, after each day of the tally;
-    ``best`` is the longest one seen before, also from days the tally no longer holds."""
+def _runs(days: dict[str, dict], best: int, holds: Callable[[dict], bool]) -> list[tuple[str | None, int]]:
+    """The longest run of days in a row that ``holds``, after each day of the tally, oldest first; ``best`` is the
+    longest one seen before, also from days the tally no longer holds. A day without requests ends a run."""
     points, run, before = [(None, best)], 0, None
     for key in sorted(days):
         day, date = days[key], _dt.date.fromisoformat(key)
-        if 0 < _answered(day) <= 2 * _n(day, "local"):
+        if holds(day):
             run = run + 1 if before is not None and (date - before).days == 1 else 1
             before = date
         else:
@@ -250,29 +298,56 @@ def _majority(days: dict[str, dict], best: int) -> list[tuple[str | None, int]]:
     return points
 
 
+def _activity(days: dict[str, dict], today: _dt.date, longest: int) -> dict:
+    """The active days of the last ACTIVE_DAYS and the streak up to today, which a quiet today does not end yet."""
+    def active(back: int) -> bool:
+        return _active(days.get((today - _dt.timedelta(days=back)).isoformat(), {}))
+    back = 0 if active(0) else 1
+    streak = 0
+    while active(back + streak):
+        streak += 1
+    return {"days": ACTIVE_DAYS, "active": sum(active(b) for b in range(ACTIVE_DAYS)), "streak": streak,
+            "longest": max(longest, streak)}
+
+
 def _fold(carry: dict, days: dict[str, dict], today: _dt.date) -> None:
-    """Add the days older than CARRY_AFTER_DAYS to the carry, each once, so their counts outlive the tally."""
-    cutoff = (today - _dt.timedelta(days=CARRY_AFTER_DAYS)).isoformat()
+    """Add the final days to the carry, each once, so their counts outlive the tally."""
+    cutoff = (today - _dt.timedelta(days=FINAL_AFTER_DAYS)).isoformat()
     for key in sorted(days):
         if key > cutoff:
             break
         if carry["until"] is None or key > carry["until"]:
             tallyfile.merge(carry["day"], days[key])
-            carry["days"] += _answered(days[key]) > 0
+            carry["days"] += _active(days[key])
             carry["until"] = key
 
 
-def _scan(trace: dict, profile: str, lines: list[dict]) -> dict[str, list[tuple[str | None, int]]]:
+def _since(carry: dict, rows: list[tuple[str, dict]]) -> str | None:
+    """The first request in the carry and the tally's newer days."""
+    firsts = [t for t in [carry["day"].get("first")] + [day.get("first") for _, day in rows] if isinstance(t, str)]
+    return min(firsts, key=_ts) if firsts else None
+
+
+def _went_on(line: dict) -> bool:
+    """FreeLLMAPI went on to another model: a failed hop names a model other than the one that answered."""
+    via, hops = line.get("served_by"), line.get("hops")
+    if not isinstance(via, str) or not via or not isinstance(hops, list):
+        return False
+    return any(isinstance(hop, dict) and isinstance(hop.get("model"), str) and hop["model"].lower() != via.lower()
+               for hop in hops)
+
+
+def _scan(trace: dict, profile: str, lines: list[dict], now: float) -> dict[str, list[tuple[str | None, int]]]:
     """Count this profile's trace lines after ``trace["through"]`` into ``trace``, and return each count after each
     line that changed it. A line names its profile from 0.4.0 on; one that names none is not counted."""
     known = set(trace["sessions"])
     points: dict[str, list] = {"open_weights_pilgrim": [(None, trace["chats"])],
                                "free_lunch": [(None, trace["free_tokens"])],
                                "fallback_survivor": [(None, trace["survived"])]}
-    start, through = trace["through"], trace["through"]
+    start = through = min(trace["through"], now + FUTURE_S)  # a hand-edited mark from the future cannot stop counting
     for line in lines:
         t, slot = line.get("time"), line.get("slot")
-        if line.get("profile") != profile or isinstance(t, bool) or not isinstance(t, (int, float)) or t <= start:
+        if line.get("profile") != profile or not _moment(t, now) or t <= start:
             continue
         through = max(through, t)
         if not isinstance(slot, str) or not slot or line.get("ended") == "failed":
@@ -290,13 +365,23 @@ def _scan(trace: dict, profile: str, lines: list[dict]) -> dict[str, list[tuple[
             if _n(usage, "in") + _n(usage, "out"):
                 trace["free_tokens"] += _n(usage, "in") + _n(usage, "out")
                 points["free_lunch"].append((when, trace["free_tokens"]))
-        rescued = (isinstance(line.get("fell_back_from"), list) and line["fell_back_from"]) or \
-            (isinstance(line.get("hops"), list) and line["hops"]) or _n(line, "hops_total")
-        if rescued and line.get("ended") != "cut":
+        fell = line.get("fell_back_from")
+        rescued = isinstance(fell, list) and bool(fell) and slot not in fell  # else the router kept a broken answer
+        if (rescued or _went_on(line)) and line.get("ended") != "cut":
             trace["survived"] += 1
             points["fallback_survivor"].append((when, trace["survived"]))
     trace["through"] = through
     del trace["sessions"][:-SESSIONS_KEPT]
+    return points
+
+
+def _map(graphs: dict, scan: dict, stamp: str) -> list[tuple[str | None, int]]:
+    """The projects seen with a graph at their latest commit, before this look and after it."""
+    points = [(None, len(graphs["fresh"]))]
+    new = [p for p in dict.fromkeys(scan.get("fresh") or []) if p not in graphs["fresh"]]
+    if new:
+        graphs["fresh"] += new
+        points.append((stamp, len(graphs["fresh"])))
     return points
 
 
@@ -311,7 +396,15 @@ def _cross(points: list[tuple[str | None, int]], tiers: tuple[int, ...]) -> tupl
     return value, at
 
 
-# --- rtk's ledger
+def _high(record: dict, key: str, value: int | None) -> int | None:
+    """``value``, or the highest one shown before when that is more: a count never goes back."""
+    if value is None:
+        return None
+    record["high"][key] = value = max(value, _n(record["high"], key))
+    return value
+
+
+# --- rtk's ledger and the graphs
 
 def _rtk_exe() -> str | None:
     found = shutil.which("rtk")
@@ -322,7 +415,8 @@ def _rtk_exe() -> str | None:
 def rtk_gain(home: Path, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
              exe: Callable[[], str | None] = _rtk_exe) -> dict:
     """{"saved", "scope", "problem"}: the tokens rtk's ledger says it saved. The profile's own ledger when its .env
-    names one (RTK_DB_PATH, as `hermes polytropos setup` writes it), else rtk's ledger for the whole machine."""
+    names one (RTK_DB_PATH, which Count this profile apart in the Token savers view sets), else the ledger rtk keeps
+    for the whole machine: its default file, or the one RTK_DB_PATH names in the machine's environment."""
     program = exe()
     if not program:
         return {"saved": None, "scope": None, "problem": "rtk is not installed."}
@@ -332,12 +426,14 @@ def rtk_gain(home: Path, run: Callable[..., subprocess.CompletedProcess] = subpr
         db = None
     db = db.strip().strip("'\"") if isinstance(db, str) else None
     env = programs.child_env()  # no provider keys for a downloaded tool
-    if db:
-        env["RTK_DB_PATH"] = db
+    env["RTK_TELEMETRY_DISABLED"] = "1"  # reading the ledger sends nothing anywhere
+    if db or os.environ.get("RTK_DB_PATH"):
+        env["RTK_DB_PATH"] = db or os.environ["RTK_DB_PATH"]  # child_env leaves the machine's out
     scope = "profile" if db else "machine"
     try:
         done = run([program, "gain", "--format", "json"], capture_output=True, text=True, encoding="utf-8",
-                   errors="replace", timeout=10, env=env)
+                   errors="replace", timeout=10, env=env, stdin=subprocess.DEVNULL,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # no console window on Windows
         saved = json.loads(done.stdout[done.stdout.index("{"):])["summary"]["total_saved"]
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         saved, done = None, None
@@ -350,11 +446,32 @@ def _gain(home: Path) -> dict:
     return board.cached(("achievements-rtk", str(home)), lambda: rtk_gain(home), ttl=RTK_TTL_S)
 
 
+def graph_scan(home: Path) -> dict:
+    """{"fresh", "problem"}: the ids of this profile's projects whose graphify graph is built at their latest commit,
+    from the scan of the Token savers view (graphify_panel.py, docs/dev/rtk-graphify.md); None without it."""
+    try:
+        panel = importlib.import_module(".graphify_panel", __package__)
+    except ImportError:
+        return {"fresh": None, "problem": "This Polytropos cannot read graphify's graphs yet."}
+    try:
+        projects = panel.panel(home)["projects"]
+        fresh = [p["id"] for p in projects if isinstance(p, dict) and isinstance(p.get("id"), str)
+                 and _PROJECT.fullmatch(p["id"]) and isinstance(p.get("graph"), dict) and p["graph"].get("fresh") is True]
+    except Exception:  # another package's scan of git and Hermes's databases: its failure must not fail this page
+        return {"fresh": None, "problem": "The projects' graphs could not be read."}
+    return {"fresh": fresh, "problem": None}
+
+
+def _graphs(home: Path) -> dict:
+    return board.cached(("achievements-graphs", str(home)), lambda: graph_scan(home), ttl=GRAPHS_TTL_S)
+
+
 # --- the file
 
 def _fresh(profile: str, stamp: str) -> dict:
     return {"v": VERSION, "profile": profile, "started": stamp, "n": 0, "seen": 0, "unlocks": [],
-            "carry": {"until": None, "days": 0, "day": tallyfile.new_day()}, "best": {"home_majority": 0},
+            "carry": {"until": None, "days": 0, "day": tallyfile.new_day()},
+            "best": {"home_majority": 0, "steady_course": 0}, "high": {}, "graphs": {"fresh": []},
             "trace": {"through": 0, "sessions": [], "chats": 0, "free_tokens": 0, "survived": 0}}
 
 
@@ -377,15 +494,19 @@ def _normal(data: Any, profile: str, stamp: str) -> dict | None:
     out["n"] = max([_n(data, "n")] + [u["n"] for u in out["unlocks"]])
     out["seen"] = min(_n(data, "seen"), out["n"])
     carry = data.get("carry") if isinstance(data.get("carry"), dict) else {}
-    until = carry.get("until")
-    if isinstance(until, str) and _DATE.fullmatch(until) and isinstance(carry.get("day"), dict):
-        out["carry"] = {"until": until, "days": _n(carry, "days"),
+    if _day(carry.get("until")) and isinstance(carry.get("day"), dict):
+        out["carry"] = {"until": carry["until"], "days": _n(carry, "days"),
                         "day": tallyfile.merge(tallyfile.new_day(), carry["day"])}
-    out["best"]["home_majority"] = _n(data, "best", "home_majority")
+    out["best"] = {key: _n(data, "best", key) for key in out["best"]}
+    high = data.get("high") if isinstance(data.get("high"), dict) else {}
+    out["high"] = {key: _n(high, key) for key in high if isinstance(key, str) and _n(high, key)}
+    fresh = data["graphs"].get("fresh") if isinstance(data.get("graphs"), dict) else None
+    out["graphs"]["fresh"] = list(dict.fromkeys(p for p in fresh if isinstance(p, str) and _PROJECT.fullmatch(p))) \
+        if isinstance(fresh, list) else []
     trace = data.get("trace") if isinstance(data.get("trace"), dict) else {}
     through = trace.get("through")
     sessions = trace.get("sessions") if isinstance(trace.get("sessions"), list) else []
-    out["trace"] = {"through": through if isinstance(through, (int, float)) and not isinstance(through, bool) else 0,
+    out["trace"] = {"through": through if _moment(through, math.inf) else 0,
                     "sessions": [s for s in sessions if isinstance(s, str)][-SESSIONS_KEPT:],
                     "chats": _n(trace, "chats"), "free_tokens": _n(trace, "free_tokens"),
                     "survived": _n(trace, "survived")}
@@ -492,54 +613,77 @@ def _add(record: dict, found: list[dict]) -> None:
 
 # --- the view
 
+def _values(record: dict, points: dict, walked: list, rtk: dict, stamp: str) -> dict[str, tuple[int | None, dict]]:
+    """Each badge's count, kept at its highest, and the tiers this look saw it cross, with their times."""
+    values = {}
+    for badge in CATALOG:
+        if badge.source == "rtk":  # a reading of rtk's ledger, at its highest per ledger: another one counts apart
+            saved = rtk.get("saved")
+            crossed = {t: stamp for t in badge.tiers if saved is not None and saved >= t}
+            values[badge.id] = (_high(record, f"{badge.id}:{rtk.get('scope')}", saved), crossed)
+            continue
+        found = points[badge.id] if badge.id in points else [(when, counts[badge.id]) for when, counts in walked]
+        count, crossed = _cross(found, badge.tiers)
+        values[badge.id] = (_high(record, badge.id, count), crossed)
+    return values
+
+
 def view(home: Path, *, state: Path | None = None, now: float | None = None,
-         gain: Callable[[Path], dict] | None = None) -> dict:
+         gain: Callable[[Path], dict] | None = None, graphs: Callable[[Path], dict] | None = None) -> dict:
     """GET /achievements: count what is new, keep the unlocks it finds, and say where everything stands."""
     now = time.time() if now is None else now
     stamp, today = _iso(now), _dt.date.fromtimestamp(now)
     profile, file = str(home), path(home)
-    cfg = board.router_config(home)
-    days, lines, rtk = _days(profile, state), board.traces(profile, state), (gain or _gain)(home)
+    router = board._plugin_folder(home, "polytropos-router") is not None  # this profile's, not the server's first
+    sources = {"router": router, "recording": router and _saves_traces(home), "rtk": (gain or _gain)(home),
+               "graphs": (graphs or _graphs)(home)}
+    days, lines = _days(profile, state), board.traces(profile, state)
     with _locked(file.parent) as held:
         loaded = _load(file, profile, stamp, move=held)
         record = json.loads(json.dumps(loaded)) if loaded else _fresh(profile, stamp)
         carry = record["carry"]
-        _fold(carry, days, today)
         rows = [(k, days[k]) for k in sorted(days) if carry["until"] is None or k > carry["until"]]
         walked = _walk(carry, rows)
-        majority = _majority(days, record["best"]["home_majority"])
-        record["best"]["home_majority"] = majority[-1][1]
-        traced = _scan(record["trace"], profile, lines)
-        values: dict[str, tuple[int | None, dict]] = {}
-        for badge in CATALOG:
-            if badge.source == "rtk":
-                saved = rtk.get("saved")
-                values[badge.id] = (saved, {t: stamp for t in badge.tiers if saved is not None and saved >= t})
-            elif badge.id in traced:
-                values[badge.id] = _cross(traced[badge.id], badge.tiers)
-            elif badge.id == "home_majority":
-                values[badge.id] = _cross(majority, badge.tiers)
-            else:
-                values[badge.id] = _cross([(when, counts[badge.id]) for when, counts in walked], badge.tiers)
+        points = {"home_majority": _runs(days, record["best"]["home_majority"], _home),
+                  "steady_course": _runs(days, record["best"]["steady_course"], _active)}
+        record["best"] = {key: run[-1][1] for key, run in points.items()}
+        points.update(_scan(record["trace"], profile, lines, now))
+        points["mapmaker"] = _map(record["graphs"], sources["graphs"], stamp)
+        values = _values(record, points, walked, sources["rtk"], stamp)
         xp_points = [(when, counts["xp"]) for when, counts in walked]
-        xp = xp_points[-1][1]
-        level = level_of(xp)
-        reached = _cross(xp_points, tuple(xp_for(lv) for lv in range(2, level["level"] + 1)))[1]
-        found = [{"kind": "badge", "id": b.id, "tier": tier, "at": values[b.id][1].get(threshold)}
-                 for b in CATALOG for tier, threshold in zip(TIERS, b.tiers) if threshold in values[b.id][1]]
-        found += [{"kind": "level", "level": lv, "at": reached.get(xp_for(lv))} for lv in range(2, level["level"] + 1)]
-        _add(record, found)
+        levels = range(2, level_of(xp_points[-1][1])["level"] + 1)
+        reached = _cross(xp_points, tuple(xp_for(lv) for lv in levels))[1]
+        _add(record, [{"kind": "badge", "id": b.id, "tier": tier, "at": values[b.id][1].get(threshold)}
+                      for b in CATALOG for tier, threshold in zip(TIERS, b.tiers) if threshold in values[b.id][1]]
+             + [{"kind": "level", "level": lv, "at": reached.get(xp_for(lv))} for lv in levels])
+        top = max([u["level"] for u in record["unlocks"] if u["kind"] == "level"], default=1)
+        level = level_of(_high(record, "xp", xp_points[-1][1]), top)
+        since, activity = _since(carry, rows), _activity(days, today, record["best"]["steady_course"])
+        _fold(carry, days, today)  # after this look kept its unlocks with their times
         if loaded is None:
             record["seen"] = record["n"]  # the first look takes in the past without news
         kept = held and (record == loaded or _save(file, record))
-    return _answer(record, values, level, cfg, rtk, stamp, kept, carry, rows)
+    return _answer(record, values, level, sources, stamp, kept, since, activity)
 
 
-def _answer(record: dict, values: dict, level: dict, cfg: Any, rtk: dict, stamp: str, kept: bool, carry: dict,
-            rows: list) -> dict:
-    recording = bool(cfg is not None and cfg.save_traces)
-    stop = None if recording else ("The Polytropos router is not installed, so nothing new counts." if cfg is None
-                                   else "Traces are off in this profile, so the router counts nothing new.")
+def _note_for(badge: Badge, sources: dict, stop: str | None) -> tuple[bool, str | None]:
+    """Whether the badge can count now, and what to say about its source."""
+    if badge.source == "rtk":
+        rtk = sources["rtk"]
+        return rtk.get("saved") is not None, rtk.get("problem") or (
+            "From rtk's ledger for this profile." if rtk.get("scope") == "profile" else
+            "From rtk's ledger for this machine: every program that runs its commands through rtk counts. Count this "
+            "profile apart, in the Token savers view, gives this profile a ledger of its own.")
+    if badge.source == "graphify":
+        return sources["graphs"].get("fresh") is not None, sources["graphs"].get("problem")
+    return sources["recording"], stop
+
+
+def _answer(record: dict, values: dict, level: dict, sources: dict, stamp: str, kept: bool, since: str | None,
+            activity: dict) -> dict:
+    stop = None if sources["recording"] else (
+        "Traces are off in this profile, so the router counts nothing new." if sources["router"] else
+        "The Polytropos router is not installed in this profile, so nothing new counts.")
     unlocked: dict[str, dict[str, str | None]] = {}
     for u in record["unlocks"]:
         if u["kind"] == "badge":
@@ -549,16 +693,12 @@ def _answer(record: dict, values: dict, level: dict, cfg: Any, rtk: dict, stamp:
         value, crossed = values[badge.id]
         have = unlocked.get(badge.id, {})
         index = max([i for i, t in enumerate(TIERS) if t in have or badge.tiers[i] in crossed], default=-1)
+        if value is not None and index >= 0:
+            value = max(value, badge.tiers[index])  # never below a tier it unlocked, as after a change of ledger
         top = index == len(TIERS) - 1
         low = badge.tiers[index] if index >= 0 else 0
         pct = 100 if top else min(99, max(0, ((value or 0) - low) * 100 // (badge.tiers[index + 1] - low)))
-        if badge.source == "rtk":
-            available = rtk.get("saved") is not None
-            note = rtk.get("problem") or ("From rtk's ledger for this profile." if rtk.get("scope") == "profile" else
-                                          "From rtk's ledger for this machine: every program that runs its commands "
-                                          "through rtk counts.")
-        else:
-            available, note = recording, stop
+        available, note = _note_for(badge, sources, stop)
         items.append({"id": badge.id, "name": badge.name, "category": badge.category, "icon": badge.icon,
                       "description": badge.description, "counts": badge.counts, "one": badge.unit[0],
                       "unit": badge.unit[1], "source": badge.source, "available": available, "note": note,
@@ -569,11 +709,10 @@ def _answer(record: dict, values: dict, level: dict, cfg: Any, rtk: dict, stamp:
                                 for i, t in enumerate(TIERS)]})
     shown = [s for s in map(_note, record["unlocks"]) if s]
     news = [s for s in shown if s["n"] > record["seen"]][-NEWS:] if kept else []
-    firsts = [t for t in [carry["day"].get("first")] + [day.get("first") for _, day in rows] if isinstance(t, str)]
-    return {"v": VERSION, "profile": record["profile"], "router": cfg is not None, "recording": recording,
-            "since": min(firsts, key=_ts) if firsts else None, "checked_at": stamp,
+    return {"v": VERSION, "profile": record["profile"], "router": sources["router"],
+            "recording": sources["recording"], "since": since, "checked_at": stamp,
             "level": {**level, "rules": [{"xp": xp, "what": what} for _, xp, what in XP_RULES]},
-            "tiers": list(TIERS), "categories": CATEGORIES, "achievements": items,
+            "activity": activity, "tiers": list(TIERS), "categories": CATEGORIES, "achievements": items,
             "unlocked": sum(TIERS.index(i["tier"]) + 1 for i in items if i["tier"]),
             "total": len(CATALOG) * len(TIERS),
             "recent": sorted(shown, key=lambda s: s["n"], reverse=True)[:RECENT], "news": news,

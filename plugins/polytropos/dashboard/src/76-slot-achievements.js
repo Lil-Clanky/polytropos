@@ -1,7 +1,7 @@
-// --- p2-achievements on Hermes's own pages, through the pre-main slot: a Polytropos section on Hermes's Achievements
-// page, and on any page the moment of an unlock (a toast through Hermes's Toast and a short badge animation). Both
-// live in pre-main because Hermes keeps one component per plugin and slot, and the welcome dialog has the overlay
-// slot; the moment's layer is fixed to the window, so it shows above the page from here too.
+// --- p2-achievements on Hermes's own pages: a Polytropos section on Hermes's Achievements page, in the pre-main slot,
+// and on every page the moment of an unlock, in the overlay slot: a toast through Hermes's Toast and a short badge
+// animation. Hermes keeps one component per plugin and slot, so when another package takes pre-main or overlay too,
+// 99-main.js must put every entry of a slot in one component (docs/dev/achievements.md, On Hermes's pages).
 
 const AchShown = { n: 0 };  // the newest unlock this page announced: each one once, also before the server knows
 
@@ -18,11 +18,12 @@ function AchNewsText(news) {
   return news.length > 1 ? first + ", and " + AchHow(news.length - 1, "more unlock", "more unlocks") : first;
 }
 
-/** The moment of an unlock: a toast through Hermes's Toast (the page's own toast without it), and the badge rising
-    beside it for 2.4 s, which reduced motion leaves out. Then the page tells the server, so that neither this page nor
-    the Desktop shows these unlocks again; while the server still lists them, each new answer tells it again. */
-function AchMoment(props) {
-  const d = props.data;
+/** The overlay slot: the moment of an unlock, on every page. A toast through Hermes's Toast (the page's own toast
+    without it), and the badge rising beside it for 2.4 s, which reduced motion leaves out. Then the page tells the
+    server, so that neither this page nor the Desktop shows these unlocks again; while the server still lists them,
+    each new answer tells it again. It asks for /achievements at the view's pace, sharing the request with the view. */
+function AchMoment() {
+  const d = usePoll("/achievements", AchPollMs).data;
   const t = useToast();
   const [moment, setMoment] = useState(null);  // the unlock the badge animation shows
   useEffect(function () {
@@ -76,9 +77,9 @@ function AchSection(props) {
       : h("ul", { className: "poly-ach-grid" }, lore.map(function (a) { return h(AchBadge, { key: a.id, a: a, heading: "h3" }); })));
 }
 
-/** The pre-main slot: the section on Hermes's Achievements page, and the moment of an unlock on every page. It asks for
-    /achievements at the view's pace, sharing the request with the view. */
-function AchPreMain() {
+/** The pre-main slot: the section, on Hermes's Achievements page only. It follows the address, and asks for
+    /achievements only there. */
+function AchPageSection() {
   const [, setPath] = useState(location.pathname);
   useEffect(function () {
     const nav = window.navigation;  // Hermes's router sends no popstate for its own pushes; the Navigation API sees them
@@ -90,8 +91,9 @@ function AchPreMain() {
       if (nav && nav.removeEventListener) nav.removeEventListener("currententrychange", follow);
     };
   }, []);
-  const q = usePoll("/achievements", AchPollMs);
-  return h(React.Fragment, null, AchOnHermesPage() ? h(AchSection, { q: q }) : null, h(AchMoment, { data: q.data }));
+  const here = AchOnHermesPage();
+  const q = usePoll(here ? "/achievements" : null, AchPollMs);
+  return here ? h(AchSection, { q: q }) : null;
 }
 
-POLY.slots.push({ slot: "pre-main", Component: AchPreMain });
+POLY.slots.push({ slot: "pre-main", Component: AchPageSection }, { slot: "overlay", Component: AchMoment });
