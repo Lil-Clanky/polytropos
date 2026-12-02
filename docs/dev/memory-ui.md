@@ -135,7 +135,13 @@ Settings: the Memory section adds "Recall along shared names", Holographic's `gr
 
 `desktop/src/55-memory-pane.js` registers one `panes` part: id `memory-graph` (the host calls it
 `polytropos:memory-graph`), title "Memory graph", `data: {placement: "main", dock: {pane: "workspace", pos: "right"},
-defaultCollapsed: true, width: "420px"}`, so it waits folded at the right edge beside the chat.
+defaultCollapsed: true, width: "420px", hideOnly: true}`, so it waits folded at the right edge beside the chat.
+
+`hideOnly`, because Hermes turns a plugin that owns a single pane off when that pane is closed. The tab has no close
+button and no Close in its menu, and Close others, Close all and Close to the right pass it by. Hermes adds the command
+palette row "Toggle Memory graph tab" and Show and Hide rows in the tab menu, which bring it back. Cmd+W over the
+graph's zone still closes it in Hermes 0.23.x, which turns Polytropos off; turning it back on in Settings, Plugins
+restores the pane where it was.
 
 - It asks `GET /memory/graph?limit=300` through `ctx.rest` when it shows and every 10 s after, and nothing while it is
   folded, behind another tab (`host.paneVisibility`, when the Desktop has it) or in a hidden window. An answer for
