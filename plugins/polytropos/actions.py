@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import board, jobs, programs
+from . import board, jobs, programs, purge
+from ._shared import paths
 from .jobs import JobError
 from .state import load_state
 
@@ -242,6 +243,19 @@ action("router.make_default", "Make the router the default model", "polytropos-r
        "This makes the Polytropos router this profile's default model: provider polytropos-router, model auto. "
        "Uninstall puts the model you have now back.", available=_router_not_default, command=("default",))(
     _cli("default"))
+
+
+@action("traces.clear", "Clear the routing log", "polytropos-router",
+        "This deletes this profile's lines from the routing log and its running turns. The lines of other profiles "
+        "stay. hermes polytropos purge also deletes the doctor's results and the job logs.")
+def _clear_traces(args: dict, job: jobs.Job) -> dict:
+    """[187] The routing log's part of purge. Not purge itself, which would delete the log of the job that runs it."""
+    state = paths.state_dir()
+    found = {"lines": purge.traces(str(job.home), state), "turns": purge.live(str(job.home), state)}
+    job.say(f"Lines deleted from the routing log: {found['lines']}. Running turns deleted: {found['turns']}.")
+    return found
+
+
 action("canary.run", "Test the cloud models", "stack-canary",
        "This sends a few test requests to each cloud model in the routes, which uses some of their free quota.",
        available=lambda home: None if shutil.which("canary") else "stack-canary is not installed",

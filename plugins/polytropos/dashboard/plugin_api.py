@@ -207,6 +207,7 @@ def put_settings(section: str, values: dict = Body(...)):
     """Check a section's new values and write the ones that changed into the profile's config.yaml, as Hermes's own
     dashboard writes it. Polytropos's own keys are recorded as config.yaml held them, so uninstall can put them back."""
     from hermes_cli.config import load_config, save_config
+    _refuse_when_managed()  # cli work package [188]
     _pkg._stub_router()
     home = _home()
     with _config_lock():
@@ -230,6 +231,17 @@ def put_settings(section: str, values: dict = Body(...)):
 
 
 # --- cli work package: the doctor as a job, the actions, the jobs, attention and the parts (docs/dev/actions.md)
+
+def _refuse_when_managed() -> None:
+    """[188] On a managed install Hermes's save_config writes nothing and says so only on stderr, so a save would show
+    as done. Refuse as Hermes's own routes do: 409 with its reason on one line, not 403, which reads as a login."""
+    try:
+        from hermes_cli.config import format_managed_message, is_managed
+    except ImportError:  # a Hermes without managed installs
+        return
+    if is_managed():
+        raise HTTPException(status_code=409, detail=" ".join(format_managed_message("save settings").split()))
+
 
 actions = importlib.import_module(_pkg.__name__ + ".actions")
 jobs = importlib.import_module(_pkg.__name__ + ".jobs")

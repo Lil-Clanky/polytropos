@@ -1,4 +1,5 @@
-"""`hermes polytropos <command>`: doctor, setup, default, install, adopt, update, rollback, canary, status, uninstall."""
+"""`hermes polytropos <command>`: doctor, setup, default, install, adopt, update, rollback, canary, status, uninstall,
+purge."""
 
 import argparse
 import ipaddress
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 from urllib.parse import urlparse
 
-from . import board, doctor, ponytail, programs, recall, vault
+from . import board, doctor, ponytail, programs, purge, recall, vault
 from ._shared import canary, guard, paths
 from .freellm import DESKTOP_PORT, PORT, REPO_URL, FreeLLM, Pin, PortBusy, _default_get, secret
 from .services import ServiceManager
@@ -1060,8 +1061,37 @@ def _canary(args, fx: Effects) -> int:
     return 1 if "fail" in results.values() else 0
 
 
+# --- purge [187]
+
+def _purge(args, fx: Effects) -> int:
+    """Delete what Polytropos keeps about this profile's use. What uninstall needs stays, and the command is the flag
+    that deleting this data takes, so --yes answers for it."""
+    home, state = hermes_home(), paths.state_dir()
+    data, profile = purge.folder(home), str(home)
+    print(f"This deletes {data}, with the doctor's last results and the dashboard's job logs, and this profile's lines "
+          f"in the routing log {state / board.TRACES} and its running turns in {state / 'live'}.")
+    if fx.yes:
+        print("Type yes to delete them: yes (--yes)")
+    elif _answer(fx, "Type yes to delete them: ") != "yes":
+        print("Nothing was deleted.")
+        return 0
+    try:
+        print(f"Deleted {data}." if purge.data(home) else f"{data} was not there.")
+        print(f"Lines deleted from the routing log: {purge.traces(profile, state)}. Running turns deleted: "
+              f"{purge.live(profile, state)}.")
+    except OSError as err:
+        print(f"Purge stopped: {type(err).__name__}: {err}. Run hermes polytropos purge again for the rest.")
+        return 1
+    print(f"These stay: {state / 'state.json'}, which uninstall needs to put back what Polytropos changed; "
+          "FreeLLMAPI's database and keys; the lines and turns of other profiles; and the canary results and caches "
+          f"in {paths.data_dir() / 'canary'} and {paths.cache_dir()}, which every profile shares. Backups that hermes "
+          f"backup made earlier still hold {data}.")
+    return 0
+
+
 _COMMANDS = {"doctor": _doctor, "setup": _setup, "default": _default, "install": _install, "adopt": _adopt,
-             "update": _update, "rollback": _rollback, "canary": _canary, "status": _status, "uninstall": _uninstall}
+             "update": _update, "rollback": _rollback, "canary": _canary, "status": _status, "uninstall": _uninstall,
+             "purge": _purge}
 
 
 def setup_parser(parser: argparse.ArgumentParser) -> None:
@@ -1092,6 +1122,7 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                    help="also delete FreeLLMAPI's database and keys after you type yes, or with --yes")
     p.add_argument("--remove-embedding-model", action="store_true",
                    help="also delete the embedding model that the memory part pulled into Ollama, without asking")
+    sub.add_parser("purge", help="delete this profile's routing log, job logs and doctor results, after you type yes")
     for p in sub.choices.values():  # every command takes it, so the dashboard can run any of them
         p.add_argument("--yes", action="store_true",
                        help="answer yes to the questions that are safe to answer so; a large download, a system "
