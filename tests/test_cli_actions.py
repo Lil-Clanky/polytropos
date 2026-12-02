@@ -195,6 +195,27 @@ def test_the_action_routes_answer_as_the_contract_says(api):
     assert missing.status_code == 404 and missing.json() == {"detail": "This profile has no such job"}
 
 
+def test_commands_that_change_the_machine_run_one_at_a_time_for_every_profile(api, tmp_home, monkeypatch):
+    url, gate, hermes = "/api/plugins/polytropos/", threading.Event(), sys.modules["hermes_constants"]
+    monkeypatch.setattr(api.module.jobs.Job, "cli", lambda job, argv: gate.wait(10) and 0)
+    monkeypatch.setattr(api.module.actions.shutil, "which", lambda name: f"/usr/bin/{name}")
+    first = api.client.post(url + "actions/install.graphify", json={}).json()["job"]
+    other = tmp_home / "profiles" / "work"
+    other.mkdir(parents=True)
+    hermes.get_hermes_home = lambda: other  # the same dashboard, another profile
+    busy = api.client.post(url + "actions/install.ast-grep", json={})
+    assert busy.status_code == 409 and busy.json() == {
+        "detail": "Install graphify is running. Polytropos runs its commands one at a time, so start this one when it ends"}
+    doctor = api.client.post(url + "doctor").json()["job"]  # it changes nothing, so it runs meanwhile
+    gate.set()
+    wait(other, doctor, module=api.module.jobs)
+    hermes.get_hermes_home = lambda: api.home
+    assert finished(api, first)["state"] == "done"
+    hermes.get_hermes_home = lambda: other
+    assert wait(other, api.client.post(url + "actions/install.ast-grep", json={}).json()["job"],
+                module=api.module.jobs)["state"] == "done"  # free again
+
+
 def test_a_failed_doctor_run_shows_why_and_its_output(api):
     url, act, gate = "/api/plugins/polytropos/", api.module.actions, threading.Event()
 

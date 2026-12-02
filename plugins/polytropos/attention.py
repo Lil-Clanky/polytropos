@@ -12,13 +12,28 @@ TTL = 15.0
 LEVELS = ("fail", "warn", "info")
 
 
+def _here(home: Path) -> bool:
+    """Whether the router reaches FreeLLMAPI on this machine."""
+    try:
+        return doctor.loopback(doctor.freellmapi_root(home))
+    except Exception:  # an unreadable router config: the check itself says what is wrong
+        return True
+
+
+def quick_checks(home: Path, hermes_version: str | None) -> tuple:
+    """The quick checks for this profile. Without a Hermes version there is nothing to compare, and a FreeLLMAPI on
+    another machine is the full run's to check: its answer can take seconds."""
+    here = _here(home)
+    return tuple(c for c in doctor.QUICK if (hermes_version or c is not doctor.check_hermes)
+                 and (here or c is not doctor.check_freellmapi))
+
+
 def quick(home: Path, hermes_version: str | None) -> list[dict]:
-    """The quick checks' results. Without a Hermes version there is nothing to compare, so that check stays out."""
+    """The quick checks' results."""
     path = cli._repo_file("versions.lock")
     lock = programs.load_lock(path) if path else {}
-    checks = tuple(c for c in doctor.QUICK if hermes_version or c is not doctor.check_hermes)
     ctx = cli.doctor_context(home, lock, cli.Effects(), hermes_version)
-    return [asdict(r) for r in doctor.run_checks(ctx, checks)]
+    return [asdict(r) for r in doctor.run_checks(ctx, quick_checks(home, hermes_version))]
 
 
 def _item(result: dict, home: Path) -> dict:
@@ -29,14 +44,14 @@ def _item(result: dict, home: Path) -> dict:
 
 def view(home: Path, hermes_version: str | None = None, *, now: Callable[[], float] = time.monotonic) -> dict:
     """{"items": [...], "checked_at": when the quick checks ran, "doctor_at": when the last full run ran or null}."""
-    fresh = board.cached(("attention", str(home)), lambda: {"results": quick(home, hermes_version),
-                                                            "checked_at": time.time()}, ttl=TTL, now=now)
+    fresh = board.cached(("attention", str(home)), lambda: {
+        "results": quick(home, hermes_version), "checked_at": time.time(),
+        "ran": {doctor.check_name(c) for c in quick_checks(home, hermes_version)}}, ttl=TTL, now=now)
     items = [_item(r, home) for r in fresh["results"] if r.get("status") in LEVELS]
-    last, quick_checks = board.last_doctor(home), {doctor.check_name(c) for c in doctor.QUICK}
-    titles = {item["title"] for item in items}
+    last, titles = board.last_doctor(home), {item["title"] for item in items}
     for r in (last or {}).get("results") or []:  # what only the full run sees; the quick checks are newer
         if isinstance(r, dict) and r.get("status") in ("fail", "warn") and r.get("label") not in titles \
-                and str(r.get("id") or "").split(".")[0] not in quick_checks:
+                and str(r.get("id") or "").split(".")[0] not in fresh["ran"]:
             items.append(_item(r, home))
     items.sort(key=lambda item: LEVELS.index(item["level"]))
     return {"items": items, "checked_at": fresh["checked_at"], "doctor_at": last.get("time") if last else None}

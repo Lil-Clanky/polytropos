@@ -1,8 +1,10 @@
-"""[188] On a managed Hermes install, Settings refuses with Hermes's own reason instead of saying Saved."""
+"""Settings refuses to save, instead of saying Saved, when the change could not be recorded: [188] on a managed Hermes
+install, with Hermes's own reason, and while a Polytropos command changes the record in state.json."""
 
 import importlib.util
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -12,7 +14,8 @@ MESSAGE = ("Cannot {action}: this Hermes installation is managed by nix.\n"
            "Use your package manager to upgrade or reinstall Hermes.")
 
 
-def test_settings_refuse_to_save_on_a_managed_install(tmp_home, monkeypatch):
+@pytest.fixture
+def settings(tmp_home, monkeypatch):
     fastapi = pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
     home = tmp_home / ".hermes"
@@ -35,11 +38,26 @@ def test_settings_refuse_to_save_on_a_managed_install(tmp_home, monkeypatch):
     monkeypatch.setattr(api, "models_view", lambda h: {"local": [], "cloud": {}})
     app = fastapi.FastAPI()
     app.include_router(api.router, prefix="/api")
-    client = TestClient(app)
-    refused = client.put("/api/settings/router", json={"show_steps": False})
+    return SimpleNamespace(client=TestClient(app), api=api, hermes=hc, saved=saved)
+
+
+def test_settings_refuse_to_save_on_a_managed_install(settings):
+    refused = settings.client.put("/api/settings/router", json={"show_steps": False})
     assert refused.status_code == 409 and refused.json()["detail"] == (
         "Cannot save settings: this Hermes installation is managed by nix. Use your package manager to upgrade or "
         "reinstall Hermes.")
-    assert saved == [] and not (api.board.paths.state_dir() / "state.json").exists()  # nothing for uninstall either
-    hc.is_managed = lambda: False
-    assert client.put("/api/settings/router", json={"show_steps": False}).status_code == 200 and len(saved) == 1
+    assert settings.saved == [] and not (settings.api.board.paths.state_dir() / "state.json").exists()  # nor uninstall
+    settings.hermes.is_managed = lambda: False
+    assert settings.client.put("/api/settings/router", json={"show_steps": False}).status_code == 200
+    assert len(settings.saved) == 1
+
+
+def test_settings_refuse_to_save_while_a_command_changes_the_record(settings):
+    settings.hermes.is_managed = lambda: False
+    with settings.api.state.lock():  # as hermes polytropos install holds it, in a terminal or a dashboard job
+        refused = settings.client.put("/api/settings/router", json={"show_steps": False})
+    assert refused.status_code == 409 and refused.json()["detail"] == (
+        "Polytropos is installing, updating or changing settings in another command right now. Save again when it "
+        "ends.")
+    assert settings.saved == []  # nothing written, so nothing that uninstall could not put back
+    assert settings.client.put("/api/settings/router", json={"show_steps": False}).status_code == 200

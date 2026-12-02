@@ -1,5 +1,6 @@
 """Background jobs for the dashboard: `hermes polytropos <command> --yes` in its own process, or a function in this
-one. One job per profile and action at a time. A job's output goes to plugin-data/polytropos/jobs/<id>.log and its
+one. One job per profile and action at a time, and of the jobs started alone, one for all profiles: those change
+what the machine shares. A job's output goes to plugin-data/polytropos/jobs/<id>.log and its
 state to <id>.json next to it, so a finished job still shows after the dashboard restarts; both go after a day.
 
 The child of a profile gets that profile's environment and secrets only, never those of the profile that launched the
@@ -29,10 +30,16 @@ _ID = re.compile(r"^[0-9a-f]{32}$")
 _lock = threading.Lock()
 _jobs: dict[str, "Job"] = {}  # id -> every job this process started, until it is a day old
 _running: dict[tuple[str, str], str] = {}  # (profile, action) -> id of the job that runs it
+ALONE = ("", "")  # in _running: the job that runs alone, for every profile
 
 
 class Busy(Exception):
-    """The same action already runs for this profile."""
+    """The same action already runs for this profile (running is None), or the job that runs alone runs: running is
+    its action."""
+
+    def __init__(self, running: str | None = None):
+        super().__init__(running or "")
+        self.running = running
 
 
 class JobError(Exception):
@@ -132,18 +139,23 @@ class Job:
         self.save()
 
 
-def start(home: Path, action: str, work: Callable[[Job], dict | None]) -> str:
-    """Run work(job) on a thread of its own and return the job's id. Busy while this action runs for this profile.
-    The thread keeps the request's context, which holds the profile that Hermes bound to it."""
+def start(home: Path, action: str, work: Callable[[Job], dict | None], *, alone: bool = False) -> str:
+    """Run work(job) on a thread of its own and return the job's id. Busy while this action runs for this profile,
+    and with alone, while another job that runs alone runs for any profile. The thread keeps the request's context,
+    which holds the profile that Hermes bound to it."""
     key = (str(home), action)
     with _lock:
         if key in _running:
-            raise Busy(action)
+            raise Busy()
+        if alone and ALONE in _running:
+            raise Busy(_jobs[_running[ALONE]].action)
         _clean(home)
         folder(home).mkdir(parents=True, exist_ok=True)
         job = Job(home, action)
         job.save()
         _jobs[job.id], _running[key] = job, job.id
+        if alone:
+            _running[ALONE] = job.id
     thread = threading.Thread(target=contextvars.copy_context().run, args=(_run, job, work, key), daemon=True,
                               name=f"polytropos-{action}")
     thread.start()
@@ -165,6 +177,8 @@ def _run(job: Job, work: Callable[[Job], dict | None], key: tuple[str, str]) -> 
             pass
         with _lock:
             _running.pop(key, None)
+            if _running.get(ALONE) == job.id:
+                del _running[ALONE]
 
 
 def get(home: Path, job_id: str) -> dict | None:

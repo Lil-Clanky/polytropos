@@ -18,6 +18,9 @@ from .state import State
 
 NAME = "ponytail"
 _SHA = re.compile(r"[0-9a-f]{40}")
+# For a ponytail that Polytropos did not clone, such as one Hermes installed before v0.23.2
+MOVE = ("Hermes refuses ponytail's plugin.json, so it cannot move this ponytail. Remove it with hermes plugins remove "
+        "ponytail, then run hermes polytropos install --only ponytail, which installs the pinned commit as a clone")
 
 
 class CloneError(Exception):

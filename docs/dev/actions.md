@@ -36,6 +36,7 @@ The body is `{"args": {...}}`, or empty for no arguments. The answer is `{"job":
 | 404 | There is no action with this id | `There is no such action` |
 | 409 | The action cannot run here now | Its `why` |
 | 409 | The same action runs for this profile already | `This action is already running for this profile` |
+| 409 | The action runs alone, and another such action runs, for any profile | `<label of the running one> is running. Polytropos runs its commands one at a time, so start this one when it ends` |
 | 409 | An instant action failed | Its error |
 | 500 | The job could not start | `The action could not start: <error type>` |
 
@@ -99,7 +100,14 @@ One entry per part, always in the same order: `polytropos`, `polytropos-router`,
 
 `updates_checked` is the time of the last `updates.check` answer that is less than a day old, or `null`. Run `updates.check` when the user asks, or when `updates_checked` is `null`; it is the only part of this API that asks the network.
 
-Polytropos updates only what it installed itself: the programs, and FreeLLMAPI when it runs it as a service. A program that was there before Polytropos installed anything gets no action and a note, and `update` leaves it. The plugins are Hermes's to update, so a plugin's note names `hermes plugins update <name>` and the Plugins page, and it gets no action of its own.
+Polytropos updates only what it installed itself: the programs that `state.json` records as its own installs, and FreeLLMAPI when it runs it as a service. A program that was there before Polytropos installed anything, or that `state.json` has no record of, gets no action and a note, and `update` leaves it. The plugins are Hermes's to update, so a plugin that is behind its pin gets a note and no action of its own. The note follows Hermes's install record in `plugins/.install-metadata.json`, because Hermes's update refuses a pinned plugin unless it came from Hermes's catalog:
+
+| Install record | The note says |
+|---|---|
+| From Hermes's catalog, or without a pin | `hermes plugins update <name>`, or Update on the Plugins page |
+| Pinned, as the pack install pins every plugin, or none | For `polytropos` and `polytropos-router`: `hermes plugins pack install --force` with the `hermes-pack.yaml` of the newer release. For `superpowers`: `hermes plugins install <repo> --force --ref <commit>` with its pin. |
+
+ponytail is the exception: Hermes refuses its `plugin.json`, so no Hermes command moves it. The clone that Polytropos made gets `ponytail.install`, which moves it; any other ponytail gets a note to remove it with `hermes plugins remove ponytail` and install it again with `hermes polytropos install --only ponytail`.
 
 ## The registry
 
@@ -107,7 +115,7 @@ An action is a function `run(args, job)`, registered with the decorator in `acti
 
 ```python
 @actions.action(id, label, part, confirm=None, platforms=None, slow=True, *,
-                args=None, available=None, command=())
+                args=None, available=None, command=(), alone=False)
 def run(args: dict, job: jobs.Job | None) -> dict | None: ...
 ```
 
@@ -122,6 +130,7 @@ def run(args: dict, job: jobs.Job | None) -> dict | None: ...
 | `args` | The allowed values per argument, such as `{"days": (1, 7, 30)}`. Every argument is optional. A value must be a string or an integer in its list; anything else is a 400. |
 | `available` | `available(home) -> str | None`: why the action cannot run for this profile now, or `None`. An exception in it counts as a reason, so one broken check does not break the list. |
 | `command` | The `hermes polytropos` arguments that the action stands for, such as `("install", "--only", "qmd")`. A doctor fix that names this command becomes this action. |
+| `alone` | `True` for an action that changes what the profiles share: `state.json`, the programs or the FreeLLMAPI service. Its job starts only while no other such job runs, for any profile. Every action that runs `install`, `update`, `rollback` or `default` has it, and `canary.run`. |
 
 After an action, `actions.changed(home)` drops the cached status, attention and program versions, so the dashboard shows the change at once.
 
@@ -180,7 +189,9 @@ A module in `MODULES` must not be needed by `actions.py`'s own imports (`board`,
 
 ## Jobs
 
-`jobs.start(home, action, work)` runs `work(job)` on a thread of its own and returns the job's id, a random 32-character hex string. One job per profile and action runs at a time; a second start raises `jobs.Busy`. The thread runs in a copy of the request's context, which holds the profile that Hermes bound to it.
+`jobs.start(home, action, work, alone=False)` runs `work(job)` on a thread of its own and returns the job's id, a random 32-character hex string. One job per profile and action runs at a time; a second start raises `jobs.Busy`. With `alone`, one such job runs for all profiles at a time, and a second one raises `jobs.Busy` whose `running` names the action that runs; `actions.busy_text` turns it into the 409's sentence. Jobs that are not alone, such as the doctor's, run meanwhile. The thread runs in a copy of the request's context, which holds the profile that Hermes bound to it.
+
+The dashboard's jobs are one side. A terminal, or a second dashboard, can start a command too, and each command loads `state.json` when it starts and writes the whole file back as it goes, so two at once would each drop the other's records. So `setup`, `default`, `install`, `adopt`, `update`, `rollback` and `uninstall` hold a lock on `state.json` (`state.lock()`, on the file `state.lock` next to it) for their whole run, and so does the doctor while it writes the router as the default model. The lock does not wait: while another process holds it, the command prints `Another hermes polytropos command is installing, updating or changing settings on this machine, here or in the dashboard. Run this one again when it ends.` and exits with status 1, so its job fails with that line. `PUT /settings/{section}` takes the same lock before it writes, and answers 409 with `Polytropos is installing, updating or changing settings in another command right now. Save again when it ends.` while a command holds it. The other commands only read `state.json`, and `purge` and `canary` do not touch it. The lock goes with the process that holds it, so a command that crashes holds it no longer.
 
 `job.cli(argv)` starts `hermes polytropos <argv> --yes` with the Hermes that runs the dashboard, with no input, standard error merged into the output, and no console window on Windows. Its environment is that of the profile: Hermes serves every profile from one process whose environment is the launch profile's, so the child gets `served_profile_child_env(target_home=<profile>, inherit_credentials=True)` from Hermes's `tools.environments.local`, which leaves out the launch profile's secrets and adds this profile's own. Outside Hermes the child gets the short environment of the programs Polytropos runs, which holds no keys. `HERMES_HOME` is the profile, and the child runs unbuffered in UTF-8 without colors.
 
@@ -196,7 +207,7 @@ Every doctor result has an `id`, a `part`, a `status`, a `label`, a `detail` and
 
 `hermes polytropos doctor --json` prints `{"time": ..., "counts": {"ok": 9, "warn": 2}, "results": [...]}` and nothing else on standard output. It asks nothing and exits with status 1 when a check fails.
 
-The quick checks, `doctor.QUICK`, reach no network beyond this machine and together take well under a second: Hermes's version, the plugins, FreeLLMAPI on its local port, an old `router:` section, the gateway's router code, rtk and key files. The other checks may ask a cloud endpoint or start a process per program, so they run only in a full doctor run.
+The quick checks, `doctor.QUICK`, reach no network beyond this machine and together take well under a second: Hermes's version, the plugins, FreeLLMAPI, an old `router:` section, the gateway's router code, rtk and key files. The FreeLLMAPI check is quick only while the router reaches FreeLLMAPI on this machine (`localhost` or a loopback address): `attention.quick_checks` leaves a FreeLLMAPI on another machine, whose answer can take seconds, to the full run, and `GET /attention` then shows the full run's FreeLLMAPI result. For such a FreeLLMAPI that does not answer, the check says `FreeLLMAPI does not answer at <address>` without a fix, since Polytropos runs no FreeLLMAPI there. The other checks may ask a cloud endpoint or start a process per program, so they run only in a full doctor run.
 
 ### A gateway that runs old router code
 
@@ -216,10 +227,12 @@ Every `hermes polytropos` command takes `--yes`, so a job can run it without inp
 
 `setup --yes` makes the router the default model and keeps the default FreeLLMAPI URL. `uninstall --purge-data --yes` deletes FreeLLMAPI's data without the typed `yes`, because `--purge-data` is that deletion's own flag, and `purge --yes` does the same for purge, which is a command of its own. `default` asks nothing.
 
-## PUT /settings on a managed install
+## PUT /settings when it cannot record the change
+
+While a Polytropos command holds the lock on `state.json`, `PUT /settings/{section}` answers 409 and writes nothing, as [Jobs](#jobs) says.
 
 On a Hermes that a package manager manages (`HERMES_MANAGED`, or a `.managed` marker as on NixOS), Hermes's `save_config` writes nothing and says so only on standard error. `PUT /settings/{section}` then answers 409 with Hermes's own reason on one line, `Cannot save settings: this Hermes installation is managed by <system>. Use your package manager to upgrade or reinstall Hermes.`, writes nothing and records nothing for uninstall. It is 409 and not 403, as in Hermes's own routes, because the Desktop reads a 403 as a failed login.
 
 ## Tests
 
-`tests/test_cli_yes.py`, `test_cli_jobs.py`, `test_cli_actions.py` (with the routes), `test_cli_attention.py`, `test_cli_parts.py` and `test_cli_doctor.py`. They use no network: jobs that run a command start the test's own Python, and the update check gets its answers from a fake. The actions of part 2 have theirs in `test_cli_setup.py` (`router.make_default`), `test_cli_ponytail.py`, `test_cli_purge.py` (`traces.clear`) and `test_cli_managed.py`.
+`tests/test_cli_yes.py`, `test_cli_jobs.py`, `test_cli_actions.py` (with the routes, and the jobs that run alone), `test_cli_attention.py`, `test_cli_parts.py`, `test_cli_doctor.py` and `test_cli_lock.py` (the lock on `state.json`, held by another process). They use no network: jobs that run a command start the test's own Python, and the update check gets its answers from a fake. The actions of part 2 have theirs in `test_cli_setup.py` (`router.make_default`), `test_cli_ponytail.py`, `test_cli_purge.py` (`traces.clear`) and `test_cli_managed.py` (Settings on a managed install and while a command holds the lock). `test_cli_freellmapi_address.py` covers a FreeLLMAPI on another machine and the key that never follows a redirect.

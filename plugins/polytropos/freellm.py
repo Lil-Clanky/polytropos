@@ -16,6 +16,7 @@ import http.client
 from pathlib import Path
 from typing import Callable
 
+from . import board
 from ._shared import paths
 from .programs import child_env
 from .services import ServiceManager, ServiceSpec
@@ -96,9 +97,12 @@ def api_key() -> str | None:
 
 
 def _default_get(url: str, headers: dict) -> tuple[int, bytes]:
-    """(0, b"") when the connection is refused, (-1, b"") when something listens but does not answer HTTP."""
+    """(0, b"") when the connection is refused, (-1, b"") when something listens but does not answer HTTP. A request
+    with the key goes to the address only, past no proxy, and a redirect ends as its 3xx status."""
+    request = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=3) as resp:
+        with (board._opener().open(request, timeout=3) if "Authorization" in headers
+              else urllib.request.urlopen(request, timeout=3)) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as err:
         try:

@@ -5,25 +5,28 @@ Uninstall puts back what Polytropos changed. For `config.yaml` it uses the confi
 ## Making a change
 
 ```python
-from polytropos import filechanges
+from polytropos import filechanges, state as record
 from polytropos.state import load_state, save_state
 
-state = load_state()
-filechanges.change(state, str(home), Path.home() / ".config" / "ponytail" / "config.json", "lite", key="defaultMode")
-filechanges.change(state, str(home), rtk_config, ["ls", "cat"], key="hooks.exclude_commands")
-filechanges.change(state, str(home), home / ".env", str(home / "rtk.db"), key="RTK_DB_PATH")
-filechanges.change(state, str(home), project / "AGENTS.md", new_text)  # a whole file
-save_state(state)
+with record.lock():  # raises record.Busy at once while a hermes polytropos command holds it
+    state = load_state()
+    filechanges.change(state, str(home), Path.home() / ".config" / "ponytail" / "config.json", "lite", key="defaultMode")
+    filechanges.change(state, str(home), rtk_config, ["ls", "cat"], key="hooks.exclude_commands")
+    filechanges.change(state, str(home), home / ".env", str(home / "rtk.db"), key="RTK_DB_PATH")
+    filechanges.change(state, str(home), project / "AGENTS.md", new_text)  # a whole file
+    save_state(state)
 ```
 
-`change(state, profile, path, new, key=None)` writes the change and records it under the profile; the caller saves the state. The profile is the Hermes home as a string, as everywhere in `state.json`.
+`change(state, profile, path, new, key=None)` writes the change and records it under the profile; the caller saves the state. The profile is the Hermes home as a string, as everywhere in `state.json`. Hold `state.lock()` from the load to the save, as the commands that change `state.json` do, so a command that runs meanwhile does not write over the record ([Jobs](actions.md#jobs) has the rest). Inside a `hermes polytropos` command that already holds it, such as `install`, do not take it again: a second hold in the same process is refused too.
 
 | `key` | `new` | The file |
 |---|---|---|
 | `None` | The whole text | Any text file but a `.env` file. Its text comes back byte for byte, line ends included. |
-| A top-level key | A JSON value | A `.json` file that holds an object. The file is written again with an indent of 2. |
-| `table.key`, or `key` at the top | A string, number, boolean or flat array | A `.toml` file. Only the key's line changes. A key in a new table adds the table at the end. |
-| A variable name | One line of text | A `.env` file. Only the variable's line changes; a new one goes at the end. |
+| A top-level key | A JSON value | A `.json` file that holds an object. The file is written again with an indent of 2, in the file's line ends (CRLF when it has one), with a final line end only when the file had one. |
+| `table.key`, or `key` at the top | A string, number, boolean or flat array | A `.toml` file. Only the key's line changes, and it keeps its indent, its spacing around `=` and a comment after the value. A key in a new table adds the table at the end. |
+| A variable name | One line of text | A `.env` file. Only the last definition of the variable changes, the one that counts, as in a shell, and it keeps an `export ` before it. An earlier definition stays. A new variable goes at the end. |
+
+In a `.toml` or `.env` file every other line stays as it was, with its own line end. A new line gets the file's line end (CRLF when the file has one), and a file without a final line end stays without one.
 
 It raises `ValueError`, and writes and records nothing, when:
 
@@ -50,7 +53,8 @@ A missing file is created with mode 0600, and an existing one keeps its mode. Ea
 
 - When the file still holds what Polytropos wrote, the old value comes back. A key without `old` goes, and a file without `old` is deleted. A file that came with its key (`created`) is deleted when nothing else is left in it.
 - When the file holds the old value already, nothing happens.
-- When the value changed since, by hand or by another program, uninstall prints `<key> in <path> was changed after Polytropos changed it, so uninstall leaves it as it is.` and leaves it. A file that no longer parses is left the same way.
+- When the value changed since, by hand or by another program, uninstall prints `<key> in <path> was changed after Polytropos changed it, so uninstall leaves it as it is.` and leaves it. A file that no longer parses, or a value that is now written in a form Polytropos does not change, such as a TOML array over several lines, is left the same way, with `<key> in <path> no longer reads as Polytropos wrote it, so uninstall leaves it as it is.`
+- In a `.env` file, removing the variable that Polytropos added removes its last definition only. An earlier definition, which the user added since, then counts again and stays.
 - When a write fails, uninstall prints `Restoring <key> in <path> failed: <error type>. The next uninstall tries again.`, keeps the record and exits with status 1.
 
 The record goes in all cases but the last. Uninstall prints paths and key names, never values.

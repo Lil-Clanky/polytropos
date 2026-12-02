@@ -57,6 +57,43 @@ def test_keys_go_back_to_their_old_values_and_the_rest_stays(tmp_home, capsys):
     assert env.read_text() == "FREELLMAPI_API_KEY=not-a-real-key\nRTK_DB_PATH=/old.db\n"
 
 
+def test_a_key_change_touches_only_its_line(tmp_home, capsys):
+    env, rtk, config = tmp_home / ".hermes" / ".env", tmp_home / "config.toml", tmp_home / "config.json"
+    env.parent.mkdir()
+    before = b"export RTK_DB_PATH=/first.db\r\n# the user's\r\nexport RTK_DB_PATH=/old.db"  # CRLF, no final line end
+    env.write_bytes(before)
+    rtk.write_bytes(b"[tracking]\r\n  history_days = 90  # three months\r\n")
+    config.write_bytes(b'{"defaultMode": "full"}\r\n')
+    changed(tmp_home, (env, "/profile/rtk.db", "RTK_DB_PATH"), (env, "/q.log", "GRAPHIFY_QUERY_LOG"),
+            (rtk, 30, "tracking.history_days"), (config, "lite", "defaultMode"))
+    # the last definition counts, as in a shell, so only it changes; the earlier one and the export prefix stay
+    assert env.read_bytes() == (b"export RTK_DB_PATH=/first.db\r\n# the user's\r\nexport RTK_DB_PATH=/profile/rtk.db\r\n"
+                                b"GRAPHIFY_QUERY_LOG=/q.log")
+    assert rtk.read_bytes() == b"[tracking]\r\n  history_days = 30  # three months\r\n"
+    assert config.read_bytes() == b'{\r\n  "defaultMode": "lite"\r\n}\r\n'
+    uninstall(capsys)
+    assert env.read_bytes() == before and rtk.read_bytes() == b"[tracking]\r\n  history_days = 90  # three months\r\n"
+    assert config.read_bytes() == b'{\r\n  "defaultMode": "full"\r\n}\r\n'  # JSON is written anew, in its line ends
+
+
+def test_removing_the_line_polytropos_added_leaves_the_users_own(tmp_home, capsys):
+    env = tmp_home / ".hermes" / ".env"
+    env.parent.mkdir()
+    changed(tmp_home, (env, "/q.log", "GRAPHIFY_QUERY_LOG"))
+    env.write_text("GRAPHIFY_QUERY_LOG=/mine.log\n" + env.read_text())  # an earlier definition, added since
+    assert "GRAPHIFY_QUERY_LOG" not in uninstall(capsys)  # restored, so nothing to say
+    assert env.read_text() == "GRAPHIFY_QUERY_LOG=/mine.log\n"
+
+
+def test_a_value_written_anew_in_another_form_stays(tmp_home, capsys):
+    rtk = tmp_home / "config.toml"
+    rtk.write_text(RTK)
+    changed(tmp_home, (rtk, ["ls", "cat"], "hooks.exclude_commands"))
+    rtk.write_text(rtk.read_text().replace('["ls", "cat"]', '[\n  "ls",\n  "cat",\n]'))  # the same value on 4 lines
+    assert f"hooks.exclude_commands in {rtk} no longer reads as Polytropos wrote it" in uninstall(capsys)
+    assert tomllib.loads(rtk.read_text())["hooks"]["exclude_commands"] == ["ls", "cat"]
+
+
 def test_a_whole_file_comes_back_byte_for_byte_or_goes(tmp_home, capsys):
     kept, added = tmp_home / "AGENTS.md", tmp_home / ".graphifyrc.json"
     kept.write_bytes(b"# Agents\r\nkeep these line ends\r\n")

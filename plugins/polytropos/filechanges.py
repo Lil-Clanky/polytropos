@@ -65,9 +65,39 @@ def _toml_value(value) -> str:
     return json.dumps(value)
 
 
+def _split(text: str) -> tuple[list[str], list[str], str, bool]:
+    """The lines without their ends, each line's own end, the end a new line gets (CRLF in a file that has one), and
+    whether the text ends with a line end."""
+    pieces = re.findall(r"[^\n]*\n|[^\n]+", text)
+    ends = ["\r\n" if p.endswith("\r\n") else "\n" if p.endswith("\n") else "" for p in pieces]
+    lines = [p[:len(p) - len(end)] for p, end in zip(pieces, ends)]
+    return lines, ends, "\r\n" if "\r\n" in text else "\n", not text or text.endswith("\n")
+
+
+def _join(lines: list[str], ends: list[str], nl: str, final: bool) -> str:
+    """The lines as text: each with its own end, a new one with nl, and the last as the file ended."""
+    ends = [end or nl for end in ends]
+    if ends and not final:
+        ends[-1] = ""
+    return "".join(line + end for line, end in zip(lines, ends))
+
+
+def _comment(line: str) -> int | None:
+    """Where a TOML line's comment starts: the first # after a whole key and value."""
+    for i, char in enumerate(line):
+        if char == "#":
+            try:
+                tomllib.loads(line[:i])
+                return i
+            except tomllib.TOMLDecodeError:  # a # inside a string
+                continue
+    return None
+
+
 def _put_toml(text: str, key: str, value) -> str:
+    """Only the key's line changes: its indent, spacing and comment stay, as do the other lines and the line ends."""
     table, _, name = key.rpartition(".")
-    lines, current = text.splitlines(), ""
+    (lines, ends, nl, final), current = _split(text), ""
     start, end = (0 if not table else None), None
     for i, line in enumerate(lines):
         if not line.lstrip().startswith("["):
@@ -81,38 +111,49 @@ def _put_toml(text: str, key: str, value) -> str:
     if start is None:  # no such table yet
         if value is _GONE:
             return text
-        return "\n".join([*lines, *([""] if lines else []), f"[{table}]", f"{name} = {_toml_value(value)}"]) + "\n"
+        added = [*([""] if lines else []), f"[{table}]", f"{name} = {_toml_value(value)}"]
+        return _join(lines + added, ends + [""] * len(added), nl, final)
     end = len(lines) if end is None else end
     at = next((i for i in range(start, end) if re.match(rf"\s*{re.escape(name)}\s*=", lines[i])), None)
     if at is not None:
+        line = lines[at]
         try:
-            tomllib.loads(lines[at])
+            tomllib.loads(line)
         except tomllib.TOMLDecodeError:
             raise ValueError(f"{key} spans several lines, which Polytropos does not change") from None
-        lines[at:at + 1] = [] if value is _GONE else [f"{name} = {_toml_value(value)}"]
+        if value is _GONE:
+            del lines[at], ends[at]
+        else:
+            cut = _comment(line)
+            tail = "" if cut is None else line[len(line[:cut].rstrip()):]  # the comment and the space before it
+            lines[at] = re.match(rf"\s*{re.escape(name)}\s*=\s*", line).group(0) + _toml_value(value) + tail
     elif value is not _GONE:
         at = end
         while at > start and not lines[at - 1].strip():
             at -= 1
         lines.insert(at, f"{name} = {_toml_value(value)}")
-    return "\n".join(lines) + "\n"
+        ends.insert(at, "")
+    return _join(lines, ends, nl, final)
 
 
 def _put_env(text: str, key: str, value) -> str:
+    """Only the last definition changes, as it is the one that counts: its export prefix stays, as do the other lines
+    and the line ends. _GONE removes that one line, so an earlier definition counts again."""
     if value is not _GONE and (not isinstance(value, str) or "\n" in value or "\r" in value):
         raise ValueError(f"{key} takes one line of text")
-    lines, placed = [], False
-    for line in text.splitlines():
-        found = _ENV.match(line)
-        if found and found.group(1) == key:
-            if value is not _GONE and not placed:
-                lines.append(f"{key}={value}")
-            placed = True
-        else:
-            lines.append(line)
-    if value is not _GONE and not placed:
+    lines, ends, nl, final = _split(text)
+    found = [(i, m) for i, m in enumerate(map(_ENV.match, lines)) if m and m.group(1) == key]
+    if not found:
+        if value is _GONE:
+            return text
         lines.append(f"{key}={value}")
-    return "\n".join(lines) + ("\n" if lines else "")
+        ends.append("")
+    elif value is _GONE:
+        del lines[found[-1][0]], ends[found[-1][0]]
+    else:
+        at, m = found[-1]
+        lines[at] = lines[at][:m.start(2)] + value
+    return _join(lines, ends, nl, final)
 
 
 def _put(kind: str, text: str, key: str, value) -> str:
@@ -125,10 +166,13 @@ def _put(kind: str, text: str, key: str, value) -> str:
             data.pop(key, None)
         else:
             data[key] = value
-        new = json.dumps(data, indent=2) + "\n"
+        *_, nl, final = _split(text)
+        new = json.dumps(data, indent=2).replace("\n", nl) + (nl if final else "")  # JSON escapes its own newlines
     else:
         new = (_put_toml if kind == "toml" else _put_env)(text, key, value)
-    if _get(kind, new, key) != value:  # the file must read back as meant
+    # The file must read back as meant. A .env may hold an earlier definition of the key, the user's, which counts
+    # once the line Polytropos wrote is gone.
+    if _get(kind, new, key) != value and not (kind == "env" and value is _GONE):
         raise ValueError(f"Polytropos could not write {key}")
     return new
 
@@ -203,7 +247,10 @@ def undo(record: dict) -> str | None:
             _write(path, old)
         return None
     kind = _kind(path)
-    text = _put(kind, _text(path) or "", key, old)
+    try:
+        text = _put(kind, _text(path) or "", key, old)
+    except ValueError:  # such as a value that now spans several lines
+        return f"{where(record)} no longer reads as Polytropos wrote it, so uninstall leaves it as it is."
     empty = not text.strip() if kind == "env" else _no_values(json.loads(text) if kind == "json" else tomllib.loads(text))
     if record.get("created") and empty:
         path.unlink()  # the file came with the key

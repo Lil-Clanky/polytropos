@@ -35,6 +35,7 @@ class Action:
     args: dict = field(default_factory=dict)  # argument -> the values it may take; every argument is optional
     available: Callable[[Path], str | None] | None = None  # why it cannot run for this profile now, or None
     command: tuple[str, ...] = ()  # the `hermes polytropos` arguments it stands for, as doctor fixes name them
+    alone: bool = False  # its job runs while no other such job runs, for any profile
 
 
 REGISTRY: dict[str, Action] = {}
@@ -50,13 +51,13 @@ class Unavailable(Exception):
 
 def action(id: str, label: str, part: str, confirm: str | None = None, platforms=None, slow: bool = True, *,
            args: dict | None = None, available: Callable[[Path], str | None] | None = None,
-           command: tuple[str, ...] = ()) -> Callable:
+           command: tuple[str, ...] = (), alone: bool = False) -> Callable:
     """Register `run(args, job)` as an action."""
     def register(run: Callable) -> Callable:
         if id in REGISTRY:
             raise ValueError(f"the action {id} is registered twice")
         REGISTRY[id] = Action(id, label, part, run, confirm, tuple(platforms) if platforms else None, slow,
-                              dict(args or {}), available, tuple(command))
+                              dict(args or {}), available, tuple(command), alone)
         return run
     return register
 
@@ -114,7 +115,16 @@ def start(action_id: str, args, home: Path) -> dict:
             return a.run(args, job)
         finally:
             changed(home)
-    return {"job": jobs.start(home, a.id, work)}
+    return {"job": jobs.start(home, a.id, work, alone=a.alone)}
+
+
+def busy_text(busy: jobs.Busy) -> str:
+    """Why an action cannot start while a job runs, in words to show."""
+    if busy.running is None:
+        return "This action is already running for this profile"
+    other = REGISTRY.get(busy.running)
+    return (f"{other.label if other else busy.running} is running. Polytropos runs its commands one at a time, so "
+            "start this one when it ends")
 
 
 def changed(home: Path) -> None:
@@ -155,7 +165,8 @@ def report(home: Path, results: list[dict], when: float | None = None) -> dict:
 # --- the actions that run Polytropos's own commands
 
 def _cli(*argv: str) -> Callable:
-    """An action that runs `hermes polytropos <argv> --yes` as a job."""
+    """An action that runs `hermes polytropos <argv> --yes` as a job. Register it with alone=True: such a command
+    changes what the profiles share, the record in state.json, the programs or the FreeLLMAPI service."""
     def run(args: dict, job: jobs.Job) -> dict:
         code = job.cli(list(argv))
         if code:
@@ -213,22 +224,23 @@ _INSTALLS = (  # (name for install --only, part, label, confirm, available)
 )
 for _name, _part, _label, _confirm, _available in _INSTALLS:
     action(f"install.{_name}", _label, _part, _confirm, available=_available,
-           command=("install", "--only", _name))(_cli("install", "--only", _name))
+           command=("install", "--only", _name), alone=True)(_cli("install", "--only", _name))
 
 action("ponytail.install", "Install ponytail", "ponytail",
        "This clones ponytail at the commit Polytropos pins into this profile's plugins folder and enables it, or moves "
        "the clone Polytropos made to that commit. Restart the gateway afterwards.", available=_needs("git"),
-       command=("install", "--only", "ponytail"))(_cli("install", "--only", "ponytail"))
+       command=("install", "--only", "ponytail"), alone=True)(_cli("install", "--only", "ponytail"))
 action("update.programs", "Update the programs", "polytropos",
-       "This moves the programs to the versions Polytropos pins. Programs installed outside Polytropos stay as they "
-       "are.", command=("update", "programs"))(_cli("update", "programs"))
+       "This moves the programs that Polytropos installed to the versions it pins. Other programs stay as they are.",
+       command=("update", "programs"), alone=True)(_cli("update", "programs"))
 action("update.freellmapi", "Update FreeLLMAPI", "freellmapi",
        "This backs up FreeLLMAPI's database and keys, then moves it to the pinned release. When the new release fails "
-       "its checks, it goes back by itself.", available=_managed, command=("update", "freellmapi"))(
+       "its checks, it goes back by itself.", available=_managed, command=("update", "freellmapi"), alone=True)(
     _cli("update", "freellmapi"))
 action("rollback.freellmapi", "Restore FreeLLMAPI's backup", "freellmapi",
        "FreeLLMAPI's database and keys go back to the backup from its last update. What changed since then is lost.",
-       available=_managed, command=("rollback", "freellmapi"))(_cli("rollback", "freellmapi", "--discard-changes"))
+       available=_managed, command=("rollback", "freellmapi"), alone=True)(
+    _cli("rollback", "freellmapi", "--discard-changes"))
 
 
 def _router_not_default(home: Path) -> str | None:
@@ -241,8 +253,8 @@ def _router_not_default(home: Path) -> str | None:
 
 action("router.make_default", "Make the router the default model", "polytropos-router",
        "This makes the Polytropos router this profile's default model: provider polytropos-router, model auto. "
-       "Uninstall puts the model you have now back.", available=_router_not_default, command=("default",))(
-    _cli("default"))
+       "Uninstall puts the model you have now back.", available=_router_not_default, command=("default",),
+       alone=True)(_cli("default"))
 
 
 @action("traces.clear", "Clear the routing log", "polytropos-router",
@@ -259,7 +271,7 @@ def _clear_traces(args: dict, job: jobs.Job) -> dict:
 action("canary.run", "Test the cloud models", "stack-canary",
        "This sends a few test requests to each cloud model in the routes, which uses some of their free quota.",
        available=lambda home: None if shutil.which("canary") else "stack-canary is not installed",
-       command=("canary", "run"))(_cli("canary", "run"))
+       command=("canary", "run"), alone=True)(_cli("canary", "run"))
 
 
 @action("doctor.run", "Run the doctor", "polytropos", command=("doctor",))

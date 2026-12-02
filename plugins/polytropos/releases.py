@@ -20,7 +20,12 @@ COMPONENTS = {
     "ast-grep": ("ast-grep", None, "version"),
     "ponytail": ("plugins.ponytail", "DietrichGebert/ponytail", "tag"),
     "superpowers": ("plugins.superpowers", "obra/superpowers", "tag"),
+    "opencode": ("optional.opencode", None, "version"),
+    "qmd": ("optional.qmd", None, "version"),
+    "context7": ("optional.context7", None, "version"),
 }
+# Left out: Ollama follows the stack-canary matrix rather than its newest release, stack-canary pins a commit of a
+# repository without releases, and scripts/release.py moves Polymetis's ref in hermes-pack.yaml at each release.
 
 
 def http_fetch(url: str, timeout: float = 30) -> bytes:
@@ -78,4 +83,6 @@ def latest_version(name: str, lock: dict, fetch: Fetch) -> str:
         return latest_tag(repo, fetch)
     if name == "freellmapi-cli":
         return npm_version("freellmapi", fetch)
+    if COMPONENTS[name][0].startswith("optional."):  # the optional programs are npm packages
+        return npm_version(section(lock, name)["package"], fetch)
     return pypi_version(section(lock, name)["package"], fetch)

@@ -2,6 +2,7 @@
 
 import fnmatch
 import importlib
+import ipaddress
 import json
 import os
 import platform as _platform
@@ -148,9 +149,10 @@ def check_plugins(ctx: DoctorContext) -> list[CheckResult]:
             continue
         name, record = installed[key]
         revision = str(record.get("revision") or "").lower()
-        if revision != pinned:
+        if revision != pinned:  # [50] ponytail: Hermes cannot move it, so the detail says what does
             results.append(CheckResult("warn", f"plugin {name} is at {revision[:7] or 'an unknown commit'}, "
-                                               f"the pack pins {pinned[:7]}", id=part, part=part))
+                                               f"the pack pins {pinned[:7]}", ponytail.MOVE if part == "ponytail" else "",
+                                       id=part, part=part))
         else:
             good.append(name)
     return ([CheckResult("ok", "plugins: " + ", ".join(good))] if good else []) + results
@@ -161,12 +163,25 @@ def freellmapi_root(hermes_home: Path) -> str:
     return board.freellmapi_url(board.router_config(hermes_home))
 
 
+def loopback(url: str) -> bool:
+    """Whether the URL's host is this machine."""
+    host = urlsplit(url).hostname or ""
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def check_freellmapi(ctx: DoctorContext) -> list[CheckResult]:
     services = ServiceManager(platform=ctx.platform, run=ctx.run, home=ctx.home)
     root = freellmapi_root(ctx.hermes_home)
     where, port = shown_url(root).split("://", 1)[-1], urlsplit(root).port or PORT
     fl = FreeLLM(run=ctx.run, http_get=ctx.http_get, services=services, url=root)
     found = fl.detect()
+    if not loopback(root) and not found.is_freellmapi:  # what holds a port on another machine is not this one's to say
+        return [CheckResult("fail", f"FreeLLMAPI does not answer at {where}",
+                            "Polytropos runs no FreeLLMAPI on another machine. Start it where it runs, or change "
+                            "upstreams.freellmapi.base_url of the polytropos-router entry in config.yaml")]
     if not found.listening:
         label = f"FreeLLMAPI is not running on {where}"
         if ctx.platform == "win32":  # Polytropos runs no FreeLLMAPI there
@@ -565,7 +580,8 @@ CHECKS = (check_hermes, check_plugins, check_freellmapi, check_node, check_route
           check_gateway_code, check_programs, check_rtk, check_canary, check_fit, check_key_files, check_profiles,
           check_ponytail, check_sleep, check_memory)
 # No network beyond this machine and well under a second together, so the dashboard can poll them. The router and
-# memory checks may ask a cloud endpoint, and the programs checks start a process per program.
+# memory checks may ask a cloud endpoint, and the programs checks start a process per program. The FreeLLMAPI check
+# polls only a FreeLLMAPI on this machine: attention.quick_checks leaves one elsewhere to the full run.
 QUICK = (check_hermes, check_plugins, check_freellmapi, check_old_router_section, check_gateway_code, check_rtk,
          check_key_files)
 PARTS = {"freellmapi": "freellmapi", "node": "freellmapi", "router": "polytropos-router",

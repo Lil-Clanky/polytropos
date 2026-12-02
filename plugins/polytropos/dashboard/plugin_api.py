@@ -4,6 +4,7 @@ Hermes imports this file on its own, without a package, so it loads the polytrop
 Every route works on the profile of the request: Hermes binds it, with its secret scope, before the handler runs.
 The handlers are plain functions, so Hermes runs them on its thread pool: they read files and ask local APIs."""
 
+import contextlib
 import importlib
 import importlib.util
 import shutil
@@ -210,7 +211,7 @@ def put_settings(section: str, values: dict = Body(...)):
     _refuse_when_managed()  # cli work package [188]
     _pkg._stub_router()
     home = _home()
-    with _config_lock():
+    with _config_lock(), _record_lock():  # cli work package: the lock on state.json
         raw, config = board.config(home), load_config()  # load_config fills in defaults and ${VAR}s
         try:
             planned = settings.changes(section, config, values)
@@ -221,7 +222,7 @@ def put_settings(section: str, values: dict = Body(...)):
         if planned:
             save_config(config)
         record = [(key, settings.dig(raw, key), new) for key, _, new in planned if settings.recorded(key)]
-        if record:  # shortcut: one dashboard process at a time; setup running in a terminal meanwhile can lose one
+        if record:
             saved = state.load_state()
             for key, old, new in record:
                 state.record_config_change(saved, str(home), key, old, new)
@@ -241,6 +242,18 @@ def _refuse_when_managed() -> None:
         return
     if is_managed():
         raise HTTPException(status_code=409, detail=" ".join(format_managed_message("save settings").split()))
+
+
+@contextlib.contextmanager
+def _record_lock():
+    """While a Polytropos command holds the lock on state.json, a save here would record its change in a copy that the
+    command then writes over, so uninstall could not put it back. Refuse before anything is written."""
+    try:
+        with state.lock():
+            yield
+    except state.Busy:
+        raise HTTPException(status_code=409, detail="Polytropos is installing, updating or changing settings in another "
+                                                    "command right now. Save again when it ends.") from None
 
 
 actions = importlib.import_module(_pkg.__name__ + ".actions")
@@ -293,8 +306,8 @@ def run_action(action_id: str, body: Any = Body(default=None)):
         raise HTTPException(status_code=400, detail=str(error))
     except (actions.Unavailable, jobs.JobError) as error:  # JobError: an instant action that failed
         raise HTTPException(status_code=409, detail=str(error))
-    except jobs.Busy:
-        raise HTTPException(status_code=409, detail="This action is already running for this profile")
+    except jobs.Busy as busy:
+        raise HTTPException(status_code=409, detail=actions.busy_text(busy))
     except OSError as error:
         raise HTTPException(status_code=500, detail=f"The action could not start: {type(error).__name__}")
 

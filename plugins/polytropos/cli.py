@@ -2,7 +2,6 @@
 purge."""
 
 import argparse
-import ipaddress
 import json
 import os
 import platform
@@ -15,13 +14,13 @@ import tempfile
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
-from urllib.parse import urlparse
 
 from . import board, doctor, filechanges, ponytail, programs, purge, recall, vault
 from ._shared import canary, guard, paths
 from .freellm import DESKTOP_PORT, PORT, REPO_URL, FreeLLM, Pin, PortBusy, _default_get, secret
 from .services import ServiceManager
 from .settings import shown_url
+from .state import Busy as StateBusy, lock as lock_state
 from .state import (State, config_changes, load_state, record_config_change, release_shared, save_state, set_mode,
                     use_shared)
 
@@ -40,6 +39,8 @@ ROUTER_DEFAULT = [("model.provider", "polytropos-router"), ("model.default", "au
 PACK_PLUGINS = ("polytropos-router", "polymetis", "ponytail", "superpowers", "polytropos")
 PONYTAIL_QUESTION = "ponytail is not installed. Install it from its pinned commit?"
 DASHBOARD_NEXT = "To see the parts, the doctor and each routing decision, run hermes dashboard and open the Polytropos tab."
+BUSY = ("Another hermes polytropos command is installing, updating or changing settings on this machine, here or in the "
+        "dashboard. Run this one again when it ends.")
 PLUGIN_UPDATES = ("Hermes updates the Polytropos plugins themselves. After an install from the plugin catalog, run "
                   "hermes plugins update. After a pack install, run hermes plugins pack install --force with the "
                   "hermes-pack.yaml of the newer release.")
@@ -228,7 +229,7 @@ def _doctor(args, fx: Effects) -> int:
     if answer is None:
         print("To make the Polytropos router the default model, run: hermes polytropos default")
     elif answer:
-        if not _write_config(home, load_state(), ROUTER_DEFAULT, fx):
+        if not _locked(lambda: _write_config(home, load_state(), ROUTER_DEFAULT, fx)):
             return 1
         print("The Polytropos router is now the default model.")
     return 0
@@ -441,8 +442,7 @@ def _ponytail(home: Path, lock: dict, state: State, fx: Effects, *, asked: bool)
             record = None
         revision = str(record[1].get("revision") or "").lower() if record else ""
         if revision and revision != pin["commit"]:
-            print(f"ponytail is at {revision[:7]}, and Polytropos pins {pin['commit'][:7]}. To move it, run: "
-                  f"hermes plugins install {pin['repo']} --ref {pin['commit']} --force")
+            print(f"ponytail is at {revision[:7]}, and Polytropos pins {pin['commit'][:7]}. {ponytail.MOVE}.")
         return True
     if not asked and not _yes(fx, PONYTAIL_QUESTION):
         return True
@@ -720,8 +720,8 @@ def _adopt(args, fx: Effects) -> int:
 # --- update and rollback ---
 
 def _update_programs(lock: dict, state: State, profile: str, fx: Effects) -> int:
-    """Default programs, plus the optional ones this profile installed, at the new pins. A program that was there
-    before Polytropos installed anything stays as its owner keeps it."""
+    """The programs that Polytropos installed, the optional ones only for a profile that installed them, at the new
+    pins. A program that was there before, or that Polytropos has no record of, stays as its owner keeps it."""
     if no_rtk := _no_rtk():  # [43]
         print(no_rtk)
     chosen = []
@@ -731,6 +731,10 @@ def _update_programs(lock: dict, state: State, profile: str, fx: Effects) -> int
             continue
         if entry.get("installed_by_us") is False:
             print(f"{p.name} was installed outside Polytropos, so update leaves it as it is.")
+            continue
+        if entry.get("installed_by_us") is not True:
+            print(f"Polytropos has no record of installing {p.name}, so update leaves it as it is. "
+                  f"hermes polytropos install --only {p.name} installs it at its pin.")
             continue
         chosen.append(p)
     return sum(not _install_program(p, state, profile, fx, add_integrations=False) for p in chosen)
@@ -747,7 +751,8 @@ def _canary_check(fx: Effects) -> Callable[[], bool]:
             print("The tool-call check was skipped: the router plugin could not be loaded.")
             return True
         slot = next((s for slots in cfg.routes.values() for s in slots
-                     if not cfg.upstreams[s.upstream].local and _loopback(cfg.upstreams[s.upstream].base_url)), None)
+                     if not cfg.upstreams[s.upstream].local and doctor.loopback(cfg.upstreams[s.upstream].base_url)),
+                    None)
         if not slot:
             print("The tool-call check was skipped: the router has no cloud model on this machine to test.")
             return True
@@ -1011,14 +1016,6 @@ def _status(args, fx: Effects) -> int:
     return 0
 
 
-def _loopback(url: str) -> bool:
-    host = urlparse(url).hostname or ""
-    try:
-        return host == "localhost" or ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
 def run_canary(cfg: "RouterConfig", *, run=programs.run_command, models: list[str] | None = None) -> dict[str, str]:
     """Run stack-canary's tool checks once on each cloud model in the routes (or only those in models), store
     "<upstream>/<model>" -> pass or fail with the local results and return the new entries."""
@@ -1028,7 +1025,7 @@ def run_canary(cfg: "RouterConfig", *, run=programs.run_command, models: list[st
                                    if s.upstream == up.name and (models is None or s.model in models)))
         if up.local or not names:
             continue
-        if not _loopback(up.base_url):
+        if not doctor.loopback(up.base_url):
             print(f"Skipped {up.name}: stack-canary tests only endpoints on this machine, and {up.base_url} is not one.")
             continue
         with tempfile.TemporaryDirectory() as tmp:
@@ -1113,6 +1110,18 @@ def _purge(args, fx: Effects) -> int:
 _COMMANDS = {"doctor": _doctor, "setup": _setup, "default": _default, "install": _install, "adopt": _adopt,
              "update": _update, "rollback": _rollback, "canary": _canary, "status": _status, "uninstall": _uninstall,
              "purge": _purge}
+# They change state.json, the programs or the FreeLLMAPI service, so they run one at a time on this machine.
+_LOCKED = {"setup", "default", "install", "adopt", "update", "rollback", "uninstall"}
+
+
+def _locked(work: Callable):
+    """work() while no other command changes Polytropos's record; None, after saying so, while one does."""
+    try:
+        with lock_state():
+            return work()
+    except StateBusy:
+        print(BUSY)
+        return None
 
 
 def setup_parser(parser: argparse.ArgumentParser) -> None:
@@ -1153,4 +1162,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
 def handle(args: argparse.Namespace, fx: Effects | None = None) -> int:
     fx = fx or Effects()
     fx.yes = fx.yes or getattr(args, "yes", False)
-    return _COMMANDS[args.polytropos_command](args, fx)
+    command = _COMMANDS[args.polytropos_command]
+    if args.polytropos_command not in _LOCKED:
+        return command(args, fx)
+    code = _locked(lambda: command(args, fx))
+    return 1 if code is None else code

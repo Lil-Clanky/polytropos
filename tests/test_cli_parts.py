@@ -46,10 +46,12 @@ def test_every_part_has_one_entry_in_the_contracts_shape(home):
 
 
 def test_update_available_comes_from_the_pins_and_what_is_installed(home, monkeypatch):
-    versions = {"rtk": "0.0.1", "graphify": LOCK["graphify"]["version"], "ast-grep": "0.0.1", "stack-canary": ""}
+    versions = {"rtk": "0.0.1", "graphify": LOCK["graphify"]["version"], "ast-grep": "0.0.1", "stack-canary": "",
+                "qmd": "0.0.1"}
     monkeypatch.setattr(parts, "program_versions", lambda lock: versions)
     (home / "plugins" / "rtk-rewrite").mkdir()
     state = State()
+    use_shared(state, "rtk", str(home), version="0.0.1", installed_by_us=True)
     use_shared(state, "ast-grep", str(home), version="0.0.1", installed_by_us=False)
     save_state(state)
     got = by_id(home)
@@ -58,8 +60,10 @@ def test_update_available_comes_from_the_pins_and_what_is_installed(home, monkey
     assert got["graphify"]["update_available"] is False and got["graphify"]["actions"] == []
     assert got["ast-grep"]["update_available"] is True and got["ast-grep"]["actions"] == []  # the user's own
     assert got["ast-grep"]["notes"] == ["It was installed outside Polytropos, which leaves it as it is"]
+    assert got["qmd"]["update_available"] is True and got["qmd"]["actions"] == []  # no record: maybe the user's
+    assert got["qmd"]["notes"] == ["Polytropos has no record of installing it, so it leaves it as it is"]
     assert got["stack-canary"]["installed"] is True and got["stack-canary"]["update_available"] is None
-    assert got["qmd"]["installed"] is False and got["qmd"]["update_available"] is None
+    assert got["opencode"]["installed"] is False and got["opencode"]["update_available"] is None
 
 
 def test_an_install_stays_the_action_when_it_also_updates(home, monkeypatch):
@@ -71,13 +75,51 @@ def test_an_install_stays_the_action_when_it_also_updates(home, monkeypatch):
     assert got["actions"] == ["install.graphify"] and got["notes"] == ["This profile's graphify skill is from graphify 0.0.0"]
 
 
-def test_plugins_are_updated_by_hermes(home):
-    old = "0.0.1"
-    plugin(home, "superpowers", old)
+def installed_by_hermes(home, **records):
+    """Hermes's install records, by plugin folder name."""
+    (home / "plugins" / ".install-metadata.json").write_text(json.dumps(
+        {name: {"source": f"https://github.com/example/{name}", "revision": "b" * 40, **fields}
+         for name, fields in records.items()}))
+
+
+SUPERPOWERS = LOCK["plugins"]["superpowers"]
+BY_PIN = parts.PINNED.format(command=f"hermes plugins install {SUPERPOWERS['repo']} --force --ref {SUPERPOWERS['commit']}")
+
+
+@pytest.mark.parametrize("record, note", [
+    (None, BY_PIN),  # no record: Hermes's update has nothing to follow
+    ({"pinned": True}, BY_PIN),  # the pack install pins it, and Hermes's update refuses a pinned plugin
+    ({"pinned": False}, parts.HERMES_UPDATES.format(name="superpowers")),
+    ({"pinned": True, "catalog": {"name": "superpowers"}}, parts.HERMES_UPDATES.format(name="superpowers")),
+])
+def test_plugins_are_updated_by_hermes_as_its_install_record_allows(home, record, note):
+    plugin(home, "superpowers", "0.0.1")
+    if record is not None:
+        installed_by_hermes(home, superpowers=record)
     got = by_id(home)["superpowers"]
-    assert got["installed"] is True and got["version"] == old and got["update_available"] is True
-    assert got["actions"] == [] and got["notes"] == [parts.HERMES_UPDATES.format(name="superpowers")]
-    assert got["where"] == "/plugins"
+    assert got["installed"] is True and got["version"] == "0.0.1" and got["update_available"] is True
+    assert got["actions"] == [] and got["notes"] == [note] and got["where"] == "/plugins"
+
+
+def test_a_router_behind_the_pack_says_how_hermes_moves_it(home):
+    version = parts.board.plugin_version(parts.Path(parts.__file__).parent)
+    plugin(home, "polytropos-router", "0.0.1")
+    (home / "config.yaml").write_text(yaml.safe_dump({"model": {"provider": "polytropos-router"}}))  # no other note
+    installed_by_hermes(home, **{"polytropos-router": {"pinned": True}})
+    assert by_id(home)["polytropos-router"]["notes"] == [parts.PACK_PINNED.format(release=version)]
+    installed_by_hermes(home, **{"polytropos-router": {"pinned": False}})
+    assert by_id(home)["polytropos-router"]["notes"] == [parts.HERMES_UPDATES.format(name="polytropos-router")]
+
+
+def test_a_ponytail_behind_its_pin_moves_through_polytropos_only_as_its_clone(home):
+    plugin(home, "ponytail", "0.0.1")
+    got = by_id(home)["ponytail"]
+    assert got["update_available"] is True and got["actions"] == [] and got["notes"][0] == parts.ponytail.MOVE
+    state = State()
+    parts.ponytail.record(state, home, LOCK["plugins"]["ponytail"])  # the clone that install made
+    save_state(state)
+    got = by_id(home)["ponytail"]
+    assert got["actions"] == ["ponytail.install"] and parts.ponytail.MOVE not in got["notes"]
 
 
 def test_rtk_counts_as_enabled_only_through_its_plugin(home, monkeypatch):
@@ -134,20 +176,30 @@ def test_the_update_check_asks_each_source_once_and_tolerates_failures(home):
                      "https://pypi.org/pypi/graphifyy/json": {"info": {"version": LOCK["graphify"]["version"]}},
                      "https://pypi.org/pypi/ast-grep-cli/json": {"info": {"version": "99.0.0"}},
                      GH + "DietrichGebert/ponytail/releases/latest": {"tag_name": LOCK["plugins"]["ponytail"]["tag"]},
-                     GH + "obra/superpowers/releases/latest": {"tag_name": LOCK["plugins"]["superpowers"]["tag"]}})
+                     GH + "obra/superpowers/releases/latest": {"tag_name": LOCK["plugins"]["superpowers"]["tag"]},
+                     "https://registry.npmjs.org/opencode-ai/latest": {"version": "99.0.0"},
+                     "https://registry.npmjs.org/@tobilu/qmd/latest": {"version": LOCK["optional"]["qmd"]["version"]},
+                     "https://registry.npmjs.org/@upstash/context7-mcp/latest":
+                         {"version": LOCK["optional"]["context7"]["version"]}})
     lines = []
     data = parts.check_updates({}, SimpleNamespace(say=lines.append), fetch=fetch)
     assert data["polytropos"] == "v99.0.0" and fetch.calls.count(GH + "Lil-Clanky/polytropos/releases/latest") == 1
     assert data["parts"]["freellmapi"] == {"pinned": LOCK["freellmapi"]["tag"], "latest": "v0.17.0", "newer": True}
     assert data["parts"]["graphify"]["newer"] is False and "rtk" not in data["parts"]
+    assert data["parts"]["opencode"] == {"pinned": LOCK["optional"]["opencode"]["version"], "latest": "99.0.0",
+                                         "newer": True}
+    assert data["parts"]["qmd"]["newer"] is False and data["parts"]["context7"]["newer"] is False
     assert data["errors"] == ["rtk: OSError"] and "Not checked: rtk: OSError" in lines
     got = parts.view(home)
     assert got["updates_checked"] == data["checked"]
     found = {p["id"]: p for p in got["parts"]}
-    assert found["polytropos"]["update_available"] is True and "hermes plugins update polytropos" in \
-        found["polytropos"]["notes"][0]
+    # no install record of the pack's plugins: only a pack install moves them
+    assert found["polytropos"]["update_available"] is True and found["polytropos"]["notes"] == [
+        f"Polytropos v99.0.0 is out. {parts.PACK_PINNED.format(release='v99.0.0')}. Then update the programs here"]
     assert found["ast-grep"]["notes"] == [f"99.0.0 is out upstream, and Polytropos pins {LOCK['ast-grep']['version']}. "
                                           "A Polytropos release moves the pin"]
+    installed_by_hermes(home, polytropos={"pinned": True, "catalog": {"name": "polytropos"}})
+    assert parts.PACK_UPDATES in by_id(home)["polytropos"]["notes"][0]  # the catalog's update follows its pin
     assert parts.updates(now=data["checked"] + parts.UPDATES_TTL + 1) is None  # a day later it no longer counts
 
 

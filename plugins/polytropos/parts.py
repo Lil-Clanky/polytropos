@@ -3,7 +3,8 @@ dashboard. Versions come from the pins and from what is installed, never from th
 action asks GitHub, PyPI and npm what is new, and its answer counts for a day.
 
 Polytropos updates only what it installed itself: the programs and FreeLLMAPI. Hermes updates the plugins, as its
-plugin catalog requires, so for those the list names Hermes's own updater."""
+plugin catalog requires [179], so for those the list says how Hermes moves each one. That depends on Hermes's install
+record: the pack install pins every plugin, and Hermes's update refuses a pinned one."""
 
 import json
 import os
@@ -24,6 +25,12 @@ VERSIONS_TTL = 300.0  # seconds: each version takes a process, and versions chan
 UPDATES_TTL = 24 * 3600
 UPDATES_FILE = "updates.json"
 HERMES_UPDATES = "Hermes updates this plugin: run hermes plugins update {name}, or use Update on the Plugins page"
+PINNED = "Hermes's update leaves a pinned plugin as it is, and the pack install pins each one. Move it with: {command}"
+PACK_UPDATES = ("Hermes updates the pack's plugins: run hermes plugins update polytropos and hermes plugins update "
+                "polytropos-router, or use Update on the Plugins page")
+PACK_PINNED = ("Hermes updates the pack's plugins, but its update leaves a pinned plugin as it is, and the pack install "
+               "pins each one: run hermes plugins pack install --force with the hermes-pack.yaml of Polytropos "
+               "{release}")
 
 # id -> (name, kind, scope, what it does)
 PARTS = {
@@ -113,27 +120,44 @@ def _entry(part: str, **fields) -> dict:
     return entry
 
 
-def _plugin(home: Path, cfg: dict, part: str, *, pinned: str | None = None, enabled: bool | None = None) -> dict:
+def _records(home: Path) -> dict[str, dict]:
+    """Hermes's install records by plugin folder name; none when they are unreadable, which the doctor reports."""
+    try:
+        return {name: record for name, record in doctor.install_records(home).values()}
+    except (OSError, ValueError):
+        return {}
+
+
+def _followed(record: dict | None) -> bool:
+    """Whether hermes plugins update moves this install: one from Hermes's catalog, or one without a pin."""
+    return record is not None and (record.get("pinned") is not True
+                                   or bool(record.get("catalog") or record.get("catalog_name")))
+
+
+def _plugin(home: Path, cfg: dict, part: str, *, pinned: str | None = None, enabled: bool | None = None,
+            note: str = "") -> dict:
+    """*note* says how the plugin moves to its pin, shown when it is behind."""
     folder = board._plugin_folder(home, part)
     version = board.plugin_version(folder) if folder else None
     update = releases.newer(pinned, version) if pinned and version else None
     return _entry(part, installed=folder is not None, version=version, pinned=pinned, update_available=update,
                   enabled=(_enabled(cfg, part) if enabled is None else enabled) if folder else None,
-                  where="/plugins", notes=[HERMES_UPDATES.format(name=part)] if update else [])
+                  where="/plugins", notes=[note] if update and note else [])
 
 
-def _own(home: Path, cfg: dict, found: dict | None) -> list[dict]:
+def _own(home: Path, cfg: dict, found: dict | None, records: dict) -> list[dict]:
     version = board.plugin_version(Path(__file__).parent)
     latest = (found or {}).get("polytropos")
     pack = _entry("polytropos", installed=True, enabled=_enabled(cfg, "polytropos"), version=version,
                   update_available=releases.newer(latest, version) if latest and version else None, where="/plugins",
                   actions=_actions("doctor.run", "updates.check", "update.programs"))
     if pack["update_available"]:
-        pack["notes"].append(f"Polytropos {latest} is out. Hermes updates the pack's plugins: run hermes plugins "
-                             "update polytropos and hermes plugins update polytropos-router, or use Update on the "
-                             "Plugins page. Then update the programs here")
+        how = PACK_UPDATES if _followed(records.get("polytropos")) else PACK_PINNED.format(release=latest)
+        pack["notes"].append(f"Polytropos {latest} is out. {how}. Then update the programs here")
     router = _plugin(home, cfg, "polytropos-router", pinned=version,  # released together with the pack
-                     enabled=not _listed(cfg, "disabled", "polytropos-router"))  # a provider loads unless disabled
+                     enabled=not _listed(cfg, "disabled", "polytropos-router"),  # a provider loads unless disabled
+                     note=HERMES_UPDATES.format(name="polytropos-router")
+                     if _followed(records.get("polytropos-router")) else PACK_PINNED.format(release=version))
     if router["installed"] and board.dig(cfg, "model.provider") != "polytropos-router":
         router["notes"].append("The router is not the default model, so no turn uses it. hermes polytropos default "
                                "makes it the default")
@@ -163,7 +187,7 @@ def _freellmapi(home: Path, lock: dict, shared: dict) -> dict:
 
 
 def _program(p: programs.Program, found: str | None, home: Path, cfg: dict, shared: dict) -> dict:
-    installed = found is not None
+    installed, by_us = found is not None, (shared.get(p.name) or {}).get("installed_by_us")
     # Ollama counts on presence, and a stack-canary without a recorded commit cannot be compared
     update = None if not installed or p.name == "ollama" or found == "" else not programs.is_current(p, found)
     part = _entry(p.name, installed=installed, version=found or None, pinned=p.version, update_available=update,
@@ -184,10 +208,12 @@ def _program(p: programs.Program, found: str | None, home: Path, cfg: dict, shar
         if p.name == "ollama" and sys.platform != "darwin":
             part["notes"].append("Polytropos installs Ollama on macOS only. Install it with: "
                                  + (programs.WINDOWS_OLLAMA if sys.platform == "win32" else programs.LINUX_OLLAMA))
-    elif update and (shared.get(p.name) or {}).get("installed_by_us") is False:
-        part["notes"].append("It was installed outside Polytropos, which leaves it as it is")
     elif update and not part["actions"]:  # an install of this program would also move it to its pin
-        part["actions"] = _actions("update.programs")  # moves every program to its pin
+        if by_us is True:
+            part["actions"] = _actions("update.programs")  # moves every program that Polytropos installed to its pin
+        else:  # maybe the user's own
+            part["notes"].append("It was installed outside Polytropos, which leaves it as it is" if by_us is False
+                                 else "Polytropos has no record of installing it, so it leaves it as it is")
     return part
 
 
@@ -209,7 +235,7 @@ def _memory(home: Path, cfg: dict, lock: dict, shared: dict) -> list[dict]:
 
 
 def _ponytail(home: Path, cfg: dict, pin: dict) -> dict:
-    part = _plugin(home, cfg, "ponytail", pinned=pin.get("tag"))
+    part = _plugin(home, cfg, "ponytail", pinned=pin.get("tag"), note=ponytail.MOVE)  # Hermes cannot move it
     if not part["installed"]:  # [127]: install clones it, see ponytail.py
         part["notes"].append("Polytropos works without it")
         part["actions"] = _actions("ponytail.install")
@@ -224,11 +250,15 @@ def _ponytail(home: Path, cfg: dict, pin: dict) -> dict:
 
 def view(home: Path) -> dict:
     """{"parts": [...], "updates_checked": when updates.check last answered within a day, or null}."""
-    lock, cfg, shared, found = _lock(), board.config(home), load_state().shared, updates()
+    lock, cfg, shared, found, records = _lock(), board.config(home), load_state().shared, updates(), _records(home)
     plugins, versions = lock.get("plugins") or {}, program_versions(lock) if lock else {}
-    built = [*_own(home, cfg, found), _freellmapi(home, lock, shared), _plugin(home, cfg, "polymetis"),
+    superpowers = plugins.get("superpowers") or {}
+    built = [*_own(home, cfg, found, records), _freellmapi(home, lock, shared), _plugin(home, cfg, "polymetis"),
              *_memory(home, cfg, lock, shared), _ponytail(home, cfg, plugins.get("ponytail") or {}),
-             _plugin(home, cfg, "superpowers", pinned=(plugins.get("superpowers") or {}).get("tag")),
+             _plugin(home, cfg, "superpowers", pinned=superpowers.get("tag"),
+                     note=HERMES_UPDATES.format(name="superpowers") if _followed(records.get("superpowers")) else
+                     PINNED.format(command=f"hermes plugins install {superpowers.get('repo')} --force --ref "
+                                           f"{superpowers.get('commit')}")),
              _plugin(home, cfg, "whatsapp-human-pace")]
     built += [_program(p, versions.get(p.name), home, cfg, shared) for p in (_programs(lock) if lock else [])]
     by_id = {part["id"]: part for part in built}

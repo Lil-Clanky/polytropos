@@ -386,17 +386,20 @@ def cloned(argv, commit=LOCK["plugins"]["ponytail"]["commit"]):
     (git / "HEAD").write_text(commit + "\n")
 
 
-def managed_state(home):
+def managed_state(home, *programs):
+    """A managed FreeLLMAPI, plus these programs as Polytropos's installs."""
     state = State()
     use_shared(state, "freellmapi", str(home), version="v0.16.36", installed_by_us=True)
     set_mode(state, "freellmapi", "managed")
+    for name in programs:
+        use_shared(state, name, str(home), version="0.0.1", installed_by_us=True)
     save_state(state)
 
 
 def test_update_moves_ponytail_programs_and_freellmapi_to_the_installed_pins(tmp_home, monkeypatch, capsys):
     installed_lock(monkeypatch, tmp_home, new_lock_text())  # the pins of the installed plugin, nothing from GitHub
     home = tmp_home / ".hermes"
-    managed_state(home)
+    managed_state(home, "stack-canary")
     run = FakeRun(versions={"rtk": LOCK["rtk"]["version"], "graphify": LOCK["graphify"]["version"],
                             "ast-grep": LOCK["ast-grep"]["version"]}, on={("git", "clone"): cloned})
     fl, asked = FakeFreeLLM(), []
@@ -417,6 +420,7 @@ def test_update_never_adds_an_integration_the_profile_lacks(tmp_home):
     (home / "skills" / "software-development" / "ast-grep").mkdir(parents=True)  # the user removed the other two
     state = State()
     use_shared(state, "stack-canary", str(home), version=LOCK["stack-canary"]["ref"][:7], installed_by_us=True)
+    use_shared(state, "graphify", str(home), version="0.0.1", installed_by_us=True)
     save_state(state)
     versions = {"rtk": LOCK["rtk"]["version"], "graphify": "0.0.1", "ast-grep": LOCK["ast-grep"]["version"],
                 "canary": ""}
@@ -428,6 +432,14 @@ def test_update_never_adds_an_integration_the_profile_lacks(tmp_home):
     assert [c[1:] for c in run.commands()] == [["init", "--agent", "hermes"],
                                                ["tool", "install", f"graphifyy=={LOCK['graphify']['version']}"],
                                                ["install", "--platform", "hermes", "--project"]]
+
+
+def test_update_leaves_a_program_that_polytropos_has_no_record_of(tmp_home, capsys):
+    run = FakeRun(versions={"rtk": LOCK["rtk"]["version"], "graphify": "0.0.1", "ast-grep": LOCK["ast-grep"]["version"],
+                            "canary": ""})
+    assert cli.handle(parse("update", "programs"), cli.Effects(run=run, ask=lambda q: "y")) == 0
+    assert run.commands() == []  # graphify is behind its pin, and it may be the user's own
+    assert "Polytropos has no record of installing graphify, so update leaves it as it is." in capsys.readouterr().out
 
 
 def test_update_asks_before_it_installs_a_missing_ponytail(tmp_home):
@@ -463,7 +475,7 @@ def test_update_and_install_leave_a_ponytail_that_is_there(tmp_home, capsys, rev
     if revision:
         meta["ponytail"] = {"source": pin["repo"], "revision": revision, "pinned": True}
     (home / "plugins" / ".install-metadata.json").write_text(json.dumps(meta))
-    move = f"hermes plugins install {pin['repo']} --ref {pin['commit']} --force"
+    move = cli.ponytail.MOVE  # Hermes refuses ponytail's plugin.json, so no hermes plugins install moves it
     versions = {"rtk": LOCK["rtk"]["version"], "graphify": LOCK["graphify"]["version"],
                 "ast-grep": LOCK["ast-grep"]["version"], "canary": ""}
     run = FakeRun(versions=versions)
@@ -496,6 +508,7 @@ def installed_lock(monkeypatch, tmp_home, text):
 def test_update_programs_uses_the_installed_plugins_pins_and_fetches_nothing(tmp_home, monkeypatch):
     installed_lock(monkeypatch, tmp_home, new_lock_text())
     default_integrations(tmp_home / ".hermes")
+    managed_state(tmp_home / ".hermes", "stack-canary")
     versions = {"rtk": LOCK["rtk"]["version"], "graphify": LOCK["graphify"]["version"],
                 "ast-grep": LOCK["ast-grep"]["version"]}
     run = FakeRun(versions=versions)

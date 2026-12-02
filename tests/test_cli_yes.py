@@ -62,6 +62,7 @@ def test_update_with_yes_leaves_the_programs_the_user_installed(tmp_home, capsys
     home = tmp_home / ".hermes"
     state = State()
     use_shared(state, "stack-canary", str(home), version=LOCK["stack-canary"]["ref"][:7], installed_by_us=True)
+    use_shared(state, "graphify", str(home), version="0.0.1", installed_by_us=True)
     use_shared(state, "ast-grep", str(home), version="0.0.1", installed_by_us=False)
     save_state(state)
     run = FakeRun(versions={"rtk": LOCK["rtk"]["version"], "graphify": "0.0.1", "ast-grep": "0.0.1", "canary": ""})
