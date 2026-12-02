@@ -83,6 +83,16 @@ def test_the_build_refuses_a_name_declared_twice(tmp_path):
         build_dashboard.build(dashboard)
 
 
+def test_the_build_drops_a_byte_order_mark(tmp_path):
+    # some Windows editors start a file with one: mid-file it would break a CSS rule and hide a declaration
+    built = build_dashboard.build(_dashboard(tmp_path, {"00-a.js": "﻿const a = 1;\n", "10-a.css": "﻿.a {}\n"}))
+    assert "﻿" not in built["index.js"] + built["style.css"]
+    assert "\n.a {}\n" in built["style.css"]
+    dashboard = _dashboard(tmp_path / "twice", {"00-a.js": "const a = 1;\n", "10-b.js": "﻿const a = 2;\n"})
+    with pytest.raises(build_dashboard.BuildError, match="a is declared in both"):
+        build_dashboard.build(dashboard)
+
+
 def test_check_fails_on_a_stale_dist(tmp_path, monkeypatch, capsys):
     dashboard = _dashboard(tmp_path, {"00-a.js": "const a = 1;\n"})
     monkeypatch.setattr(build_dashboard, "DASHBOARD", dashboard)

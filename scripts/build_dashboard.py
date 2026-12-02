@@ -29,7 +29,8 @@ class BuildError(ValueError):
 
 
 def _text(path: Path) -> str:
-    return path.read_text(encoding="utf-8").replace("\r\n", "\n").strip("\n")
+    # utf-8-sig drops the BOM some Windows editors write: inside the joined file it would break the first rule
+    return path.read_text(encoding="utf-8-sig").replace("\r\n", "\n").strip("\n")
 
 
 def build(dashboard: Path = DASHBOARD) -> dict:
