@@ -2,7 +2,7 @@
 import HermesReact from "react";
 import * as HermesSDK from "@hermes/plugin-sdk";
 
-// --- plugins/polytropos/desktop/src/00-head.js
+// --- desktop/src/00-head.js
 
 /* Polytropos in Hermes Desktop: a page, a status bar item, a settings page and two palette commands, on the same
    /api/plugins/polytropos routes as the web dashboard's tab, through ctx.rest. Plain React through Hermes's plugin
@@ -17,7 +17,7 @@ const ID = "polytropos";  // the folder name: the Desktop pairs this half with t
 const PAGE = "/polytropos";
 const POLL_MS = 30000;
 
-// --- plugins/polytropos/desktop/src/10-registry.js
+// --- desktop/src/10-registry.js
 
 /* What this half adds to Hermes Desktop, by kind. Later files push their parts here; activate() in 90-plugin.js
    registers them all through ctx, and ctx takes them away again when the plugin is turned off or reloaded. */
@@ -54,13 +54,18 @@ function command(ctx, c) {
   return Object.assign({}, c, { id: ID + "." + c.id, run: () => c.run(ctx) });
 }
 
-// --- plugins/polytropos/desktop/src/20-api.js
+// --- desktop/src/20-api.js
 
 /* The Polytropos API through ctx.rest, and one shared view of it that the status bar, its menu and the page read. */
 
-const EMPTY = { status: null, today: null, last: null, problem: null, checked: 0 };
+// The answers. today (/summary) and log (/traces) are null until asked for and false when asked for but never answered
+// well; status keeps its last good answer beside a problem.
+const EMPTY = { status: null, today: null, log: null, problem: null, checked: 0 };
 const view = SDK.atom(EMPTY);
 let live = null;  // ctx of the running plugin, null while it is off; answers that arrive for an older ctx are dropped
+let asked = 0;  // refreshes started, numbered so that an older answer arriving last cannot replace a newer one
+const shown = { status: 0, parts: 0 };  // the number of the refresh that each part of the view comes from
+let watching = 0;  // pages and menus on screen: while there are any, every poll asks for today's numbers too
 
 POLY.setup.push((ctx) => {
   live = ctx;
@@ -68,26 +73,53 @@ POLY.setup.push((ctx) => {
   ctx.onDispose(() => {
     if (live === ctx) { live = null; view.set(EMPTY); }
   });
-  ctx.setInterval(() => { if (!document.hidden) refresh(false); }, POLL_MS);
-  ctx.addEventListener(document, "visibilitychange", () => { if (!document.hidden) refresh(false); });
+  const poll = () => { if (!document.hidden) refresh(watching > 0); };
+  ctx.setInterval(poll, POLL_MS);
+  ctx.addEventListener(document, "visibilitychange", poll);
+  // The half lives on when the Desktop switches profile or connection, and ctx.rest asks the one shown at each call:
+  // start over, a tick later, once Hermes points its requests there.
+  const restart = () => { view.set(EMPTY); ctx.setTimeout(poll, 0); };
+  ctx.onDispose(SDK.host.state.profile.listen(restart));
+  ctx.onDispose(SDK.host.state.connectionId.listen(restart));
   refresh(false);
 });
 
-/** Ask for the health, and with `full` for today's numbers and the last route too. */
+/** Ask for the health, and with `full` for today's numbers and the last route too. Each part shows the newest answer
+    it got, and only while the Desktop still shows the profile and connection that it was asked for. */
 async function refresh(full) {
   const ctx = live;
   if (!ctx) return;
+  const n = ++asked, scope = scopeKey();
   const asks = [ctx.rest("/status")];
   if (full) asks.push(ctx.rest("/summary"), ctx.rest("/traces?limit=1"));
-  let next;
-  try {
-    const [status, today, log] = await Promise.all(asks);
-    next = { status: status, problem: null };
-    if (full) Object.assign(next, { today: today, last: (log && log.rows && log.rows[0]) || null });
-  } catch (error) {
-    next = { problem: problemOf(error) };  // the last good answer stays on show beside the problem
+  const [status, today, log] = await Promise.allSettled(asks);
+  if (live !== ctx || scopeKey() !== scope) return;
+  const next = Object.assign({}, view.get());
+  if (n > shown.status) {
+    shown.status = n;
+    Object.assign(next, status.status === "fulfilled" ? { status: status.value, problem: null }
+      : { problem: problemOf(status.reason) }, { checked: Date.now() });  // the last good status stays on show
   }
-  if (live === ctx) view.set(Object.assign({}, view.get(), next, { checked: Date.now() }));
+  if (full && n > shown.parts) {
+    shown.parts = n;
+    next.today = settled(today, next.today);
+    next.log = settled(log, next.log);
+  }
+  view.set(next);
+}
+
+/** A part's new answer, else its last good one, else false. */
+function settled(result, last) {
+  return result.status === "fulfilled" ? result.value : last || false;
+}
+
+/** The profile the Desktop shows, as the hermes command names it. */
+function profileName() {
+  return String(SDK.host.state.profile.get() || "").trim() || "default";
+}
+
+function scopeKey() {
+  return SDK.host.state.connectionId.get() + " " + profileName();
 }
 
 /** Start the doctor for this profile. It runs in its own process and saves its results where /status reads them. */
@@ -108,9 +140,15 @@ async function runDoctor(ctx) {
 function problemOf(error) {
   const found = /(?:^|\D)([45]\d\d): ([\s\S]*)$/.exec(String((error && error.message) || error));
   if (!found) return { code: 0, text: "Hermes's backend is not answering, so Polytropos cannot be reached. It tries again every 30 seconds." };
-  const code = Number(found[1]);
-  if (code === 404) return { code: code, text: "The Polytropos API is not loaded. Run hermes plugins enable polytropos, then restart Hermes." };
-  return { code: code, text: detailOf(found[2]) || "Polytropos answered with error " + code + "." };
+  const code = Number(found[1]), said = detailOf(found[2]);
+  if (code === 404) {
+    // A plain "Not Found" means no such route; the plugin host says more, such as "not enabled in this profile".
+    const profile = profileName();
+    return { code: code, text: "The Polytropos API is not loaded in profile " + profile
+      + (said && said !== "Not Found" ? " (" + said + ")" : "") + ". Run hermes -p " + profile
+      + " plugins enable polytropos, then restart Hermes." };
+  }
+  return { code: code, text: said || "Polytropos answered with error " + code + "." };
 }
 
 /** The message in an error body: {"detail": "..."} from FastAPI, {"detail": {"message": "..."}} or {"error": "..."}. */
@@ -121,7 +159,7 @@ function detailOf(body) {
   return typeof said === "string" ? said : said && typeof said.message === "string" ? said.message : "";
 }
 
-// --- plugins/polytropos/desktop/src/30-words.js
+// --- desktop/src/30-words.js
 
 /* Words for what /status, /summary and /traces say, shared by the status bar, its menu and the page. Each state is
    said in words as well as by a dot's colour. */
@@ -183,6 +221,7 @@ function overall(v) {
 
 function todayText(v) {
   const t = v.today;
+  if (t === false) return "Could not be read";
   if (!t) return "Checking";
   if (!t.requests) return "No requests yet";
   return t.local + " local, " + t.cloud + " cloud" + (t.failed ? ", " + t.failed + " failed" : "")
@@ -190,8 +229,9 @@ function todayText(v) {
 }
 
 function lastText(v) {
-  const r = v.last;
-  if (!v.today) return "Checking";  // asked for together with today's numbers
+  if (v.log === false) return "Could not be read";
+  if (!v.log) return "Checking";
+  const r = v.log.rows && v.log.rows[0];
   if (!r) return "None yet";
   if (!r.slot) return "No model took it (" + (r.error || "error") + "), " + ago(r.time);
   return modelOf(r.slot) + " on " + upstreamOf(r.slot) + ", " + (r.local ? "local" : "cloud") + ", " + ago(r.time);
@@ -211,7 +251,7 @@ function versionsText(s) {
     + (v.polymetis ? ", Polymetis " + v.polymetis : "");
 }
 
-// --- plugins/polytropos/desktop/src/40-status.js
+// --- desktop/src/40-status.js
 
 /* The status bar item: a dot and a few words for the overall state, and a menu with the health, today's local and
    cloud split and the last route. It is a data item, so it looks and hides like the Desktop's own; a data item gets
@@ -259,7 +299,7 @@ POLY.statusItems.push({
   },
 });
 
-// --- plugins/polytropos/desktop/src/50-page.js
+// --- desktop/src/50-page.js
 
 /* The Polytropos page, with a row in the sidebar: the health from /status in the Desktop's own rows, today's split,
    the last route, the doctor's last run and the versions. The rest stays in the web dashboard's tab for now. */
@@ -275,12 +315,12 @@ const STYLE = {
   note: { margin: 0, fontSize: "0.75rem", color: "var(--ui-text-tertiary)" },
 };
 
-/** The view, with today's numbers and the last route asked for now and every 30 seconds while this is shown. */
+/** The view, with today's numbers and the last route asked for now and at every poll while this is shown. */
 function useFull() {
   useEffect(() => {
+    watching += 1;
     refresh(true);
-    const timer = setInterval(() => { if (!document.hidden) refresh(true); }, POLL_MS);
-    return () => clearInterval(timer);
+    return () => { watching -= 1; };
   }, []);
   return SDK.useValue(view);
 }
@@ -322,33 +362,35 @@ function PolyPage() {
 POLY.pages.push({ id: "page", path: PAGE, title: "Polytropos", render: () => h(PolyPage),
                   nav: { label: "Polytropos", codicon: "pulse", order: 60 } });
 
-// --- plugins/polytropos/desktop/src/60-settings.js
+// --- desktop/src/60-settings.js
 
-/* Settings, Plugins, Polytropos: for now it says where each setting lives. Hermes puts the plugin.yaml settings (the
-   memory guard and keep awake) under this page by itself, as Agent settings. */
+/* Settings, Plugins, Polytropos: which settings Hermes Desktop changes itself, and where the others live for now.
+   Hermes puts the plugin.yaml settings (the memory guard and keep awake) under this page by itself, as Agent settings. */
 
 const WHERE = [
+  ["Memory guard and keep awake",
+   "Agent settings, under this page, or the web dashboard. Kept under plugins.entries.polytropos.settings."],
+  ["FreeLLMAPI key",
+   "Settings, Providers, API keys: the Polytropos router's card, which keeps it in the profile's .env. Polytropos "
+   + "only shows whether it is set."],
   ["Routes, classifier, routing log and memory for cloud models",
    "The Settings section of the Polytropos tab in Hermes's web dashboard. Kept in config.yaml under "
    + "plugins.entries.polytropos-router."],
-  ["Memory guard and keep awake",
-   "Agent settings, under this page, or the web dashboard. Kept under plugins.entries.polytropos.settings."],
   ["Polymetis skill tips",
    "The Settings section of the web dashboard's Polytropos tab. Kept under plugins.entries.polymetis.settings."],
-  ["FreeLLMAPI key",
-   "In a terminal: hermes config set FREELLMAPI_API_KEY followed by the key. Polytropos only shows whether it is set."],
   ["Installing, updating and removing", "In a terminal: hermes polytropos install, update, doctor or uninstall."],
 ];
 
 function SettingsPage() {
   return h("div", null,
-    h("p", { style: STYLE.lead }, "Hermes Desktop cannot change these settings yet. This is where each one lives."),
+    h("p", { style: STYLE.lead }, "Hermes Desktop changes the memory guard, keep awake and the FreeLLMAPI key itself. "
+      + "The other settings live in the web dashboard or a terminal for now."),
     WHERE.map(([title, where]) => h(SDK.ListRow, { key: title, title: title, description: where })));
 }
 
 POLY.settings.push({ id: "settings", title: "Polytropos", icon: "pulse", render: SettingsPage });
 
-// --- plugins/polytropos/desktop/src/70-palette.js
+// --- desktop/src/70-palette.js
 
 /* The command palette rows. */
 
@@ -359,7 +401,7 @@ POLY.palette.push(
     run: runDoctor },
 );
 
-// --- plugins/polytropos/desktop/src/90-plugin.js
+// --- desktop/src/90-plugin.js
 
 /* The plugin Hermes Desktop loads; the build makes it the module's default export. */
 

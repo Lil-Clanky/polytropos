@@ -12,12 +12,12 @@ const STYLE = {
   note: { margin: 0, fontSize: "0.75rem", color: "var(--ui-text-tertiary)" },
 };
 
-/** The view, with today's numbers and the last route asked for now and every 30 seconds while this is shown. */
+/** The view, with today's numbers and the last route asked for now and at every poll while this is shown. */
 function useFull() {
   useEffect(() => {
+    watching += 1;
     refresh(true);
-    const timer = setInterval(() => { if (!document.hidden) refresh(true); }, POLL_MS);
-    return () => clearInterval(timer);
+    return () => { watching -= 1; };
   }, []);
   return SDK.useValue(view);
 }

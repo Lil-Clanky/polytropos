@@ -5,12 +5,23 @@ import { createElement as h } from "./react.mjs";
 
 export const calls = { navigate: [], notify: [] };
 
+/** Like a nanostores atom: listen() hears each change of value and returns its unbind. */
 export function atom(value) {
-  return { get: () => value, set: (next) => { value = next; } };
+  const listeners = new Set();
+  return {
+    get: () => value,
+    set: (next) => {
+      if (next === value) return;
+      value = next;
+      [...listeners].forEach((listener) => listener(value));
+    },
+    listen: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+  };
 }
 export const useValue = (store) => store.get();
 
 export const host = {
+  state: { profile: atom("default"), connectionId: atom(null) },
   navigate: (path) => { calls.navigate.push(path); },
   notify: (note) => { calls.notify.push(note); return "note"; },
 };

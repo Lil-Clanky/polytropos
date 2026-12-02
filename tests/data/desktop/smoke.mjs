@@ -1,10 +1,11 @@
 // The Desktop half in node: plugin.js with stand-ins for React and the SDK, activated with a fake ctx. Checks what it
 // registers, what its parts say for a healthy API, a fault, a Hermes without the Polytropos API and no backend at all,
-// and what its palette commands do. tests/test_desktop_build.py runs it next to plugin.mjs, react.mjs and sdk.mjs.
+// what its palette commands do, and which answers it drops: late, out of order, or for another profile.
+// tests/test_desktop_build.py runs it next to plugin.mjs, react.mjs and sdk.mjs.
 
 import assert from "node:assert/strict";
 import { createElement as h, effects } from "./react.mjs";
-import { calls } from "./sdk.mjs";
+import { calls, host } from "./sdk.mjs";
 
 globalThis.document = { hidden: false };
 const plugin = (await import("./plugin.mjs")).default;  // imported after the stand-in document exists
@@ -19,6 +20,7 @@ const STATUS = {
   versions: { polytropos: "0.4.0", hermes: "0.23.3" },
   doctor: { time: now - 7200, results: [], counts: { ok: 9, warn: 1 } },
 };
+const DOWN = { ...STATUS, freellmapi: { running: false } };
 const ANSWERS = {
   "/status": STATUS,
   "/summary": { requests: 5, local: 4, cloud: 1, failed: 0 },
@@ -62,7 +64,12 @@ function fakeCtx(answer, { settingsPages = true } = {}) {
   ctx.registerMany = (parts) => { ctx.parts.push(...parts); return () => {}; };
   if (settingsPages) ctx.registerSettingsPage = (page) => { ctx.pages.push(page); return () => {}; };
   ctx.onDispose = (fn) => { ctx.disposers.push(fn); };
-  ctx.setInterval = (fn, ms) => { ctx.timers.push(ms); return () => {}; };
+  ctx.setInterval = (fn, ms) => { ctx.timers.push(ms); ctx.poll = fn; return () => {}; };
+  ctx.setTimeout = (fn, ms) => {
+    const id = setTimeout(fn, ms);
+    ctx.disposers.push(() => clearTimeout(id));
+    return () => clearTimeout(id);
+  };
   ctx.addEventListener = (target, type) => { ctx.listeners.push(type); return () => {}; };
   ctx.rest = async (path, opts) => {
     ctx.asked.push(((opts && opts.method) || "GET") + " " + path);
@@ -98,7 +105,16 @@ says(await show(item.menuContent(() => {})), "FreeLLMAPI: Healthy, 3 providers r
 says(await show(h(part(ctx, "routes").render)), "Hermes sends its requests through it, v0.4.0", "qwen3:8b loaded",
      "Local models may run", "Stored memories stay on this machine, provider holographic with 12 facts",
      "1 warned, 9 passed, 2 h ago", "Polytropos 0.4.0, Hermes 0.23.3");
-says(text(h(ctx.pages[0].render)), "hermes config set FREELLMAPI_API_KEY");
+const settings = text(h(ctx.pages[0].render));
+says(settings, "Hermes Desktop changes the memory guard, keep awake and the FreeLLMAPI key itself",
+     "Settings, Providers, API keys");
+assert.ok(!settings.includes("config set"), "the settings page puts no key on a command line");
+
+// While no page or menu is open, a poll asks only for the health.
+ctx.asked.length = 0;
+ctx.poll();
+await settle();
+assert.deepEqual(ctx.asked, ["GET /status"]);
 
 // The palette opens the page and starts the doctor.
 command(ctx, "polytropos.open").run();
@@ -110,10 +126,17 @@ off(ctx);
 assert.equal(text(item.label), "Polytropos: checking");
 
 // A fault shows in the bar by name.
-ctx = fakeCtx((path) => (path === "/status" ? { ...STATUS, freellmapi: { running: false } } : ANSWERS[path]));
+ctx = fakeCtx((path) => (path === "/status" ? DOWN : ANSWERS[path]));
 plugin.register(ctx);
 await settle();
 assert.equal(text(item.label), "FreeLLMAPI down");
+off(ctx);
+
+// /summary or /traces failing leaves the bar to /status and says so in its own rows.
+ctx = fakeCtx((path) => (path === "/status" ? STATUS : new Error('500: {"detail":"The routing log cannot be read"}')));
+plugin.register(ctx);
+says(await show(item.menuContent(() => {})), "Today: Could not be read", "Last route: Could not be read");
+assert.equal(text(item.label), "Polytropos ok");
 off(ctx);
 
 // A Hermes without the Polytropos API answers 404; a doctor that runs already answers 409.
@@ -122,11 +145,23 @@ ctx = fakeCtx((path) => new Error(path === "/doctor" ? '409: {"detail":"The doct
 plugin.register(ctx);
 await settle();
 assert.equal(text(item.label), "Polytropos not loaded");
-says(await show(h(part(ctx, "routes").render)), "Run hermes plugins enable polytropos, then restart Hermes.");
+says(await show(h(part(ctx, "routes").render)),
+     "The Polytropos API is not loaded in profile default. Run hermes -p default plugins enable polytropos, then "
+     + "restart Hermes.");
 await command(ctx, "polytropos.doctor").run();
 assert.deepEqual([calls.notify.at(-1).kind, calls.notify.at(-1).message],
                  ["info", "The doctor is already running for this profile"]);
 off(ctx);
+
+// In another profile the 404 names that profile and keeps what the plugin host said.
+host.state.profile.set("work");
+ctx = fakeCtx(() => new Error(`404: {"detail":"plugin 'polytropos' is not enabled in this profile"}`));
+plugin.register(ctx);
+says(await show(h(part(ctx, "routes").render)),
+     "The Polytropos API is not loaded in profile work (plugin 'polytropos' is not enabled in this profile). "
+     + "Run hermes -p work plugins enable polytropos, then restart Hermes.");
+off(ctx);
+host.state.profile.set("default");
 
 // No backend at all, on a Desktop without settings pages.
 ctx = fakeCtx(() => new Error("Hermes desktop bridge unavailable"), { settingsPages: false });
@@ -150,6 +185,40 @@ ctx = fakeCtx(() => new Promise((done) => { answerLate = done; }));
 plugin.register(ctx);
 off(ctx);
 answerLate(STATUS);
+await settle();
+assert.equal(text(item.label), "Polytropos: checking");
+
+// Of two refreshes, the older one's answer arriving last changes nothing.
+const waiting = [];
+ctx = fakeCtx(() => new Promise((ok, fail) => waiting.push({ ok, fail })));
+plugin.register(ctx);
+ctx.poll();
+assert.equal(waiting.length, 2);
+waiting[1].ok(STATUS);
+await settle();
+assert.equal(text(item.label), "Polytropos ok");
+waiting[0].fail(new Error("Hermes desktop bridge unavailable"));
+await settle();
+assert.equal(text(item.label), "Polytropos ok");
+off(ctx);
+
+// Switching profile empties the view at once, asks the new profile, and drops what the old one answers late.
+const statusOf = {};  // profile -> answers its pending /status
+ctx = fakeCtx((path) => (path === "/status"
+  ? new Promise((done) => { statusOf[host.state.profile.get()] = done; }) : ANSWERS[path]));
+plugin.register(ctx);
+host.state.profile.set("work");
+assert.equal(text(item.label), "Polytropos: checking");
+await settle();
+assert.ok(statusOf.work, "the new profile is asked");
+statusOf.default(STATUS);
+await settle();
+assert.equal(text(item.label), "Polytropos: checking");
+statusOf.work(DOWN);
+await settle();
+assert.equal(text(item.label), "FreeLLMAPI down");
+off(ctx);
+host.state.profile.set("default");  // the plugin is off: nothing listens any more
 await settle();
 assert.equal(text(item.label), "Polytropos: checking");
 

@@ -58,6 +58,7 @@ function overall(v) {
 
 function todayText(v) {
   const t = v.today;
+  if (t === false) return "Could not be read";
   if (!t) return "Checking";
   if (!t.requests) return "No requests yet";
   return t.local + " local, " + t.cloud + " cloud" + (t.failed ? ", " + t.failed + " failed" : "")
@@ -65,8 +66,9 @@ function todayText(v) {
 }
 
 function lastText(v) {
-  const r = v.last;
-  if (!v.today) return "Checking";  // asked for together with today's numbers
+  if (v.log === false) return "Could not be read";
+  if (!v.log) return "Checking";
+  const r = v.log.rows && v.log.rows[0];
   if (!r) return "None yet";
   if (!r.slot) return "No model took it (" + (r.error || "error") + "), " + ago(r.time);
   return modelOf(r.slot) + " on " + upstreamOf(r.slot) + ", " + (r.local ? "local" : "cloud") + ", " + ago(r.time);

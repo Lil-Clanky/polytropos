@@ -38,12 +38,41 @@ def test_plugin_js_imports_only_react_and_the_sdk():
     assert found == {"react", "@hermes/plugin-sdk"}
 
 
-def test_src_files_leave_imports_to_the_build(tmp_path, monkeypatch):
-    (tmp_path / "src").mkdir()
-    (tmp_path / "src" / "00-head.js").write_text('import React from "react";\n', encoding="utf-8")
-    monkeypatch.setattr(build_desktop, "DESKTOP", tmp_path)
-    with pytest.raises(SystemExit, match="no import or export"):
-        build_desktop.build()
+def _src(folder: Path, files: dict) -> Path:
+    (folder / "src").mkdir(parents=True)
+    for name, text in files.items():
+        (folder / "src" / name).write_text(text, encoding="utf-8")
+    return folder
+
+
+def test_src_files_leave_imports_to_the_build(tmp_path):
+    desktop = _src(tmp_path, {"00-head.js": 'import React from "react";\n'})
+    with pytest.raises(build_desktop.BuildError, match="no import or export"):
+        build_desktop.build(desktop, ())
+
+
+def test_a_shared_dashboard_file_may_not_declare_a_desktop_name(tmp_path, monkeypatch):
+    desktop = _src(tmp_path / "desktop", {"00-head.js": "const React = HermesReact;\n",
+                                          "30-words.js": "function ago(t) {\n  return t;\n}\n"})
+    dashboard = _src(tmp_path / "dashboard", {"12-format.js": "function ago(t) { return t; }\nconst SKIP = {};\n"})
+    monkeypatch.setattr(build_desktop, "DASHBOARD_SRC", dashboard / "src")
+    assert "function ago" in build_desktop.build(desktop, ())  # the Desktop's own files build
+    with pytest.raises(build_desktop.BuildError, match="ago is declared in both 12-format.js and 30-words.js"):
+        build_desktop.build(desktop, ("12-format.js",))
+    with pytest.raises(build_desktop.BuildError, match="no such file"):
+        build_desktop.build(desktop, ("13-hooks.js",))
+
+
+def test_check_exits_1_when_stale_and_2_when_a_src_file_is_refused(monkeypatch, capsys):
+    monkeypatch.setattr(build_desktop, "build", lambda *args: "something else")
+    assert build_desktop.main(["--check"]) == 1
+    assert "differs: plugins/polytropos/desktop/plugin.js" in capsys.readouterr().out
+
+    def refused(*args):
+        raise build_desktop.BuildError("ago is declared in both 12-format.js and 30-words.js")
+    monkeypatch.setattr(build_desktop, "build", refused)
+    assert build_desktop.main(["--check"]) == 2
+    assert "ago is declared in both" in capsys.readouterr().err
 
 
 @needs_node
