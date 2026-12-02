@@ -192,6 +192,24 @@ def test_a_correction_goes_through_holographics_screen_and_history(tmp_path, mon
         recall.correct(home, config, "gone.db", 2, "Ana leads it")
 
 
+def test_a_correction_uses_the_export_screen_of_an_older_holographic(tmp_path, monkeypatch):
+    home, config = home_with_store(tmp_path)
+    state = holo(monkeypatch, recall)
+    store, exporter = recall.holographic("store"), recall.holographic("memory_map").export_map
+    older = {"": SimpleNamespace(), "store": store,  # a Holographic before _write_problem
+             "memory_map": SimpleNamespace(export_map=exporter,
+                                           _screen=lambda text: "credential" if "sk-" in text else None)}
+    monkeypatch.setattr(recall, "holographic", lambda sub: older[sub])
+    with pytest.raises(ValueError, match="looks like it holds a secret"):
+        recall.correct(home, config, "memory_store.db", 2, "my key is sk-abc123")
+    assert recall.correct(home, config, "memory_store.db", 2, "Ana leads it") == {"status": "corrected"}
+    older["memory_map"] = SimpleNamespace(export_map=exporter)  # neither check: refuse, store untouched
+    done = len(state.done)
+    with pytest.raises(recall.Unavailable, match="cannot check a correction"):
+        recall.correct(home, config, "memory_store.db", 2, "Ana leads it")
+    assert len(state.done) == done
+
+
 def test_hidden_facts_are_forgotten_only_as_many_as_the_page_showed(tmp_path, monkeypatch):
     home, config = home_with_store(tmp_path)
     state = holo(monkeypatch, recall)
