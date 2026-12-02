@@ -13,9 +13,10 @@ import shutil
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
-from . import actions, board, doctor, freellm, ponytail, programs, releases
+from . import actions, board, doctor, freellm, ponytail, programs, releases, rtk_panel
 from ._shared import paths
 from .settings import shown_url
 from .state import load_state
@@ -72,6 +73,13 @@ def _programs(lock: dict) -> list[programs.Program]:
         return []
 
 
+def _seen(p: programs.Program) -> programs.Program:
+    """rtk as its Hermes plugin and Token savers find it: on PATH, else where Polytropos installs it. install keeps
+    checking its own copy, which the pin and rtk init concern."""
+    exe = rtk_panel.find_rtk() if p.name == "rtk" else None
+    return replace(p, version_cmd=[exe, "--version"]) if exe else p
+
+
 def program_versions(lock: dict) -> dict[str, str | None]:
     """Each program's installed version, None when it is missing. They run at once, and the answer stays a while."""
     def make():
@@ -79,7 +87,7 @@ def program_versions(lock: dict) -> dict[str, str | None]:
         if not progs:
             return {}
         with ThreadPoolExecutor(max_workers=len(progs)) as pool:
-            return dict(zip((p.name for p in progs), pool.map(programs.installed_version, progs)))
+            return dict(zip((p.name for p in progs), pool.map(programs.installed_version, map(_seen, progs))))
     return board.cached(("program-versions",), make, ttl=VERSIONS_TTL)
 
 
@@ -189,10 +197,13 @@ def _freellmapi(home: Path, lock: dict, shared: dict) -> dict:
 
 def _program(p: programs.Program, found: str | None, home: Path, cfg: dict, shared: dict) -> dict:
     installed, by_us = found is not None, (shared.get(p.name) or {}).get("installed_by_us")
+    exe = _seen(p).version_cmd[0]
+    if Path(exe) != Path(p.version_cmd[0]):  # an rtk earlier on PATH than Polytropos's copy: update leaves it alone
+        by_us = False
     # Ollama counts on presence, and a stack-canary without a recorded commit cannot be compared
     update = None if not installed or p.name == "ollama" or found == "" else not programs.is_current(p, found)
     part = _entry(p.name, installed=installed, version=found or None, pinned=p.version, update_available=update,
-                  where="/mcp" if p.name == "context7" else shutil.which(p.version_cmd[0]) if installed else None)
+                  where="/mcp" if p.name == "context7" else shutil.which(exe) if installed else None)
     if p.name == "rtk":
         plugin = (home / "plugins" / "rtk-rewrite").is_dir()
         part["enabled"] = plugin and _enabled(cfg, "rtk-rewrite")

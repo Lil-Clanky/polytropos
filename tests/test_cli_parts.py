@@ -23,6 +23,7 @@ LOCK = parts._lock()
 @pytest.fixture
 def home(tmp_home, monkeypatch):
     monkeypatch.setattr(parts, "program_versions", lambda lock: {})  # no program runs
+    monkeypatch.setattr(parts.rtk_panel, "find_rtk", lambda: None)  # no rtk on this machine's PATH
     (tmp_home / ".hermes" / "plugins").mkdir(parents=True)
     return tmp_home / ".hermes"
 
@@ -249,3 +250,19 @@ def test_the_update_check_offline_still_answers(home):
     assert data["polytropos"] is None and data["parts"] == {}
     assert data["errors"][0] == "Polytropos: OSError" and len(data["errors"]) == 1 + len(parts.releases.COMPONENTS)
     assert parts.view(home)["updates_checked"] == data["checked"]
+
+
+def test_rtk_is_read_where_its_hermes_plugin_finds_it(home, monkeypatch):
+    brew = "/opt/homebrew/bin/rtk"
+    monkeypatch.setattr(parts.rtk_panel, "find_rtk", lambda: brew)
+    rtk = next(p for p in parts._programs(LOCK) if p.name == "rtk")
+    assert parts._seen(rtk).version_cmd == [brew, "--version"]  # what program_versions runs
+    monkeypatch.setattr(parts, "program_versions", lambda lock: {"rtk": "1.2.0"})
+    (home / "plugins" / "rtk-rewrite").mkdir()
+    state = State()
+    use_shared(state, "rtk", str(home), version=LOCK["rtk"]["version"], installed_by_us=True)
+    save_state(state)
+    got = by_id(home)["rtk"]
+    assert got["installed"] is True and got["version"] == "1.2.0" and got["update_available"] is True
+    assert got["actions"] == []  # update moves the copy Polytropos installed, not the one earlier on PATH
+    assert got["notes"] == ["It was installed outside Polytropos, which leaves it as it is"]

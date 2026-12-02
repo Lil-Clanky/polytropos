@@ -290,6 +290,7 @@ def test_old_router_section(ctx):
 
 
 def test_programs(ctx):
+    ctx.which = lambda name: None  # no rtk on PATH: the copy Polytropos installs counts
     ctx.run = FakeRun(versions={"rtk": LOCK["rtk"]["version"], "graphify": "0.0.1", "canary": "", "ollama": "0.30.0"})
     got = d.check_programs(ctx)
     assert got[0].status == "ok" and f"rtk {LOCK['rtk']['version']}" in got[0].label
@@ -303,6 +304,15 @@ def test_programs(ctx):
     use_shared(state, "stack-canary", str(ctx.hermes_home), version=LOCK["stack-canary"]["ref"][:7], installed_by_us=True)
     save_state(state)
     assert f"stack-canary {LOCK['stack-canary']['ref'][:7]}" in d.check_programs(ctx)[0].label
+
+
+def test_programs_read_the_rtk_on_path(ctx):
+    brew = "/opt/homebrew/bin/rtk"
+    ctx.which = lambda name: brew if name == "rtk" else None
+    ctx.run = FakeRun(versions={"rtk": "1.2.0"})
+    rtk = next(r for r in d.check_programs(ctx) if r.id == "rtk")
+    assert [brew, "--version"] in ctx.run.calls
+    assert rtk.status == "info" and "rtk 1.2.0" in rtk.label and rtk.fix == ""  # install would not change it
 
 
 def test_program_checks_use_the_machine_from_the_context(ctx, monkeypatch):
