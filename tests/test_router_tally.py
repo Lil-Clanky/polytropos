@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from test_router_live import fresh_live  # noqa: F401
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL, CLOUD = "ollama/llama3.2:3b", "freellmapi/auto"
 TODAY = dt.date.today()
+WAKE = tally._wake  # the real one: conftest turns the writer thread off in every test
 
 
 @pytest.fixture(autouse=True)
@@ -45,6 +47,7 @@ def answered(when: float, slot: str = LOCAL, **more) -> dict:
 def counted(folder: Path, *records: dict, profile: str | None = "/p") -> dict:
     for record in records:
         tally.count(folder, profile, record)
+    tally.drain()
     return json.loads(tallyfile.path(profile, folder).read_text())
 
 
@@ -111,9 +114,44 @@ def test_the_tally_is_on_disk_before_it_replaces_the_old_one(tmp_path, monkeypat
     monkeypatch.setattr(os, "fsync", lambda fd: (done.append("fsync"), fsync(fd)))
     monkeypatch.setattr(os, "replace", lambda *a: (done.append("replace"), replace(*a)))
     counted(tmp_path, answered(at(TODAY)), answered(at(TODAY)))
-    assert done == ["fsync", "replace"] * 2  # a crash leaves the old file or the new one whole, never an empty one
+    assert done == ["fsync", "replace"]  # a crash leaves the old file or the new one whole, never an empty one
     tally._replace(tmp_path / "turn.json", "{}")  # a live turn file lives for minutes: it does not wait for the disk
-    assert done[4:] == ["replace"]
+    assert done[2:] == ["replace"]
+
+
+def test_a_burst_of_counts_is_one_write(tmp_path, monkeypatch):
+    writes, replace = [], tally._replace
+    monkeypatch.setattr(tally, "_replace", lambda *a, **k: (replace(*a, **k), writes.append(a[0])))
+    for minute in range(3):
+        tally.count(tmp_path, "/p", answered(at(TODAY, 12, minute)))
+    assert writes == []  # the requests did not wait for the disk
+    tally.drain()
+    assert writes == [tallyfile.path("/p", tmp_path)] and tally._pending == {}
+    assert json.loads(writes[0].read_text())["days"][TODAY.isoformat()]["requests"] == 3
+
+
+def test_the_writer_thread_writes_a_burst_after_the_delay(tmp_path, monkeypatch):
+    writes, replace = [], tally._replace
+    monkeypatch.setattr(tally, "_replace", lambda *a, **k: (replace(*a, **k), writes.append(a[0])))
+    monkeypatch.setattr(tally, "_wake", WAKE)
+    monkeypatch.setattr(tally, "_writer", None)
+    monkeypatch.setattr(tally, "FLUSH_DELAY_S", 0.5)
+    for minute in range(3):
+        tally.count(tmp_path, "/p", answered(at(TODAY, 12, minute)))
+    assert writes == [] and tally._writer.daemon  # a daemon: it never keeps Hermes from exiting
+    deadline = time.monotonic() + 10
+    while not writes and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert writes == [tallyfile.path("/p", tmp_path)]
+    assert json.loads(writes[0].read_text())["days"][TODAY.isoformat()]["requests"] == 3
+
+
+def test_a_forked_child_leaves_the_counts_waiting_to_its_parent(tmp_path, monkeypatch):
+    for name in ("_lock", "_writing", "_wakeup", "_writer"):
+        monkeypatch.setattr(tally, name, getattr(tally, name))  # _forked replaces them: put them back afterwards
+    tally.count(tmp_path, "/p", answered(at(TODAY)))
+    tally._forked()
+    assert tally._pending == {} and tally._writer is None
 
 
 def test_a_count_waits_while_the_file_is_busy(tmp_path, monkeypatch):
@@ -121,6 +159,8 @@ def test_a_count_waits_while_the_file_is_busy(tmp_path, monkeypatch):
     with monkeypatch.context() as busy:
         busy.setattr(tally, "_try_lock", lambda fd: False)  # another process holds the lock
         tally.count(tmp_path, "/p", answered(at(TODAY)))
+        with pytest.raises(TimeoutError):
+            tally.drain()
     assert not path.exists() and len(tally._pending[path][1]) == 1
     assert counted(tmp_path, answered(at(TODAY)))["days"][TODAY.isoformat()]["requests"] == 2
     assert tally._pending == {}
@@ -162,6 +202,7 @@ def test_each_request_counts_once_in_the_tally_of_its_profile(local, cloud, tmp_
     rc = router(local, cloud, trace_path=tmp_path / "traces.jsonl", profile="/p")
     rc.chat.completions.create(model="auto", messages=turn("hoi"))
     rc.chat.completions.create(model="complex", messages=turn("hoi again"))
+    tally.drain()
     (day,) = json.loads(tallyfile.path("/p", tmp_path).read_text())["days"].values()
     assert (day["requests"], day["local"], day["cloud"], day["models"]) == (2, 1, 1, {"auto": 1, "complex": 1})
     assert day["classifier"] == {"calls": 1, "skipped": 0, "failed": 0}

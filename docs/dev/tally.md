@@ -86,15 +86,16 @@ least 0 as 0, and a day that is not an object as no day; and must ignore keys it
 
 ## Writing
 
-At the end of each request the router appends its trace line, then counts that line. Under an exclusive lock on
-`<prefix>.lock` that holds across processes (`fcntl.flock` on Linux and macOS, `msvcrt.locking` on Windows), it reads
-the file, or its own copy when the file has not changed since this process wrote it, adds the counts, drops the days
-before the last 400 (today and the 399 days before it), and replaces the file. One process writes from one thread at a
-time.
+At the end of each request the router appends its trace line, then counts that line in memory: no request waits for
+the disk. A thread of the router's process writes the counts about 2 s after a request, in one write for a burst such
+as the requests of a tool loop. Under an exclusive lock on `<prefix>.lock` that holds across processes (`fcntl.flock`
+on Linux and macOS, `msvcrt.locking` on Windows), it reads the file, or its own copy when the file has not changed since
+this process wrote it, adds the counts, drops the days before the last 400 (today and the 399 days before it), and
+replaces the file, through `fsync` as above. One process writes from one thread at a time.
 
-A request waits at most 50 ms for the lock. When another process holds it longer, the counts wait in memory and go
-out with the next write of this process, or when the process exits (it then waits up to 2 s). A process that is killed
-loses the counts that still wait: at most a few requests.
+A write waits at most 50 ms for the lock. When another process holds it longer, the counts keep waiting in memory and
+the thread tries again 2 s later. When the process exits, the counts that still wait go out (it then waits up to 2 s).
+A process that is killed loses the counts that still wait: those of at most its last few seconds.
 
 A file the router cannot count on (not JSON, `v` not 1, another profile, `days` not an object) is moved aside to
 `<prefix>.json.broken-<epoch seconds>` and counting starts over. The router never counts on top of it.
