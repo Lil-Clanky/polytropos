@@ -92,7 +92,7 @@ function bytes(n) {
   if (typeof n !== "number") return "unknown";
   return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.round(n / 1e6) + " MB";
 }
-function seconds(ms) { return typeof ms === "number" ? (ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s") : "unknown"; }
+function seconds(ms) { return typeof ms !== "number" ? "unknown" : ms < 100 ? Math.round(ms) + " ms" : ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s"; }
 function clock(t) {
   const d = new Date(t * 1000), today = new Date();
   const hm = d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });

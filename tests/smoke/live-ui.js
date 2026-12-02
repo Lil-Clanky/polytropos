@@ -162,7 +162,7 @@ async function nowCard(H) {
   H.click(H.findOne(v.tree, H.button("Show its route"), "Show its route"));
   v.tree = await v.root.settle(v.roots);
   H.clean(v.root, v.tree, "live-ui idle route");
-  has(H, map(H, v.tree, 0), ["Route: simple route", "channel hint: telegram", "Failed: qwen3:8b", "not running (connection refused) after 0.0 s",
+  has(H, map(H, v.tree, 0), ["Route: simple route", "channel hint: telegram", "Failed: qwen3:8b", "not running (connection refused) after 2 ms",
     "Waited: Waiting", "every model refused the connection; tries again after 2 s", "End: No model took it", "UpstreamDown"], "a replayed turn no model took");
   H.assert(H.findAll(map(H, v.tree, 0), H.hasClass("poly-live-mark-lit")).length === 0, "no model lights up");
 
