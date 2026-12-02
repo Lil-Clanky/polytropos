@@ -132,6 +132,9 @@ The actions today:
 | Id | Runs |
 |---|---|
 | `install.freellmapi`, `install.rtk`, `install.graphify`, `install.ast-grep`, `install.stack-canary`, `install.opencode`, `install.qmd`, `install.context7`, `install.ollama`, `install.memory` | `install --only <name>` |
+| `ponytail.install` | `install --only ponytail`, when git is on the `PATH`: a clone of the pinned commit, or the move of the clone Polytropos made to a new pin |
+| `router.make_default` | `default`, when the router is installed and is not the default model yet |
+| `traces.clear` | Deletes this profile's lines from the routing log and its live turn files, in the dashboard's own process. The other profiles' lines stay. |
 | `update.programs` | `update programs` |
 | `update.freellmapi` | `update freellmapi`, when Polytropos runs FreeLLMAPI |
 | `rollback.freellmapi` | `rollback freellmapi --discard-changes`, when Polytropos runs FreeLLMAPI; its `confirm` is the question that flag answers |
@@ -139,7 +142,7 @@ The actions today:
 | `doctor.run` | `doctor`, then returns the saved run as `doctor --json` prints it, with `exit_code` |
 | `updates.check` | One request to GitHub for the newest Polytropos release, and the newest release of each part whose pin `scripts/check_updates.py` moves |
 
-`setup`, `adopt` and `uninstall` are not actions: setup rewrites the routes, adopt needs a path on this machine, and uninstall removes the dashboard itself.
+`setup`, `adopt`, `uninstall` and `purge` are not actions: setup asks for FreeLLMAPI's address, adopt needs a path on this machine, uninstall removes the dashboard itself, and purge deletes `plugin-data/polytropos/jobs/`, the log of the job that would run it. `traces.clear` does purge's part for the routing log.
 
 ### Adding an action from another module
 
@@ -207,12 +210,16 @@ Every `hermes polytropos` command takes `--yes`, so a job can run it without inp
 |---|---|
 | `Install <name>?` for an optional program | `install --only <name>` or `--all-optional` |
 | `Set up memory ...?`, which pulls an embedding model | `install --only memory` |
-| The doctor's offer to make the router the default model | none: `hermes polytropos setup` does that |
+| The doctor's offer to make the router the default model | none: `hermes polytropos default` does that |
 | `Restore FreeLLMAPI from the backup of its last update?` | `rollback freellmapi --discard-changes` |
 | `Delete the embedding model <model> from Ollama?` | `uninstall --remove-embedding-model` |
 
-`setup --yes` makes the router the default model and keeps the default FreeLLMAPI URL. `uninstall --purge-data --yes` deletes FreeLLMAPI's data without the typed `yes`, because `--purge-data` is that deletion's own flag.
+`setup --yes` makes the router the default model and keeps the default FreeLLMAPI URL. `uninstall --purge-data --yes` deletes FreeLLMAPI's data without the typed `yes`, because `--purge-data` is that deletion's own flag, and `purge --yes` does the same for purge, which is a command of its own. `default` asks nothing.
+
+## PUT /settings on a managed install
+
+On a Hermes that a package manager manages (`HERMES_MANAGED`, or a `.managed` marker as on NixOS), Hermes's `save_config` writes nothing and says so only on standard error. `PUT /settings/{section}` then answers 409 with Hermes's own reason on one line, `Cannot save settings: this Hermes installation is managed by <system>. Use your package manager to upgrade or reinstall Hermes.`, writes nothing and records nothing for uninstall. It is 409 and not 403, as in Hermes's own routes, because the Desktop reads a 403 as a failed login.
 
 ## Tests
 
-`tests/test_cli_yes.py`, `test_cli_jobs.py`, `test_cli_actions.py` (with the routes), `test_cli_attention.py`, `test_cli_parts.py` and `test_cli_doctor.py`. They use no network: jobs that run a command start the test's own Python, and the update check gets its answers from a fake.
+`tests/test_cli_yes.py`, `test_cli_jobs.py`, `test_cli_actions.py` (with the routes), `test_cli_attention.py`, `test_cli_parts.py` and `test_cli_doctor.py`. They use no network: jobs that run a command start the test's own Python, and the update check gets its answers from a fake. The actions of part 2 have theirs in `test_cli_setup.py` (`router.make_default`), `test_cli_ponytail.py`, `test_cli_purge.py` (`traces.clear`) and `test_cli_managed.py`.

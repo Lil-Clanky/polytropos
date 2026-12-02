@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 from urllib.parse import urlparse
 
-from . import board, doctor, ponytail, programs, purge, recall, vault
+from . import board, doctor, filechanges, ponytail, programs, purge, recall, vault
 from ._shared import canary, guard, paths
 from .freellm import DESKTOP_PORT, PORT, REPO_URL, FreeLLM, Pin, PortBusy, _default_get, secret
 from .services import ServiceManager
@@ -933,7 +933,18 @@ def _uninstall(args, fx: Effects) -> int:
         else:
             print("Removing ponytail failed. Run this command yourself: hermes plugins remove ponytail")
             failed += 1
-    record.update(config_changes=kept, integrations=left)
+    files = []
+    for change in reversed(record.get("file_changes", [])):  # [54] newest first, as the config changes
+        try:
+            said = filechanges.undo(change)
+        except OSError as err:
+            print(f"Restoring {filechanges.where(change)} failed: {type(err).__name__}. The next uninstall tries again.")
+            files.insert(0, change)
+            failed += 1
+            continue
+        if said:
+            print(said)
+    record.update(config_changes=kept, integrations=left, file_changes=files)
     state.profiles[profile] = {key: value for key, value in record.items() if value}
     if not state.profiles[profile]:
         del state.profiles[profile]
