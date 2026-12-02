@@ -248,6 +248,17 @@ says(strip.text(), "Polytropos: Answering on qwen3:8b", "simple route", "classif
      "Keep on this machine");
 lacks(strip.text(), "Classifying");  // the tier is known, so the classifier is the route's reason
 assert.equal(strip.hosts().filter((e) => e.props.role === "listitem").length, 3);
+// wider than the composer: each new step scrolls the row to its end, so the model at work stays in view (dk_react.mjs
+// attaches no refs, so the row's element is set by hand)
+const row = strip.hosts().find((e) => e.props.role === "list");
+row.props.ref.current = { scrollLeft: 0, scrollWidth: 900 };
+send(ctx, RUNTIME, turn({ phase: "thinking", steps: [...STEPS.slice(0, 5),
+  { t_ms: 600, kind: "thinking", slot: "ollama/qwen3:8b", local: true, why: null, detail: null }] }));
+await strip.flush();
+says(strip.text(), "thinking");
+assert.equal(row.props.ref.current.scrollLeft, 900);
+send(ctx, RUNTIME, turn());
+await strip.flush();
 assert.equal(label(), "Polytropos: Answering on qwen3:8b");
 assert.equal(pill("auto"), "Polytropos · qwen3:8b");
 assert.equal(pill("local"), null);
