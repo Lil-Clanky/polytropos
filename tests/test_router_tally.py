@@ -105,6 +105,17 @@ def test_a_file_it_cannot_count_on_is_moved_aside(tmp_path, content):
     assert aside.read_text() == content
 
 
+def test_the_tally_is_on_disk_before_it_replaces_the_old_one(tmp_path, monkeypatch):
+    done = []
+    fsync, replace = os.fsync, os.replace
+    monkeypatch.setattr(os, "fsync", lambda fd: (done.append("fsync"), fsync(fd)))
+    monkeypatch.setattr(os, "replace", lambda *a: (done.append("replace"), replace(*a)))
+    counted(tmp_path, answered(at(TODAY)), answered(at(TODAY)))
+    assert done == ["fsync", "replace"] * 2  # a crash leaves the old file or the new one whole, never an empty one
+    tally._replace(tmp_path / "turn.json", "{}")  # a live turn file lives for minutes: it does not wait for the disk
+    assert done[4:] == ["replace"]
+
+
 def test_a_count_waits_while_the_file_is_busy(tmp_path, monkeypatch):
     path = tallyfile.path("/p", tmp_path)
     with monkeypatch.context() as busy:

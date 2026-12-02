@@ -306,7 +306,7 @@ A line also says how the request ended and when things happened, in fields that 
 | `hops` | FreeLLMAPI's failed attempts before its answer, at most 10, each with `model`, `key` and `why`, and `t` and `ms` when FreeLLMAPI sends them, see [FreeLLMAPI's own fallback](#freellmapis-own-fallback) |
 | `hops_total` | How many of FreeLLMAPI's attempts failed before its answer |
 
-Each `failed` entry also has `t`, when the router tried that model in ms from the start of the request, and `ms`, how long the try took; when the memory guard stopped a local model, `why` is `guard_stop` and `pressure` holds the reading. Each `skipped` entry has `t`. A request that no model answered has no `slot`, also a stream that broke off before any text, and its `error` says why. The session, platform and turn come from headers that the polytropos plugin adds to each request to the router, which the router takes out before it forwards the request.
+Each `failed` entry also has `t`, when the router tried that model in ms from the start of the request, and `ms`, how long the try took; when the memory guard stopped a local model, `why` is `guard_stop` and `pressure` holds the reading. A model whose stream broke off before any text, or whose tool call was broken, is in `failed` too when the router went on to the next model, with the failure or `broken tool call` as `why`. Each `skipped` entry has `t`. A request that no model answered has no `slot`, also a stream that broke off before any text, and its `error` says why. The session, platform and turn come from headers that the polytropos plugin adds to each request to the router, which the router takes out before it forwards the request.
 
 While a turn runs, the router also keeps a record of it next to the traces, in the folder `live`, and sends it to the Desktop app: see [Live routing](dev/live.md). The dashboard reads it at `/api/plugins/polytropos/live`, and at `/api/plugins/polytropos/sessions/models?ids=<id>,<id>` which models answered each of up to 100 chats, from the traces.
 
@@ -330,13 +330,13 @@ Any other name counts as `auto`. Each model makes its own decision for a turn, s
 With `local` a request never goes to a cloud model. When no model on this machine can take it, it fails with a message that starts with `polytropos-router: `:
 
 - No local model in the routes: `the model local needs a model on this machine in the routes, and there is none. Add one to the router settings, or pick another model.`
-- Too big for every local window: `this request needs about <n>k tokens, more than the largest local window (<n>k). Compress the conversation, or pick another model.` The router tells Hermes that the context overflowed, so Hermes compresses the conversation and tries again.
+- Too big for every local window: `this request needs about <n>k tokens, more than the largest local window (<n>k). Compress the conversation, or pick another model.` When that window is at least 64,000 tokens, Hermes knows it as the window of `local` (see below), so the router tells Hermes that the context overflowed, and Hermes compresses the conversation and tries again. A smaller window Hermes cannot know, as it takes none below 64,000, so it would compress toward 64,000 in vain: the turn ends with this message instead. Compress the conversation with `/compress`, or pick another model.
 - The memory guard or the fit check left every local model out: `no model on this machine can take this request now (<reasons>). Try again later, or pick another model.`
 - Every local model failed: the last model's error.
 
-For each of these the router tells Hermes, through its `classify_api_error`, not to move the turn to a fallback provider, which can be a cloud one, and apart from the overflow not to retry. With the other models Hermes's fallback works as before.
+For each of these the router tells Hermes, through its `classify_api_error`, not to move the turn to a fallback provider, which can be a cloud one, and apart from an overflow that Hermes can compress not to retry. With the other models Hermes's fallback works as before.
 
-Hermes asks the provider for the window of each model (`get_model_context_length`). For `auto` and `cloud` the router reports the smallest window among the cloud models of all routes. For `local` it reports the largest local window, because a request that is too big for the others goes to that model. For a route it reports the smallest cloud window in the route's chain, or the largest local window when the chain has no cloud model. It never reports less than 64,000, which Hermes requires, so with only small local windows a long conversation on `local` fails as too big until Hermes has compressed it.
+Hermes asks the provider for the window of each model (`get_model_context_length`). For `auto` and `cloud` the router reports the smallest window among the cloud models of all routes. For `local` it reports the largest local window, because a request that is too big for the others goes to that model. For a route it reports the smallest cloud window in the route's chain, or the largest local window when the chain has no cloud model. It never reports less than 64,000, which Hermes requires, so with only small local windows a long conversation on `local` ends each turn with the message above until you compress it.
 
 ### Ponytail and local models
 
@@ -352,7 +352,7 @@ FreeLLMAPI's `auto` tries its own providers and models until one answers. Its an
 |---|---|
 | `X-Fallback-Attempts` | How many attempts failed; only when any did |
 | `X-Fallback-Trail` | Each failed attempt as `platform/model keyN=<error class>`, such as `groq/llama-3.3-70b key1=rate_limited`, at most 10, then `+N more`, cut at 1024 characters |
-| `X-Fallback-Detail` | The same with the start and the length of each attempt and the provider's message; only when FreeLLMAPI's setting for it is on |
+| `X-Fallback-Detail` | The same with the start and the length of each attempt and the provider's message; only when FreeLLMAPI runs with `FALLBACK_DETAIL_HEADER=1` in its environment, which is off by default because of those messages. No request can ask for it |
 
 The router reads them as the answer's headers arrive, in a stream before the first chunk. It keeps each attempt's model, key number and error class, and from `X-Fallback-Detail` its start and length in ms, never the message. `keyN` is FreeLLMAPI's number for a key within the request, never the key. The trace gets `hops` and `hops_total`, the live turn a `routed` step, and the steps a line before the last one, such as `FreeLLMAPI tried first: groq/llama-3.3-70b rate_limited, cerebras/qwen-3-32b timeout and 2 more`.
 

@@ -21,8 +21,8 @@ from polytropos_router._shared import bridge, livefiles
 from polytropos_router._shared.bridge import TurnInfo, remember_turn
 from polytropos_router.client import UpstreamDown
 from polytropos_router.config import Slot
-from test_router_client import (CLS, CRITICAL, MODEL, NORMAL, SIMPLE, TOOL_STEP, acted, cloud, config,  # noqa: F401
-                                down, fresh_state, local, router, steps_of, text_of, turn)
+from test_router_client import (CLS, CRITICAL, MODEL, NORMAL, SIMPLE, TOOL_STEP, TOOLS, acted, cloud,  # noqa: F401
+                                config, down, fresh_state, local, router, steps_of, text_of, turn)
 
 ROOT = Path(__file__).resolve().parent.parent
 IDENTITY = {"X-Polytropos-Session": "s1", "X-Polytropos-Turn": "t1", "X-Polytropos-Platform": "desktop"}
@@ -32,7 +32,7 @@ PRESSURE = "memory pressure is critical"
 @pytest.fixture(autouse=True)
 def fresh_live(monkeypatch):
     monkeypatch.setattr(live, "_turns", {})
-    monkeypatch.setattr(live, "_mute", set())
+    monkeypatch.setattr(live, "_mute", {})
     monkeypatch.setattr(live, "_pruned", [0.0])
     monkeypatch.setattr(bridge._store(), "emitters", {}, raising=False)
 
@@ -199,6 +199,62 @@ def test_the_guard_stopping_a_local_model_is_a_step(local, cloud, tmp_path, monk
                                  "pressure": PRESSURE}]
 
 
+def test_a_stream_that_breaks_off_before_any_text_is_in_the_traces_failed_list(local, cloud, tmp_path):
+    cloud.script(CLS, SIMPLE)
+    local.script(MODEL, {"content": "lost", "fail_after": 1})  # the role chunk, then the connection drops
+    stream = router(local, cloud, trace_path=tmp_path / "t.jsonl").chat.completions.create(
+        model="auto", messages=turn("hoi"), stream=True)
+    assert text_of(stream) == "ok"
+    (t,) = turns_in(tmp_path / "live")
+    failed = next(s for s in t["steps"] if s["kind"] == "failed")
+    (record,) = traced(tmp_path / "t.jsonl")
+    assert record["failed"] == [{"slot": "ollama/llama3.2:3b", "why": failed["why"], "t": ANY,
+                                 "ms": failed["detail"]["ms"]}]
+    assert (record["slot"], record["retried"], record["ended"]) == ("freellmapi/auto", True, "done")
+
+
+def test_the_guard_stopping_a_local_stream_before_any_text_is_traced(local, cloud, tmp_path, monkeypatch):
+    monkeypatch.setattr(client_mod, "WATCHDOG_INTERVAL_S", 0.01)
+    hot, tripped = threading.Event(), threading.Event()
+    trip = client_mod.RouterClient._trip
+    monkeypatch.setattr(client_mod.RouterClient, "_trip", lambda self, *a: (trip(self, *a), tripped.set()))
+
+    def chunk(delta, finish=None):
+        return {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+    def stalls(**kw):  # the headers and the role chunk, then nothing until the watchdog stops the model
+        yield chunk({"role": "assistant", "content": ""})
+        hot.set()
+        assert tripped.wait(5)
+        raise ConnectionResetError("aborted")
+
+    streams = {local.base_url: stalls, cloud.base_url: lambda **kw: iter([chunk({"content": "ok"}), chunk({}, "stop")])}
+    rc = router(local, cloud, config(local, cloud, classifier=None, default_route="simple"),
+                trace_path=tmp_path / "t.jsonl", guard_read=lambda: CRITICAL if hot.is_set() else NORMAL,
+                openai_factory=lambda base_url, **kw: NS(chat=NS(completions=NS(create=streams[base_url]))))
+    assert list(rc.chat.completions.create(model="auto", messages=turn("hoi"), stream=True))
+    (record,) = traced(tmp_path / "t.jsonl")
+    assert record["failed"] == [{"slot": "ollama/llama3.2:3b", "why": "guard_stop", "t": ANY, "ms": ANY,
+                                 "pressure": PRESSURE}]
+    assert (record["slot"], record["ended"]) == ("freellmapi/auto", "done")
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_broken_tool_call_is_in_the_traces_failed_list(local, cloud, tmp_path, stream):
+    cloud.script(CLS, SIMPLE)
+    local.script(MODEL, {"tool_calls": [{"name": "write_file", "arguments": "{bad"}]})
+    reply = router(local, cloud, trace_path=tmp_path / "t.jsonl").chat.completions.create(
+        model="auto", messages=turn("save"), tools=TOOLS, stream=stream)
+    if stream:
+        list(reply)
+    (record,) = traced(tmp_path / "t.jsonl")
+    assert record["failed"] == [{"slot": "ollama/llama3.2:3b", "why": "broken tool call", "t": ANY, "ms": ANY}]
+    (t,) = turns_in(tmp_path / "live")
+    failed = next(s for s in t["steps"] if s["kind"] == "failed")
+    assert (failed["why"], failed["detail"]) == ("broken tool call", {"will_retry": True, "ms": ANY})
+
+
 def test_the_guard_cutting_a_local_stream_says_so(local, cloud, tmp_path, monkeypatch):
     monkeypatch.setattr(client_mod, "WATCHDOG_INTERVAL_S", 0.05)
     cloud.script(CLS, SIMPLE)
@@ -335,6 +391,23 @@ def test_an_emitter_that_raises_changes_nothing(local, cloud, tmp_path):
     assert reply.choices[0].message.content == "from local" and calls == ["route"]  # tried once, then left alone
     (t,) = turns_in(tmp_path / "live")
     assert (t["phase"], t["session"]) == ("done", "s1")
+
+
+@pytest.mark.parametrize("problem, again", [(TimeoutError("the gateway is busy"), True),
+                                            (ImportError("no gateway in this process"), False)])
+def test_an_emitter_that_raised_is_tried_again_after_a_while(tmp_path, problem, again):
+    calls = []
+
+    def emit(session, event, payload):
+        calls.append(payload["phase"])
+        raise problem
+    bridge.set_emitter("/p", emit)
+    request = live.begin(tmp_path, "/p", TurnInfo("s1", "desktop", "", time.time(), "t1"))
+    request.step("trying", "freellmapi/auto", False)
+    assert calls == ["started"]  # left alone for a while
+    live._mute[id(emit)] -= live.MUTE_S + 1  # as if that while has passed
+    request.step("answering", "freellmapi/auto", False)
+    assert calls == (["started", "answering"] if again else ["started"])  # without a gateway: never again
 
 
 def test_without_traces_no_file_is_written_but_the_desktop_still_hears(local, cloud, tmp_path):

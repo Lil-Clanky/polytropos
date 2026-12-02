@@ -90,12 +90,13 @@ An end step's detail has `"end": true` and `duration_ms` (from the start of the 
 `ttft_ms` and `thinking_ms` of that request. An attempt's `failed` has `will_retry` instead. A `skip` with `guard` can
 follow `trying` when fresh memory readings refuse the model right before the call.
 
-A hop in `routed` is `{"model", "key", "why"}`, plus `t` and `ms` when FreeLLMAPI sends `X-Fallback-Detail` (an opt-in
-setting of FreeLLMAPI): `model` is `platform/model` (at most 100 characters), `key` FreeLLMAPI's anonymous key number
-(`key2` is the request's second key, never the key itself), `why` its error class (`rate_limited`, `timeout`,
-`context_too_large`, `upstream_error` and others), `t` the milliseconds from FreeLLMAPI's start to that attempt and
-`ms` how long it ran. At most 10 hops; `hops_total` can be larger. The provider's error message in that header is never
-kept.
+A hop in `routed` is `{"model", "key", "why"}`, plus `t` and `ms` when FreeLLMAPI sends `X-Fallback-Detail`: `model`
+is `platform/model` (at most 100 characters), `key` FreeLLMAPI's anonymous key number (`key2` is the request's second
+key, never the key itself), `why` its error class (`rate_limited`, `timeout`, `context_too_large`, `upstream_error` and
+others), `t` the milliseconds from FreeLLMAPI's start to that attempt and `ms` how long it ran. At most 10 hops;
+`hops_total` can be larger. The provider's error message in that header is never kept. FreeLLMAPI sends that header
+only when it runs with `FALLBACK_DETAIL_HEADER=1` in its environment, which is off by default, and no request can ask
+for it; hops without `t` mostly mean it is off.
 
 ## Where it goes
 
@@ -108,10 +109,12 @@ kept.
    minutes. The router removes older files at the end of a request, and keeps at most 200.
 2. **Desktop session event** `plugin.polytropos.route`, payload the turn object, at every write. Only for requests
    with a session. The polytropos plugin hands its `ctx.emit_to_session` to the router (`bridge.set_emitter`); a
-   failing emit is dropped and the process stops trying. Hermes delivers session events to Desktop viewers under
+   failing emit is dropped, and the router leaves that emitter alone for 60 s, or for good when the process has no
+   gateway at all (`ImportError`). Hermes delivers session events to Desktop viewers under
    `hermes serve` (the Desktop's backend); the gateway, `hermes chat` and the dashboard's chat drop them.
 3. **Trace line**, at the end of each request, with `ended`, `ended_why`, `pressure`, `ttft_ms`, `thinking_ms`,
-   `classifier_why`, and `t`/`ms`/`pressure` in `failed` and `t` in `skipped` entries; and `model`, `local`,
+   `classifier_why`, and `t`/`ms`/`pressure` in `failed` and `t` in `skipped` entries (each `failed` step with
+   `will_retry: true` has its `failed` entry, a broken stream or tool call too); and `model`, `local`,
    `tokens_est`, `ponytail`, `hops` and `hops_total` (see `docs/reference.md`). The daily tally counts each trace line
    (`docs/dev/tally.md`).
 

@@ -19,7 +19,8 @@ so every profile has its own file in a shared folder. Beside it:
 
 The router writes the file only with `save_traces: true`, the default: it counts each trace line right after writing
 it. With traces off, the user wants no record of requests on disk, so nothing is counted. The file is compact JSON,
-replaced whole (a temp file, then `os.replace`), mode 0600, about 1 KB per day with requests.
+replaced whole (a temp file, on disk through `fsync` before `os.replace`, so that a crash leaves the old file or the new
+one whole), mode 0600, about 1 KB per day with requests.
 
 ## Schema, version 1
 

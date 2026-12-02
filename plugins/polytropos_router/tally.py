@@ -83,7 +83,7 @@ def flush(path: Path, wait: float) -> None:
                 for record in records:
                     _add(data, record)
                 _prune(data)
-                _replace(path, json.dumps(data, separators=(",", ":")))
+                _replace(path, json.dumps(data, separators=(",", ":")), durable=True)  # 400 days hang on this file
                 try:  # written: from here on nothing may count these records again
                     _cache[path] = (_stat(path), data)
                 except OSError:

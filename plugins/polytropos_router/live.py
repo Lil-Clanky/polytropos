@@ -20,6 +20,7 @@ from ._shared import bridge, livefiles
 COALESCE_S = 0.1
 MAX_STEPS = 200  # a long tool loop keeps its newest steps
 PRUNE_S = 10.0  # one process clears old files at most this often
+MUTE_S = 60.0  # an emitter that raised is left alone this long, so a failing emit stays off the hot path
 WAITS = frozenset({"classifying", "decided", "trying", "routed", "waiting", "thinking", "answering"})  # written at once
 CURRENT = frozenset({"trying", "thinking", "answering"})  # the steps that name the model at work
 logger = logging.getLogger("hermes_plugins.polytropos_router")
@@ -27,7 +28,7 @@ logger = logging.getLogger("hermes_plugins.polytropos_router")
 _turns: dict[str, "_Turn"] = {}  # file name -> the turn, in every process that routes requests of it
 _lock = threading.Lock()
 _pruned = [0.0]
-_mute: set[int] = set()  # emitters that raised: this process cannot deliver session events
+_mute: dict[int, float] = {}  # emitter -> until when it is left alone (monotonic), for good without a gateway
 
 
 class _Turn:
@@ -152,22 +153,26 @@ def _flush(turn: _Turn, seq: int, text: str) -> None:
 
 def _emit(session: str | None, profile: str | None, text: str) -> None:
     emit = bridge.emitter(profile) if session else None
-    if emit is None or id(emit) in _mute:
+    if emit is None or _mute.get(id(emit), 0.0) > time.monotonic():
         return
     try:
         emit(session, "route", json.loads(text))
-    except Exception as problem:  # this process has no gateway to deliver to: stop trying
-        _mute.add(id(emit))
-        logger.debug("polytropos-router: no session events in this process: %s", type(problem).__name__)
+    except Exception as problem:  # a busy gateway or host channel: try again later; no gateway in this process: never
+        _mute[id(emit)] = float("inf") if isinstance(problem, ImportError) else time.monotonic() + MUTE_S
+        logger.debug("polytropos-router: session event not sent: %s", type(problem).__name__)
 
 
-def _replace(path: Path, text: str) -> None:
-    """Write ``path`` whole or not at all, so that a reader never sees half a turn."""
+def _replace(path: Path, text: str, durable: bool = False) -> None:
+    """Write ``path`` whole or not at all, so that a reader never sees half a turn. ``durable``: on disk before it takes
+    the old file's place, so that a crash leaves one of the two whole (NTFS journals names, not data)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(text)
+        if durable:
+            handle.flush()
+            os.fsync(handle.fileno())
     for attempt in range(3):
         try:
             os.replace(tmp, path)

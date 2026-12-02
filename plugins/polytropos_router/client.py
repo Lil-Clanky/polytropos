@@ -25,7 +25,7 @@ from ._shared import canary, guard, livefiles
 from ._shared.bridge import PLATFORM_HEADER, SESSION_HEADER, TURN_HEADER, TurnInfo, lookup_turn
 from ._shared.paths import state_dir
 from .classifier import classify
-from .config import PINNED, RouterConfig, Slot, Upstream, chain, models, on_machine, pinned, window
+from .config import FLOOR, PINNED, RouterConfig, Slot, Upstream, chain, models, on_machine, pinned, window
 from .decisions import SAME_ROUTES, Decision, DecisionCache, decide, last_user
 from .streams import GuardedStream
 from .tokens import estimate_tokens
@@ -76,7 +76,8 @@ class UpstreamDown(RouterError):
 
 class LocalOnly(RouterError):
     """No model on this machine can take a request of the model ``local``. ``overflow``: the request is too big for
-    every local window, so a compressed conversation can still fit."""
+    every local window, and Hermes knows the largest one as the window of ``local``, so a compressed conversation
+    fits. Hermes takes no window below FLOOR, so with smaller ones it would compress toward FLOOR in vain."""
 
     def __init__(self, message: str, overflow: bool = False):
         super().__init__(message)
@@ -262,7 +263,7 @@ def _no_local(skipped: list[dict]) -> LocalOnly:
         need, size = max(s["need"] for s in skipped), max(s["window"] for s in skipped)
         return LocalOnly(f"polytropos-router: this request needs about {round(need / 1000)}k tokens, more than the "
                          f"largest local window ({round(size / 1000)}k). Compress the conversation, or pick another "
-                         "model.", overflow=True)
+                         "model.", overflow=size >= FLOOR)
     reasons = {"window": "too big for its window", "guard": "the memory guard refused it",
                "fit": "it does not fit in free memory"}
     return LocalOnly("polytropos-router: no model on this machine can take this request now ("
@@ -603,11 +604,13 @@ class RouterClient:
         if kwargs.get("stream"):
             return self._stream(call, slot, result, watchdog, rest)
         if rest and broken_tool_calls(_tool_calls(result), kwargs.get("tools")):
+            entry = call.failure(_label(slot), "broken tool call", None)
             call.retried = True
             call.slot = slot  # it answered, so a refused connection now is no UpstreamDown
             call.fell_back_from.append(_label(slot))
+            call.failed.append(entry)
             call.notes.append(f"{_label(slot)} sent a broken tool call")
-            call.live.step("failed", _label(slot), self._local(slot), "broken tool call", {"will_retry": True})
+            call.live.step("failed", _label(slot), self._local(slot), "broken tool call", _attempt(entry, True))
             try:
                 j, second, _ = self._first(call, rest)
                 slot, result = rest[j], second
@@ -633,6 +636,7 @@ class RouterClient:
                                  pressure)
             call.retried = True
             call.fell_back_from.append(label)
+            call.failed.append(entry)
             call.notes.append(_stopped(label, pressure) if pressure else f"{label} gave no usable answer")
             call.live.step("failed", label, self._local(call.slot), entry["why"], _attempt(entry, True))
             try:

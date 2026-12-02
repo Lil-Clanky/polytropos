@@ -1,6 +1,8 @@
 """The models local, cloud, simple and complex next to auto ([113]): Hermes's model picker lists them, and each keeps
 its promise. local never moves a request to a cloud model, and tells Hermes not to either."""
 
+from dataclasses import replace
+
 import pytest
 
 import polytropos_router
@@ -50,18 +52,26 @@ def test_local_never_falls_back_to_the_cloud(local, cloud, problem):
     with pytest.raises(Exception) as caught:
         router(local, cloud, cfg, **kw).chat.completions.create(model="local", messages=turn(text))
     assert acted(cloud) == [] and classified(cloud) == []
-    verdict = _verdict(caught.value)
-    assert verdict["should_fallback"] is False  # Hermes's fallback providers can be cloud ones
+    # not to Hermes's fallback providers either, which can be cloud ones
+    assert _verdict(caught.value) == {"reason": "unknown", "retryable": False, "should_fallback": False}
     if problem == "window":
-        assert isinstance(caught.value, LocalOnly) and caught.value.overflow
-        assert verdict == {"reason": "context_overflow", "should_compress": True, "should_fallback": False}
+        # Hermes takes no window below FLOOR, so it would compress toward FLOOR in vain: the message ends the turn
+        assert isinstance(caught.value, LocalOnly) and not caught.value.overflow
         assert "more than the largest local window (8k)" in str(caught.value)
-    else:
-        assert verdict == {"reason": "unknown", "retryable": False, "should_fallback": False}
     if problem in ("guard", "none"):
         assert isinstance(caught.value, LocalOnly) and str(caught.value).startswith("polytropos-router: ")
     if problem == "down":
         assert isinstance(caught.value, UpstreamDown)
+
+
+def test_local_lets_hermes_compress_when_hermes_knows_the_local_window(local, cloud):
+    cfg = config(local, cloud)
+    big = replace(cfg, upstreams={**cfg.upstreams, "ollama": replace(cfg.upstreams["ollama"], context_window=FLOOR)})
+    with pytest.raises(LocalOnly) as caught:
+        router(local, cloud, big).chat.completions.create(model="local", messages=turn("x" * 200_000))
+    assert caught.value.overflow and reported_context(big, "local") == FLOOR  # the window Hermes compresses toward
+    assert _verdict(caught.value) == {"reason": "context_overflow", "should_compress": True, "should_fallback": False}
+    assert acted(local) == acted(cloud) == []
 
 
 def test_other_models_keep_hermess_fallback():
