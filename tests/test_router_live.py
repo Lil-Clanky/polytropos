@@ -504,9 +504,17 @@ def test_a_turn_file_is_replaced_whole(tmp_path):
     live._replace(path, json.dumps(big))
     seen, stop = [], threading.Event()
 
-    def read():
+    def read():  # livefiles.read gives {} for both, so read here: only a JSON error is half a file
         while not stop.is_set():
-            seen.append(bool(livefiles.read(path).get("steps")))  # a flag, not the 200 KB object
+            try:
+                with open(path, "rb") as handle:
+                    text = handle.read()
+            except OSError:  # Windows: open() fails for a moment while os.replace swaps the file; readers try again
+                continue
+            try:
+                seen.append(bool(json.loads(text).get("steps")))  # a flag, not the 200 KB object
+            except ValueError:
+                seen.append(False)
     reader = threading.Thread(target=read, daemon=True)  # a failed write never keeps pytest from exiting
     reader.start()
     try:
