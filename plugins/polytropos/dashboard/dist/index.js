@@ -1648,7 +1648,8 @@ function HelpList(props) {
       function visible() { v.setHidden(document.hidden); }
       const ro = typeof ResizeObserver === "function" ? new ResizeObserver(size) : null;
       const mo = typeof MutationObserver === "function" ? new MutationObserver(function () { v.theme(); }) : null;
-      if (ro) ro.observe(canvas); else window.addEventListener("resize", size);
+      // device pixels change with a screen of another scale too, the CSS box does not; Safari knows only the CSS box
+      if (ro) { try { ro.observe(canvas, { box: "device-pixel-content-box" }); } catch (e) { ro.observe(canvas); } } else window.addEventListener("resize", size);
       if (mo) mo.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-theme"] });
       document.addEventListener("visibilitychange", visible);
       size(); v.theme(); visible();
