@@ -24,6 +24,7 @@ LOCK = parts._lock()
 def home(tmp_home, monkeypatch):
     monkeypatch.setattr(parts, "program_versions", lambda lock: {})  # no program runs
     monkeypatch.setattr(parts.rtk_panel, "find_rtk", lambda: None)  # no rtk on this machine's PATH
+    monkeypatch.setattr(parts.board, "http_get", lambda url, key, timeout: (None, None))  # no FreeLLMAPI answers
     (tmp_home / ".hermes" / "plugins").mkdir(parents=True)
     return tmp_home / ".hermes"
 
@@ -266,3 +267,14 @@ def test_rtk_is_read_where_its_hermes_plugin_finds_it(home, monkeypatch):
     assert got["installed"] is True and got["version"] == "1.2.0" and got["update_available"] is True
     assert got["actions"] == []  # update moves the copy Polytropos installed, not the one earlier on PATH
     assert got["notes"] == ["It was installed outside Polytropos, which leaves it as it is"]
+
+
+def test_a_freellmapi_that_answers_without_a_record_counts_as_external(home, monkeypatch):
+    asked = []
+    monkeypatch.setattr(parts.board, "http_get", lambda url, key, timeout: asked.append(url) or (200, {"status": "ok"}))
+    got = by_id(home)["freellmapi"]
+    assert asked == [f"http://127.0.0.1:{paths.freellmapi_port()}/livez"]
+    assert got["installed"] is True and got["actions"] == []  # Install would not build a second one
+    assert got["notes"][0].startswith("It runs outside Polytropos, so Polytropos leaves its updates to you")
+    monkeypatch.setattr(parts.board, "http_get", lambda url, key, timeout: (200, "<html>"))  # something else
+    assert by_id(home)["freellmapi"]["actions"] == ["install.freellmapi"]

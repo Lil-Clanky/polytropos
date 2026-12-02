@@ -177,14 +177,22 @@ def _own(home: Path, cfg: dict, found: dict | None, records: dict) -> list[dict]
     return [pack, router]
 
 
+def _answers(base: str) -> bool:
+    """Whether a FreeLLMAPI answers at base, as the tab's health reads it."""
+    status, live = board.http_get(f"{base}/livez", None, 2.0)
+    return status == 200 and isinstance(live, dict) and "status" in live
+
+
 def _freellmapi(home: Path, lock: dict, shared: dict) -> dict:
     entry, pin = shared.get("freellmapi") or {}, (lock.get("freellmapi") or {}).get("tag")
-    mode = entry.get("mode")
+    base = board.freellmapi_base(home)
+    # one that runs without a record is not Polytropos's: install would record it as external, not build another
+    mode = entry.get("mode") or ("external" if _answers(base) else None)
     # the release that runs, as the tab and the doctor read it: a rollback moves it, and an external one's is unknown
     version = (freellm.FreeLLM(node="node").current_tag() or None) if mode == "managed" else None
     part = _entry("freellmapi", installed=mode in ("managed", "external"), version=version, pinned=pin,
                   update_available=releases.newer(pin, version) if pin and version else None,
-                  where=shown_url(board.freellmapi_base(home)))
+                  where=shown_url(base))
     if mode == "managed":
         part["actions"] = _actions("update.freellmapi", "rollback.freellmapi")
     elif mode == "external":

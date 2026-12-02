@@ -88,7 +88,7 @@ One entry per part, always in the same order: `polytropos`, `polytropos-router`,
 | Key | Meaning |
 |---|---|
 | `kind` | `plugin`, `program`, `service`, `model` or `mcp` |
-| `installed` | Whether the part is in this profile or on this machine. rtk is read where its Hermes plugin finds it, on the `PATH` first. |
+| `installed` | Whether the part is in this profile or on this machine. rtk is read where its Hermes plugin finds it, on the `PATH` first. FreeLLMAPI counts when `state.json` records its mode, or when a FreeLLMAPI answers `/livez` at its address, which then counts as external, as install would record it |
 | `enabled` | For a plugin, whether Hermes loads it in this profile; for rtk, whether its Hermes plugin is enabled; for context7, whether the MCP entry exists. `null` when it does not apply or the part is missing. |
 | `version`, `pinned` | The installed version and the one Polytropos pins, or `null` |
 | `update_available` | `true` when the pin is newer than the installed version, from the pins and the installed versions only, never from the network. `null` when there is nothing to compare. |

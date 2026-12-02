@@ -136,6 +136,7 @@ def test_default_refuses_without_the_router_plugin_or_the_key(tmp_home, monkeypa
 
 def test_the_make_default_action_stands_for_hermes_polytropos_default(tmp_home, monkeypatch):
     monkeypatch.setattr(parts, "program_versions", lambda lock: {})  # no program runs
+    monkeypatch.setattr(parts.board, "http_get", lambda url, key, timeout: (None, None))  # no FreeLLMAPI answers
     home = home_with(tmp_home)
     a = actions.REGISTRY["router.make_default"]
     assert a.command == ("default",) and a.slow and a.confirm
