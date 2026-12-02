@@ -1,0 +1,13 @@
+/* the strips on Hermes's Chat and Sessions pages (73-slot-live-ui-chat.js, 74-slot-live-ui-sessions.js): one line of
+   small text in Hermes's square frame, wrapping on a narrow page */
+.poly-live-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; padding: 6px 12px; font-size: 0.8rem;
+  color: var(--poly-text); background: var(--poly-card); border: 1px solid var(--poly-line); border-radius: var(--poly-radius);
+}
+.poly-live-strip-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.poly-live-strip-line { min-width: 0; overflow-wrap: anywhere; }
+.poly-live-strip-chat { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; }
+.poly-live-strip-link { margin-left: auto; }
+.poly-live-strip-running { border-color: color-mix(in srgb, var(--poly-local) 45%, var(--poly-line)); }
+.poly-live-strip .poly-live-phase { font-weight: 600; }
+.poly-live-strip .poly-dot { align-self: center; }

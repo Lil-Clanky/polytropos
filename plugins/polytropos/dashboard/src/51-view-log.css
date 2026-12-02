@@ -14,3 +14,10 @@
 .poly-tried-skip i { border: 1.5px dashed var(--poly-muted); }
 .poly-tried-fail i { background: var(--poly-bad); }
 .poly-more { display: flex; justify-content: center; margin-top: 12px; }
+/* a turn that runs (p2-live-ui): on top, filling in; its chat; the requests of a tool loop */
+.poly-live-row-running td { background: color-mix(in srgb, var(--poly-local) 7%, transparent); }
+.poly-live-row-running.poly-row-open td, .poly-live-row-running:hover td { background: var(--poly-sunk); }
+.poly-live-running { display: inline-flex; align-items: center; gap: 6px; color: var(--poly-ok-text); font-size: 0.8rem; }
+.poly-live-chat-cell { max-width: 240px; }
+.poly-live-requests { display: block; color: var(--poly-muted); font-size: 0.74rem; }
+.poly-live-search { width: 14rem; }

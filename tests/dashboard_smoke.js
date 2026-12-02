@@ -579,7 +579,7 @@ async function withComponents() {
   row.props.onKeyDown(key);
   tree = await root.settle(roots);
   clean(root, tree, label + " open row");
-  assert(findAll(tree, function (n) { return n.props["aria-label"] === "Route of this request"; }).length === 1, "Enter opens the route map");
+  assert(findAll(tree, function (n) { return n.props["aria-label"] === "Route of this turn"; }).length === 1, "Enter opens the route map");
   assert(textOf(tree).indexOf("? marks a line from a router before 0.4.0") >= 0, "the ? badge is explained");
   ok(label + ": in-app links, React Router entries, log rows and paging");
 
