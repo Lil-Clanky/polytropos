@@ -28,13 +28,34 @@ export const useComposerSession = () => composer.session;
 
 export const host = {
   state: { profile: atom("default"), connectionId: atom(null), focusedSessionId: atom(null),
-           focusedStoredSessionId: atom(null), activeSessionId: atom(null), model: atom("") },
+           focusedStoredSessionId: atom(null), activeSessionId: atom(null), model: atom(""), gateway: atom("open") },
   navigate: (path) => { calls.navigate.push(path); },
   notify: (note) => { calls.notify.push(note); return "note"; },
   answer: async () => ({}),  // the test sets what the gateway answers
   request: async (method, params) => { calls.request.push([method, params]); return host.answer(method, params); },
 };
 
+/** The Desktop's confirm dialog for a guarded model switch, as lib/guarded-model-switch.ts runs it: `dialog.accept`
+    is the user's answer; a resend that still asks to confirm fails with the Desktop's own message. */
+export const dialog = { accept: true, asked: [] };
+async function confirmSwitch(options) {
+  dialog.asked.push(options);
+  if (!dialog.accept || (options.isStale && options.isStale())) return false;
+  try {
+    const result = await options.requestConfirmed();
+    if (result && result.confirm_required) throw new Error(result.confirm_message || options.failureMessage);
+    if (options.finish) options.finish(result);
+    return true;
+  } catch (error) {
+    calls.notify.push({ kind: "error", message: options.failureMessage });
+    return false;
+  }
+}
+export let surfaceModelSwitchConfirm = confirmSwitch;
+/** An older Desktop, without the dialog in its SDK. */
+export function withoutConfirmDialog(gone) { surfaceModelSwitchConfirm = gone ? undefined : confirmSwitch; }
+
+export const Input = (props) => h("input", props);
 export const Button = (props) => h("button", { onClick: props.onClick, disabled: props.disabled, title: props.title,
                                                "aria-label": props["aria-label"] }, props.children);
 export const DropdownMenuItem = (props) => h("menuitem", { onClick: props.onSelect }, props.children);

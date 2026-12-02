@@ -1,11 +1,12 @@
 // The Desktop's live parts in node: plugin.js with dk_react.mjs and dk_sdk.mjs, activated with a fake ctx. Renders
 // every part P2-desktop adds, with real answers and with empty, error and loading ones: the route above the input, the
-// status bar item and its menu, each view of the page, the settings page, the model pill and the model menu's marks,
-// "Keep on this machine", the chat list's marks and the notifications. tests/test_p2_desktop_ui.py runs it.
+// status bar item and its menu, each view of the page, the settings page with Polymetis's settings, the model pill and
+// the model menu's marks, "Keep on this machine", the chat list's marks and the notifications. tests/test_p2_desktop_ui.py
+// runs it.
 
 import assert from "node:assert/strict";
 import { createElement as h, mount } from "./dk_react.mjs";
-import { calls, composer, host } from "./dk_sdk.mjs";
+import { calls, composer, dialog, host, withoutConfirmDialog } from "./dk_sdk.mjs";
 
 const head = { children: [] };
 head.appendChild = (el) => {
@@ -26,6 +27,10 @@ function lacks(shown, ...parts) {
   for (const p of parts) assert.ok(!shown.includes(p), JSON.stringify(p) + " should not be in: " + shown);
 }
 
+// As Hermes: for 4 seconds after a gateway connection opens it drops system notifications (store/notify-baseline.ts)
+let hermesQuietUntil = 0;
+host.state.gateway.listen((state) => { if (state === "open") hermesQuietUntil = Date.now() + 4000; });
+
 // --- what the API answers
 
 const HEALTHY = { state: "healthy", level: "ok", title: "FreeLLMAPI is healthy", detail: "3 providers ready.", fix: null,
@@ -42,9 +47,12 @@ const STATUS = {
 const LOW = { name: "Groq", platform: "groq", pool: "groq:requests", metric: "requests", remaining_pct: 8, minutes_left: 15,
               runs_out_soon: true };
 const SICK = { ...STATUS, guard: { allowed: false, reason: "memory pressure 92%" },
-  freellmapi: { running: false, health: { state: "not_running", level: "fail", title: "FreeLLMAPI is not running",
+  freellmapi: { running: false, key: true, health: { state: "not_running", level: "fail", title: "FreeLLMAPI is not running",
     detail: "Nothing answers on 127.0.0.1:3001.", fix: { action: "freellmapi.start", label: "Start FreeLLMAPI" },
     links: null, low_pools: [LOW] } } };
+const NOT_INSTALLED = { ...STATUS, freellmapi: { running: false, key: false, health: { state: "not_installed",
+  level: "fail", title: "FreeLLMAPI is not installed", detail: "Polytropos sends cloud turns through FreeLLMAPI.",
+  fix: { command: "hermes polytropos install --only freellmapi" }, links: null, low_pools: [] } } };
 const POOLS = [
   { name: "Groq", platform: "groq", pool: "groq:requests", metric: "requests", remaining_pct: 12, minutes_left: 20,
     runs_out_soon: true, reset_at: new Date(Date.now() + 7230e3).toISOString() },
@@ -60,9 +68,13 @@ const ROWS = [
   { time: now() - 200, session: "s2", tier: "complex", reason: "default", slot: null, error: "UpstreamDown", skipped: [],
     failed: [] },
 ];
+const POLYMETIS = { installed: true, skills: ["git", "docker"], platforms: ["telegram", "cli"],
+  levels: ["none", "lean", "full"], values: { apply: ["tips"], log: true, min_score: 5, max_tips: 2, pin: ["git"],
+  block: [], platform_levels: { telegram: "lean" }, local_tools: ["clarify", "memory"], ablation: { share: 0, until: null } } };
 const SETTINGS = { router: { problem: null, values: {
   routes: { simple: ["ollama/qwen3:8b", "freellmapi/auto"], complex: ["freellmapi/auto"] }, default_route: "complex",
-  show_steps: true, save_traces: true, memory_to_cloud: "strip", ponytail_local: "strip" } } };
+  show_steps: true, save_traces: true, memory_to_cloud: "strip", ponytail_local: "strip" } }, polymetis: POLYMETIS };
+let pmSaved = { ...POLYMETIS.values };  // what PUT /settings/polymetis saved so far
 const SESSIONS = {
   a: { models: [{ model: "ollama/qwen3:8b", local: true, requests: 3 }], last: "ollama/qwen3:8b", segments: 1, local_share: 1 },
   b: { models: [{ model: "groq/llama-3.3-70b", local: false, requests: 2 }], last: "groq/llama-3.3-70b", segments: 1,
@@ -105,6 +117,10 @@ const API = {
   "/settings": SETTINGS,
   "/settings/router": (path, opts) => ({ saved: true,
     view: { router: { values: { ...SETTINGS.router.values, ...opts.body } } } }),
+  "/settings/polymetis": (path, opts) => {
+    pmSaved = { ...pmSaved, ...opts.body };
+    return { saved: true, view: { polymetis: { ...POLYMETIS, values: pmSaved } } };
+  },
   "/doctor": { running: true },
 };
 
@@ -118,8 +134,8 @@ function reply(path, opts) {
 }
 
 function fakeCtx({ events = true } = {}) {
-  const ctx = { parts: [], pages: [], disposers: [], asked: [], handlers: {}, notes: [], opened: [], copied: [],
-                openOk: true };
+  const ctx = { parts: [], pages: [], disposers: [], asked: [], handlers: {}, notes: [], dropped: [], notedAt: -Infinity,
+                opened: [], copied: [], openOk: true };
   ctx.register = (p) => {
     ctx.parts.push(p);
     return () => { const i = ctx.parts.indexOf(p); if (i >= 0) ctx.parts.splice(i, 1); };
@@ -136,7 +152,13 @@ function fakeCtx({ events = true } = {}) {
   ctx.addEventListener = (target, type, fn) => { ctx.handlers[type] = fn; return () => {}; };
   if (events) ctx.onEvent = (type, fn) => { ctx.handlers[type] = fn; return () => {}; };
   ctx.os = {
-    notify: async (note) => { ctx.notes.push(note); },
+    // as Hermes: a plugin's system notifications at most once a second, and none in the quiet after a connection
+    notify: async (note) => {
+      const at = Date.now();
+      if (at < hermesQuietUntil || at - ctx.notedAt < 1000) { ctx.dropped.push(note); return; }
+      ctx.notedAt = at;
+      ctx.notes.push(note);
+    },
     openExternal: async (url) => { ctx.opened.push(url); return ctx.openOk; },
     writeClipboard: async (text) => { ctx.copied.push(text); },
   };
@@ -152,12 +174,14 @@ const part = (ctx, area) => ctx.parts.find((p) => p.area === area);
 const off = (ctx) => ctx.disposers.splice(0).forEach((fn) => fn());
 const asked = (ctx, what) => ctx.asked.filter((a) => a.includes(what));
 
-// --- a live turn, as the router's event carries it (docs/dev/live.md)
+// --- a live turn, as the router's event carries it (docs/dev/live.md), and what Hermes says a chat runs
 
 const ROUTE = "plugin.polytropos.route", STORED = "20260101_120000_abc123", RUNTIME = "run-1";
 let seq = 0;
 const send = (ctx, sessionId, payload) => ctx.handlers[ROUTE]({ type: ROUTE, session_id: sessionId, payload, seq: ++seq,
                                                                 replayed: false });
+const info = (ctx, sessionId, model, provider = "polytropos-router") => ctx.handlers["session.info"]({
+  type: "session.info", session_id: sessionId, payload: { model, provider, running: false } });
 const STEPS = [
   { t_ms: 0, kind: "started", slot: null, local: null, why: null, detail: null },
   { t_ms: 5, kind: "classifying", slot: "freellmapi/auto:fast", local: false, why: null, detail: null },
@@ -176,13 +200,19 @@ function turn(over = {}) {
 }
 const ended = (over = {}) => turn({ phase: "done", running: false, steps: [...STEPS, DONE], usage: { in: 1200, out: 300 },
                                     duration_ms: 2400, ...over });
+/** A composer's row above the input, for a chat: mounted, rendered and its root returned. */
+async function composerTop(ctx, sessionId, storedSessionId) {
+  composer.session = { sessionId, storedSessionId };
+  return mount(h(part(ctx, "composer.top").render)).flush();
+}
 
 // --- it loads, and activating it registers every part
 
 let ctx = fakeCtx();
 plugin.register(ctx);
-for (const area of ["composer.top", "composer.actions", "composer.modelPill", "modelMenu.row", "sessionRow.trailing",
-                    "statusBar.right", "routes", "sidebar.nav"]) assert.ok(part(ctx, area), area + " is registered");
+for (const area of ["composer.top", "composer.modelPill", "modelMenu.row", "sessionRow.trailing", "statusBar.right", "routes",
+                    "sidebar.nav"]) assert.ok(part(ctx, area), area + " is registered");
+assert.equal(part(ctx, "composer.actions"), undefined);  // that area is not told its chat: the toggle sits in composer.top
 assert.deepEqual(ctx.parts.filter((p) => p.area === "palette").map((p) => p.data.label),
                  ["Open Polytropos", "Run Polytropos doctor", "Open Polytropos routing log", "Open FreeLLMAPI in Polytropos"]);
 assert.equal(ctx.pages.length, 1);
@@ -193,43 +223,50 @@ for (const what of ["GET /status", "GET /desktop/models", "GET /live", "GET /des
   assert.equal(asked(ctx, what).length, 1, what + " once");
 }
 
-// --- the status bar item and the model pill, with no turn running
+// --- the status bar item and the model pill, with no turn running and no composer on screen
 
 const item = part(ctx, "statusBar.right").data;
 const label = () => mount(item.label).render().text();
 assert.equal(label(), "Polytropos ok · 80% local today");
 const pill = (model) => part(ctx, "composer.modelPill").data.label({ model, reasoningEffort: "", compact: false });
 const mark = (provider, model) => part(ctx, "modelMenu.row").data.decorate({ provider, model, label: model });
-assert.equal(pill("auto"), "Polytropos · auto");
-assert.equal(pill("gpt-4o"), null);  // another provider's model keeps the Desktop's own label
+assert.equal(pill("auto"), null);  // no chat on screen is known to run the router's auto: the Desktop's own label
+assert.equal(pill("gpt-4o"), null);
 assert.deepEqual(mark("polytropos-router", "local"), { badge: "local" });
 assert.deepEqual(mark("polytropos-router", "auto"), { badge: "local + cloud" });
 assert.equal(mark("openrouter", "auto"), null);
 
 // --- a turn runs: the route above the input, the bar and the pill follow it
 
-host.state.focusedSessionId.set(RUNTIME);
-host.state.focusedStoredSessionId.set(STORED);
-host.state.model.set("auto");
-composer.session = { sessionId: RUNTIME, storedSessionId: STORED };
 send(ctx, RUNTIME, turn());
-const strip = mount(h(part(ctx, "composer.top").render));
-await strip.flush();
+const strip = await composerTop(ctx, RUNTIME, STORED);
 says(strip.text(), "Polytropos: Answering on qwen3:8b", "simple route", "classifier", "Passed over: llama3.2:3b",
-     "too big for its window: needs 40k, window 8.2k", "Answer from: qwen3:8b", ", on this machine", "answering");
+     "too big for its window: needs 40k, window 8.2k", "Answer from: qwen3:8b", ", on this machine", "answering",
+     "Keep on this machine");
 lacks(strip.text(), "Classifying");  // the tier is known, so the classifier is the route's reason
 assert.equal(strip.hosts().filter((e) => e.props.role === "listitem").length, 3);
 assert.equal(label(), "Polytropos: Answering on qwen3:8b");
 assert.equal(pill("auto"), "Polytropos · qwen3:8b");
+assert.equal(pill("local"), null);
 
-// split tiles each follow their own chat; a fresh draft shows nothing
-composer.session = { sessionId: "run-2", storedSessionId: "other" };
-assert.equal((await mount(h(part(ctx, "composer.top").render)).flush()).text(), "");
-composer.session = { sessionId: null, storedSessionId: null };
-assert.equal((await mount(h(part(ctx, "composer.top").render)).flush()).text(), "");
+// split tiles each follow their own chat and a fresh draft shows nothing; while one is on screen the pill keeps the
+// Desktop's own label, since its label is not told which composer asks and that one could show another provider's auto
+for (const [sessionId, storedSessionId] of [["run-2", "other"], [null, null]]) {
+  const other = await composerTop(ctx, sessionId, storedSessionId);
+  assert.equal(other.text(), "");
+  assert.equal(pill("auto"), null);
+  other.unmount();
+  assert.equal(pill("auto"), "Polytropos · qwen3:8b");
+}
+info(ctx, "run-8", "auto", "freellmapi");  // a tile on FreeLLMAPI's own auto: the same name from another provider
+const freeTile = await composerTop(ctx, "run-8", "s8");
+assert.equal(freeTile.text(), "");
+assert.equal(pill("auto"), null);
+freeTile.unmount();
+assert.equal(pill("auto"), "Polytropos · qwen3:8b");
+composer.session = { sessionId: RUNTIME, storedSessionId: STORED };
 
 // the turn ends: the route stays a moment, the bar goes back to the health
-composer.session = { sessionId: RUNTIME, storedSessionId: STORED };
 send(ctx, RUNTIME, ended());
 await strip.flush();
 says(strip.text(), "Answer from: qwen3:8b", "answered");
@@ -237,18 +274,19 @@ lacks(strip.text(), "Hide this route summary");
 assert.equal(label(), "Polytropos ok · 80% local today");
 
 // a turn that ended a while ago shows as one line, which can be closed; one that failed says so
-composer.session = { sessionId: "run-3", storedSessionId: "s3" };
 send(ctx, "run-3", ended({ turn: "t3", session: "s3", started: now() - 70, updated: now() - 60 }));
-const folded = mount(h(part(ctx, "composer.top").render));
-await folded.flush();
+const folded = await composerTop(ctx, "run-3", "s3");
 says(folded.text(), "Polytropos: qwen3:8b · local · 2.4 s · 1.2k in · 300 out");
 await folded.click("Hide this route summary");
-assert.equal(folded.text(), "");
-composer.session = { sessionId: "run-4", storedSessionId: "s4" };
+lacks(folded.text(), "Polytropos:");
+says(folded.text(), "Keep on this machine");  // the chat is still on the router
+folded.unmount();
 send(ctx, "run-4", turn({ turn: "t4", session: "s4", phase: "failed", running: false, slot: null, local: null,
                           updated: now() - 30, steps: [...STEPS.slice(0, 3), { t_ms: 500, kind: "failed", slot: null,
                           local: null, why: "UpstreamDown", detail: { end: true } }] }));
-says((await mount(h(part(ctx, "composer.top").render)).flush()).text(), "Polytropos: No model answered (UpstreamDown)");
+const failed = await composerTop(ctx, "run-4", "s4");
+says(failed.text(), "Polytropos: No model answered (UpstreamDown)");
+failed.unmount();
 composer.session = { sessionId: RUNTIME, storedSessionId: STORED };
 
 // --- the bar's menu while a turn runs
@@ -324,6 +362,23 @@ assert.equal(ctx.opened.at(-1), "http://127.0.0.1:9119/polytropos?view=overview"
 says(page.text(), "Start it with", "hermes dashboard", "then open http://127.0.0.1:9119/polytropos?view=overview");
 ctx.openOk = true;
 
+// the fixes while GET /actions is still asked, and when it fails: no button without a reason, the way by hand instead
+const ACTIONS = API["/actions"];
+API["/actions"] = never;
+const waitingFixes = mount(h(part(ctx, "routes").render));
+await waitingFixes.flush();
+says(waitingFixes.text(), "FreeLLMAPI is not running", "Checking...", "hermes polytropos install --only ollama");
+assert.equal(waitingFixes.hosts().filter((e) => e.type === "button" && e.text === "Start FreeLLMAPI").length, 0);
+waitingFixes.unmount();
+API["/actions"] = new Error('500: {"detail":"the action list broke"}');
+const brokenFixes = mount(h(part(ctx, "routes").render));
+await brokenFixes.flush();
+says(brokenFixes.text(), "Could not load the fixes: the action list broke", "Fix in dashboard",
+     "hermes polytropos install --only ollama");
+assert.equal(brokenFixes.hosts().filter((e) => e.type === "button" && e.text === "Start FreeLLMAPI").length, 0);
+brokenFixes.unmount();
+API["/actions"] = ACTIONS;
+
 // Now: the turns of the last minutes, each with its route
 await tab("Now");
 says(page.text(), "desktop · chat abc123 · qwen3:8b · local · 2.4 s · 1.2k in · 300 out · started just now",
@@ -360,9 +415,24 @@ says((await loading.flush()).text(), "Free quota", "Checking...");
 loading.unmount();
 API["/freellmapi/quota"] = { available: true, pools: POOLS };
 
-// FreeLLMAPI down: its fix is a button, and the notifications go out, one per kind
+// --- the notifications in the foreground: the Desktop's own toasts, one per kind
+
 const said = () => calls.notify.filter((n) => String(n.id).startsWith("polytropos-"));
 assert.equal(said().length, 0);
+// a FreeLLMAPI that is not installed is no news, and the bar does not call it down
+API["/status"] = NOT_INSTALLED;
+ctx.poll();
+await page.flush();
+assert.equal(said().length, 0);
+assert.equal(label(), "FreeLLMAPI not installed");
+says(page.text(), "FreeLLMAPI is not installed", "hermes polytropos install --only freellmapi");
+// without its health, one this profile has a key for and that does not answer is down
+API["/status"] = { ...STATUS, freellmapi: { running: false, key: true, health: null } };
+ctx.poll();
+await page.flush();
+assert.deepEqual(said().map((n) => n.title), ["FreeLLMAPI is down"]);
+assert.equal(label(), "FreeLLMAPI down");
+// down, a pool low and local turns paused: FreeLLMAPI was said and still holds, the other two are new
 API["/status"] = SICK;
 ctx.poll();
 await page.flush();
@@ -376,7 +446,7 @@ ctx.poll();
 await page.flush();
 page.unmount();
 
-// --- the settings page: the router's switches through the settings API, the routes to read
+// --- the settings page: the router's switches and Polymetis's settings through the settings API, the rest to read
 
 const set = mount(h(ctx.pages[0].render));
 await set.flush();
@@ -385,6 +455,7 @@ assert.deepEqual(["Show the router's steps", "Keep a routing log", "Send stored 
                   "Ponytail's rules for local models"].map(on), ["true", "true", "false", "false"]);
 says(set.text(), "simple qwen3:8b on ollama, then auto on freellmapi", "complex (default) auto on freellmapi",
      "Edit in dashboard", "Hermes Desktop changes the memory guard, keep awake and the FreeLLMAPI key itself");
+assert.equal(asked(ctx, "GET /settings").length, 1);  // one request for the page's sections
 await set.click("Show the router's steps", "switch");
 assert.equal(ctx.asked.at(-1), 'PUT /settings/router {"show_steps":false}');
 assert.equal(on("Show the router's steps"), "false");
@@ -395,16 +466,50 @@ API["/settings/router"] = new Error('409: {"detail":"Another save holds the sett
 await set.click("Send stored memories to cloud models", "switch");
 says(set.text(), "Not saved: Another save holds the settings now. Try again in a moment.");
 assert.equal(on("Send stored memories to cloud models"), "false");
+
+// Polymetis: its switches and numbers change here, its lists show here
+says(set.text(), "Polymetis", "Changes apply mostly from the next session.", "Pinned skills come first: git.",
+     "Blocked skills leave the index: none.", "Tools for local models clarify, memory.", "telegram: lean.");
+assert.deepEqual(["Give strong models a tip", "Smaller requests for local models", "Log Polymetis's choices"].map(on),
+                 ["true", "false", "true"]);
+await set.click("Smaller requests for local models", "switch");
+assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"apply":["tips","local_tools"]}');
+assert.equal(on("Smaller requests for local models"), "true");
+await set.click("Give strong models a tip", "switch");
+assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"apply":["local_tools"]}');
+assert.equal(on("Give strong models a tip"), "false");
+const field = (name) => set.find(name, "input");
+assert.equal(field("Least match for a tip").props.value, "5");
+field("Least match for a tip").props.onChange({ target: { value: "12.5" } });
+await set.flush();
+assert.equal(field("Least match for a tip").props.value, "12.5");
+assert.equal(asked(ctx, "PUT /settings/polymetis {\"min_score\"").length, 0);  // not saved at each key
+field("Least match for a tip").props.onBlur();
+await set.flush();
+assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"min_score":12.5}');
+assert.equal(field("Least match for a tip").props.value, "12.5");
+API["/settings/polymetis"] = new Error('400: {"detail":{"field":"max_tips","message":"expected a whole number from 0 to 5"}}');
+field("Skills per tip").props.onChange({ target: { value: "9" } });
+await set.flush();
+field("Skills per tip").props.onKeyDown({ key: "Enter" });
+await set.flush();
+assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"max_tips":9}');
+says(set.text(), "Not saved: expected a whole number from 0 to 5");
+assert.equal(field("Skills per tip").props.value, "2");  // the saved value again
 set.unmount();
-for (const [answer, shown] of [
+for (const [answer, shown, hidden] of [
   [{ router: { values: null, problem: "The Polytropos router is not installed in this profile." } },
-   "The Polytropos router is not installed in this profile."],
-  [new Error('500: {"detail":"config.yaml cannot be read"}'), "Could not be read: config.yaml cannot be read"],
-  [never(), "Checking..."],
+   "The Polytropos router is not installed in this profile.", "Give strong models a tip"],
+  [{ ...SETTINGS, polymetis: { installed: false } }, "Show the router's steps", "Give strong models a tip"],
+  [new Error('500: {"detail":"config.yaml cannot be read"}'), "Could not be read: config.yaml cannot be read",
+   "Give strong models a tip"],
+  [never(), "Checking...", "Give strong models a tip"],
 ]) {
   API["/settings"] = answer;
   const other = mount(h(ctx.pages[0].render));
-  says((await other.flush()).text(), shown);
+  const text = (await other.flush()).text();
+  says(text, shown);
+  lacks(text, hidden);
   other.unmount();
 }
 API["/settings"] = SETTINGS;
@@ -418,10 +523,11 @@ await atFree.flush();
 assert.equal(atFree.hosts().find((e) => e.props.role === "tab" && e.props["aria-selected"] === "true").text, "FreeLLMAPI");
 atFree.unmount();
 
-// --- "Keep on this machine": the chat's model through config.set, as the Desktop's own model menu changes it
+// --- "Keep on this machine": in the row above the input of a chat on the router, the chat's model through config.set,
+//     as the Desktop's own model menu changes it
 
-const keep = mount(h(part(ctx, "composer.actions").render));
-await keep.flush();
+info(ctx, RUNTIME, "auto");
+const keep = await composerTop(ctx, RUNTIME, STORED);
 const pressed = () => keep.find("Keep on this machine", "button").props["aria-pressed"];
 assert.equal(pressed(), "false");
 host.answer = async () => ({ key: "model", value: "local" });
@@ -429,26 +535,48 @@ await keep.click("Keep on this machine");
 assert.deepEqual(calls.request.at(-1), ["config.set", { session_id: RUNTIME, key: "model",
                                                         value: "local --provider polytropos-router --session" }]);
 assert.equal(pressed(), "true");
+info(ctx, RUNTIME, "local");  // Hermes says so too
+await keep.flush();
+assert.equal(pressed(), "true");
 host.answer = async () => ({ deferred: true });
 await keep.click("Keep on this machine");
 assert.equal(calls.request.at(-1)[1].value, "auto --provider polytropos-router --session");
 says(calls.notify.at(-1).message, "Polytropos picks the model for this chat again from its next turn.");
 assert.equal(pressed(), "false");
-host.answer = async () => ({ confirm_required: true, confirm_message: "Changing the model now clears the prompt cache." });
+// Hermes asks to confirm: the Desktop's own dialog asks, and only a yes resends and changes the chat
+host.answer = async (method, params) => (params.confirm_expensive_model ? { key: "model" }
+  : { confirm_required: true, confirm_message: "Changing the model now clears the prompt cache." });
+dialog.accept = false;
 await keep.click("Keep on this machine");
-assert.equal(pressed(), "false");  // not changed until the user confirms in the model menu
+assert.equal(pressed(), "false");
+assert.equal(dialog.asked.at(-1).confirmMessage, "Changing the model now clears the prompt cache.");
+assert.equal(dialog.asked.at(-1).model, "local");
+assert.equal(calls.request.at(-1)[1].confirm_expensive_model, undefined);
+dialog.accept = true;
+await keep.click("Keep on this machine");
+assert.deepEqual(calls.request.at(-1), ["config.set", { session_id: RUNTIME, key: "model",
+  value: "local --provider polytropos-router --session", confirm_expensive_model: true }]);
+assert.equal(pressed(), "true");
+withoutConfirmDialog(true);  // an older Desktop: its model menu asks instead
+await keep.click("Keep on this machine");
 says(calls.notify.at(-1).message, "Changing the model now clears the prompt cache.", "Choose the model in the model menu");
+assert.equal(pressed(), "true");
+withoutConfirmDialog(false);
 host.answer = async () => { throw new Error("the gateway closed"); };
 await keep.click("Keep on this machine");
 assert.equal(calls.notify.at(-1).kind, "error");
 says(calls.notify.at(-1).message, "The chat's model could not be changed: the gateway closed");
+assert.equal(pressed(), "true");
+info(ctx, RUNTIME, "auto");  // Hermes says what the chat runs: that wins over what this Desktop set
+await keep.flush();
+assert.equal(pressed(), "false");
 keep.unmount();
-host.state.model.set("gpt-4o");  // a chat on another provider, with no turn of the router: no toggle
-composer.session = { sessionId: "run-9", storedSessionId: "s9" };
-assert.equal((await mount(h(part(ctx, "composer.actions").render)).flush()).text(), "");
-composer.session = { sessionId: null, storedSessionId: null };  // a fresh draft has no chat to keep
-assert.equal((await mount(h(part(ctx, "composer.actions").render)).flush()).text(), "");
-host.state.model.set("auto");
+info(ctx, "run-9", "gpt-4o", "openrouter");
+for (const [sessionId, storedSessionId] of [["run-9", "s9"], [null, null]]) {  // another provider's chat, a fresh draft
+  const none = await composerTop(ctx, sessionId, storedSessionId);
+  assert.equal(none.text(), "");
+  none.unmount();
+}
 composer.session = { sessionId: RUNTIME, storedSessionId: STORED };
 
 // --- the chat list: one request for the rows on screen, again when a turn ends; unknown chats show nothing
@@ -467,43 +595,79 @@ await settle(250);
 assert.equal(asked(ctx, "/desktop/sessions").length, 2);
 list.unmount();
 
-// --- notifications: once while it holds, at most once per kind in 10 minutes, a system one in the background
+// --- notifications: once while it holds, at most once per kind in 10 minutes; in the background one system
+//     notification per /status, never in Hermes's quiet seconds after a connection opens
 
 API["/status"] = SICK;
 ctx.poll();
 await settle();
 ctx.poll();
 await settle();
-assert.equal(said().length, 3);  // back within 10 minutes, then held: nothing new
+assert.equal(said().length, 3);  // back within 10 minutes: nothing new
 API["/status"] = STATUS;
 ctx.poll();
 await settle();
 const realNow = Date.now;
-Date.now = () => realNow() + 11 * 60 * 1000;
+let shift = 11 * 60 * 1000;
+Date.now = () => realNow() + shift;
 document.focused = false;
+host.state.gateway.set("connecting");  // a reconnect: Hermes drops system notifications for 4 seconds
+host.state.gateway.set("open");
 API["/status"] = SICK;
 ctx.poll();
 await settle();
+assert.deepEqual([ctx.notes.length, ctx.dropped.length], [0, 0]);  // held back, not sent to be dropped
+shift += 6000;
+ctx.poll();
+await settle();
+assert.equal(said().length, 3);  // no toast in the background
+assert.deepEqual(ctx.notes.map((n) => [n.title, n.body]), [["Polytropos: 3 things need attention",
+  "FreeLLMAPI is down. Groq runs low on free quota. Local turns paused."]]);
+ctx.notes[0].onActivate();
+assert.equal(calls.navigate.at(-1), "/polytropos");
+const atOverview = mount(h(part(ctx, "routes").render));
+await atOverview.flush();
+assert.equal(atOverview.hosts().find((e) => e.props.role === "tab" && e.props["aria-selected"] === "true").text, "Overview");
+atOverview.unmount();
+ctx.poll();
+await settle();
+assert.equal(ctx.notes.length, 1);  // said once while it holds
+API["/status"] = { ...SICK, guard: { allowed: true, reason: "ok" } };  // local turns may run again
+ctx.poll();
+await settle();
+API["/status"] = SICK;  // and pause again within 10 minutes: not yet
+ctx.poll();
+await settle();
+assert.equal(ctx.notes.length, 1);
+shift += 11 * 60 * 1000;
+ctx.poll();
+await settle();
+assert.deepEqual(ctx.notes.map((n) => n.title), ["Polytropos: 3 things need attention", "Local turns paused"]);
+says(ctx.notes[1].body, "The memory guard paused local models (memory pressure 92%).");
+assert.deepEqual(ctx.dropped, []);  // nothing went to Hermes only to be dropped
 Date.now = realNow;
 document.focused = true;
-assert.equal(said().length, 3);
-assert.deepEqual(ctx.notes.map((n) => n.title), ["FreeLLMAPI is down", "Groq runs low on free quota", "Local turns paused"]);
-ctx.notes[2].onActivate();
-assert.equal(calls.navigate.at(-1), "/polytropos");
 API["/status"] = STATUS;
+ctx.poll();
+await settle();
 
-// --- another profile: everything is asked anew; without a model on this machine the toggle is off
+// --- another profile: everything is asked anew; without a model on this machine the toggle says why it cannot keep
 
+const MODELS = API["/desktop/models"];
 API["/desktop/models"] = { provider: "polytropos-router", marks: { auto: "cloud", local: "none", cloud: "cloud" } };
 host.state.profile.set("work");
 await settle();
 assert.equal(label(), "Polytropos ok · 80% local today");  // no turn of this profile runs
-const keep2 = mount(h(part(ctx, "composer.actions").render));
-await keep2.flush();
+info(ctx, RUNTIME, "auto");
+const keep2 = await composerTop(ctx, RUNTIME, STORED);
 const button = keep2.find("Keep on this machine", "button");
-assert.equal(button.props.disabled, true);
+assert.equal(button.props["aria-disabled"], "true");  // still focusable, so its reason can be read
 says(button.props.title, "The routes hold no model on this machine");
+const requests = calls.request.length;
+await keep2.click("Keep on this machine");
+assert.equal(calls.request.length, requests);
 keep2.unmount();
+API["/desktop/models"] = MODELS;
 host.state.profile.set("default");
 await settle();
 
@@ -513,7 +677,6 @@ off(ctx);
 assert.equal(head.children.length, 0);
 assert.equal(label(), "Polytropos: checking");
 strip.unmount();
-folded.unmount();
 
 // --- a Desktop without session events: GET /live carries the turns, at once when the window comes back
 
@@ -535,6 +698,20 @@ await settle();
 assert.equal(label(), "Polytropos: Thinking on qwen3:8b");
 await quiet.flush();
 says(quiet.text(), "desktop · chat s9 · Thinking on qwen3:8b", "thinking");
+// the chat's turns are its evidence: Keep shows, and a turn that starts after the switch says what the chat runs
+const keep3 = await composerTop(ctx, "run-9", "s9");
+const pressed3 = () => keep3.find("Keep on this machine", "button").props["aria-pressed"];
+assert.equal(pressed3(), "false");
+host.answer = async () => ({ key: "model" });
+await keep3.click("Keep on this machine");
+assert.equal(pressed3(), "true");
+API["/live"] = () => ({ now: now() + 2, turns: [ended({ turn: "t10", session: "s9", model: "auto", started: now() + 5,
+                                                        updated: now() + 6 })] });
+ctx.handlers.visibilitychange();
+await settle();
+await keep3.flush();
+assert.equal(pressed3(), "false");
+keep3.unmount();
 // the empty and failing views
 API["/traces?limit=30&skip=0"] = { rows: [], more: false };
 API["/models"] = new Error('500: {"detail":"Ollama did not answer"}');

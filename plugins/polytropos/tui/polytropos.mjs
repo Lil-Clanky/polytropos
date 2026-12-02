@@ -1,8 +1,9 @@
 // Polytropos in Hermes's TUI [180]: an ambient card with the last route, today's local and cloud split and the lowest
 // free quota pool. `hermes polytropos install` puts this file in $HERMES_HOME/tui-widgets and uninstall removes it;
-// open and close it with /polytropos-glance. It reads the router's files next to its traces (docs/dev/live.md,
-// docs/dev/tally.md) and the free quota pools Hermes Desktop last saw (docs/dev/desktop.md). It reads no key and asks no
-// server. Plain ESM without JSX: Hermes passes React and its widgets in `sdk`.
+// open and close it with /polytropos-glance; as an ambient card it takes no keys. It reads the router's files next to
+// its traces (docs/dev/live.md, docs/dev/tally.md) and the lowest free quota pools that a turn or Hermes Desktop last
+// saved (docs/dev/desktop.md). It reads no key and asks no server. Plain ESM without JSX: Hermes passes React and its
+// widgets in `sdk`.
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -114,7 +115,7 @@ export function lines(d) {
     out.push(["lowest pool: " + (p.name || p.platform) + " " + Math.round(p.remaining_pct) + "% " + (p.metric || "")
       + " left" + old, p.low_balance || p.runs_out_soon ? "warn" : "muted"]);
   } else {
-    out.push(["pools: seen while Hermes Desktop runs", "muted"]);
+    out.push(["lowest pool: not known yet", "muted"]);
   }
   return out;
 }
@@ -133,8 +134,9 @@ export default function register(sdk) {
     return h(Box, { flexDirection: "column" },
       lines(data).map(([text, tone], i) => h(Text, { key: i, color: t.color[tone] || t.color.text, wrap: "truncate-end" },
         text)),
-      total > 0 && gauge ? h(Text, { color: t.color.ok }, gauge(td.local / total, 30) + " " + Math.round(100 * td.local / total)
-        + "% local") : null);
+      // 26 cells and " 100% local" fit the dialog's 38 columns inside its border and padding
+      total > 0 && gauge ? h(Text, { color: t.color.ok, wrap: "truncate-end" }, gauge(td.local / total, 26) + " "
+        + Math.round(100 * td.local / total) + "% local") : null);
   }
 
   sdk.defineWidgetApp({
@@ -143,7 +145,7 @@ export default function register(sdk) {
     mode: "ambient",
     width: 44,
     init: () => ({}),
-    reduce: (state, { ch, key }) => (key.escape || ch === "q" ? null : state),
+    reduce: (state) => state,  // an ambient app gets no keys: /polytropos-glance again closes it
     render: ({ t }) => h(Dialog, { title: "Polytropos", width: 44 }, h(Card, { t })),
   });
 }

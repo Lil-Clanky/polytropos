@@ -34,7 +34,11 @@ POLY.styles.push(`
   border-radius: 6px; font-size: 0.72rem; cursor: pointer; color: var(--ui-text-tertiary); }
 .poly-dk-toggle:hover { background: var(--ui-control-hover-background, rgba(127, 127, 127, 0.12)); }
 .poly-dk-toggle[aria-pressed="true"] { color: var(--ui-green, #3fb950); }
-.poly-dk-toggle[disabled] { opacity: 0.5; cursor: default; }
+.poly-dk-toggle[disabled], .poly-dk-toggle[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.poly-dk-top { display: flex; align-items: center; gap: 4px; padding-right: 8px; }
+.poly-dk-top-route { flex: 1 1 auto; min-width: 0; }
+.poly-dk-top > .poly-dk-toggle { flex: none; }
+.poly-dk-number { width: 6em; }
 .poly-dk-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--ui-stroke-tertiary, rgba(127, 127, 127, 0.25)); }
 .poly-dk-tab { all: unset; cursor: pointer; padding: 6px 10px; font-size: 0.8125rem; color: var(--ui-text-secondary);
   border-bottom: 2px solid transparent; margin-bottom: -1px; }

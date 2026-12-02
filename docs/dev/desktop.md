@@ -14,13 +14,13 @@ in a real Desktop. The last section lists what could not be confirmed.
 |---|---|---|
 | Page | `routes` at `/polytropos`, with a `sidebar.nav` row | Five views as tabs (`DkTab`): Now (the live turns with their routes), Overview (the health checks from `GET /status`, what needs attention from `GET /attention` with its fixes, today's split, the last route, the doctor's last run, the versions), Routing log, Models and FreeLLMAPI. Buttons: Refresh, Run doctor, and "Open in dashboard" where the web dashboard has more. |
 | Status bar item | `statusBar.right` | A dot and a few words: while a turn runs `Polytropos: <its step>`, otherwise `Polytropos ok · 80% local today`, the worst fault by name (`FreeLLMAPI down`, `Ollama down`, `Router not installed`, ...), or `Polytropos unreachable` / `not loaded` / `error`. Its menu has the step now, the checks, today's split, the last route, the two lowest free quota pools, the `POLY.menuRows`, and Open Polytropos, Open the routing log and Run Polytropos doctor. Users can hide it with a right-click on the bar. |
-| Settings page | `registerSettingsPage` | The router's switches `show_steps`, `save_traces`, `memory_to_cloud` and `ponytail_local` (`GET /settings`, `PUT /settings/router`), the routes read-only, which settings the Desktop changes itself (memory guard and keep awake in the Agent settings that Hermes adds under this page from plugin.yaml; the FreeLLMAPI key on Settings, Providers, API keys, the Polytropos router's card) and where the others live. |
+| Settings page | `registerSettingsPage` | The router's switches `show_steps`, `save_traces`, `memory_to_cloud` and `ponytail_local` (`GET /settings`, `PUT /settings/router`), the routes read-only, Polymetis's switches and numbers when it is installed (`PUT /settings/polymetis`) with its lists read-only, which settings the Desktop changes itself (memory guard and keep awake in the Agent settings that Hermes adds under this page from plugin.yaml; the FreeLLMAPI key on Settings, Providers, API keys, the Polytropos router's card) and where the others live. |
 | Palette | `palette` | Open Polytropos; Run Polytropos doctor (`POST /doctor`); Open Polytropos routing log; Open FreeLLMAPI in Polytropos. |
 | Live route | `composer.top` | The turn of this composer's chat, step by step, then folded to one summary line. See [The live parts](#the-live-parts-phase-2). |
-| Keep on this machine | `composer.actions` | Switches the chat to the router's `local` model and back to `auto`. |
-| Model pill and menu | `composer.modelPill`, `modelMenu.row` | `Polytropos · <the model that answered last>`; the router's rows marked local, cloud, local + cloud or no model. |
+| Keep on this machine | `composer.top`, beside the live route | Switches the chat to the router's `local` model and back to `auto`, through the Desktop's confirm dialog when Hermes asks. |
+| Model pill and menu | `composer.modelPill`, `modelMenu.row` | `Polytropos · <the model that answered last>` while that is certain for every composer on screen; the router's rows marked local, cloud, local + cloud or no model. |
 | Chat list | `sessionRow.trailing` | Where each chat's requests ran: `local`, `cloud` or the local share. |
-| Notifications | `ctx.os.notify`, `SDK.host.notify` | FreeLLMAPI down, a free quota pool low, local turns paused by the memory guard. |
+| Notifications | `ctx.os.notify`, `SDK.host.notify` | FreeLLMAPI down or moved, a free quota pool low, local turns paused by the memory guard; away from the app, one system notification for all of them. |
 
 All data comes from the API in `plugins/polytropos/dashboard/plugin_api.py`, through `ctx.rest`: `GET /status` every
 30 seconds, also while the window is hidden so that the notifications reach a minimized Desktop, and `GET /summary`
@@ -139,6 +139,7 @@ So a src file never has an `import` or `export` line; the build refuses one that
 | `50-page.js` | the page, its tabs and its sidebar row |
 | `55-dk-views.js` | the page's views beside the overview, a GET that follows the profile, fix buttons, Open in dashboard |
 | `60-settings.js` | the settings page and its switches |
+| `62-dk-polymetis.js` | Polymetis's section of the settings page |
 | `70-palette.js` | the palette rows |
 | `75-dk-notify.js` | the notifications |
 | `80-dk-composer.js` | the model pill, the model menu's marks and Keep on this machine |
@@ -151,8 +152,10 @@ at the start of a line, read as `build_dashboard.py` reads it), since the module
 ### Sharing a file with the web dashboard
 
 `SHARED` in `scripts/build_desktop.py` lists dashboard src files (by name, from `plugins/polytropos/dashboard/src/`)
-that the Desktop uses too: `("12-format.js",)`, so the dashboard and the Desktop say numbers, times, models and skip
-reasons the same way. To share another, add its name there and run the build. Listed files come right after
+that the Desktop uses too. `12-format.js` comes first, so the dashboard and the Desktop say numbers, times, models and
+skip reasons the same way. Each package adds its files in a marked line of its own below the `SHARED` line
+(`SHARED = ("12-format.js",) + SHARED` in the p2-desktop block, `SHARED += (...)` in others), so packages that share
+files merge without a conflict; then run the build. Listed files come right after
 `00-head.js`, so they may use `React`, `h` and the hooks. They may define only functions and consts: no registries,
 no `SDK.fetchJSON` or `window.__HERMES_PLUGIN_SDK__` (the dashboard's SDK is not the Desktop's), and no `document`
 queries. The build refuses a listed file that does not exist, and one that declares a name a Desktop file declares
@@ -203,8 +206,8 @@ and when the profile or connection changes, and drops answers that arrive for an
 | `keybinds` | `data: { id, category, defaults, label, run }`. |
 | `themes` | a theme. |
 | `settings.plugins` | what `registerSettingsPage` registers: `title`, `order`, `render`, `data: { icon, children }`. |
-| `composer.top`, `composer.bottom`, `composer.underside`, `composer.leading`, `composer.actions` | `render`. `useComposerSession()` gives `{ sessionId, storedSessionId }` inside them. |
-| `composer.modelPill` | `data: { label({ model, reasoningEffort, compact }) }`. |
+| `composer.top`, `composer.bottom`, `composer.underside`, `composer.leading`, `composer.actions` | `render`. `useComposerSession()` gives `{ sessionId, storedSessionId }` only inside `composer.top` (`ComposerTopSlot` provides it, per composer); in the others it gives `null` for both. |
+| `composer.modelPill` | `data: { label({ model, reasoningEffort, compact }) }`, asked without the composer's chat or provider. |
 | `composer.middleware`, `composer.attachments`, `composer.microActions`, `composer.atCompletions`, `composer.contextMenu` | `data`. |
 | `modelMenu.row` | `data: { decorate({ provider, model, label }) => { icon, badge } \| null }`. |
 | `sessionRow.leading`, `sessionRow.trailing` | `data: { render({ sessionId }) }`. |
@@ -319,22 +322,31 @@ secondary, chip, ghost, grip, floating, link, text, textStrong; sizes default, x
 
 - `tests/data/desktop/dk_smoke.mjs` loads `plugin.js` with stand-ins that keep state, `dk_react.mjs` (hooks kept per
   component, effects run after a render and cleaned up when a component leaves the tree, clicks and key presses on
-  host elements) and `dk_sdk.mjs` (atoms, the SDK's components as real buttons, switches and menu items, `host`
-  with `request`, `notify` and `navigate`). It renders every live part: the route above the input step by step to its
-  summary and its close button, two composers on two chats, the status bar label and menu during and after a turn,
-  each tab of the page with the keyboard, the settings switches and their saves, the palette, the notifications
-  (when they go out, the 10-minute limit, background and foreground), the model pill and menu marks as their
-  registrations change, Keep on this machine with each answer of `config.set`, the chat list's batched request and
-  its marks, a switch to another profile, the plugin turned off (its style goes), and a Desktop without session
-  events, where `GET /live` carries the turns.
+  host elements) and `dk_sdk.mjs` (atoms, the SDK's components as real buttons, switches, inputs and menu items,
+  `host` with `request`, `notify` and `navigate`, and `surfaceModelSwitchConfirm` as `lib/guarded-model-switch.ts`
+  runs it, or missing as in an older Desktop). Its fake `ctx.os.notify` drops what Hermes drops: in the quiet after the
+  gateway opens and within a second of the last one. It renders every live part: the route above the input step by
+  step to its summary and its close button, two composers on two chats, the status bar label and menu during and after
+  a turn, each tab of the page with the keyboard, the fixes while `GET /actions` loads and when it fails, the settings
+  switches and their saves, Polymetis's switches and numbers (and no section without Polymetis), the palette, the
+  notifications (FreeLLMAPI not installed says nothing, the 10-minute limit, in the app, and away from it one
+  notification for all kinds after a reconnect with none dropped), the model pill with no, one and two composers on
+  screen, a split tile, a draft and a chat of another provider, the menu marks as their registrations change, Keep on
+  this machine in `composer.top` with each answer of `config.set` (the confirm dialog accepted and declined, an older
+  Desktop, an error) until `session.info` or a newer turn says more, the chat list's batched request and its marks, a
+  switch to another profile, the plugin turned off (its style goes), and a Desktop without session events, where
+  `GET /live` carries the turns.
 - `tests/data/desktop/dk_tui.mjs` loads the TUI widget, writes a profile's live turn files, trace file, tally and
   glance into a temporary state folder, and checks the card's lines, colours and gauge, and that another profile's
   and stale files are not read.
 
 `tests/test_p2_desktop_routes.py`: the model marks, the lineages across compactions (branches, loops, missing ids, a
-missing or foreign `state.db`), the merge per chat, the lowest pools and the glance file, the widget's install and
-its removal by uninstall, the `ponytail_local` setting, and the three routes through FastAPI's TestClient, 400s
-included. No network: FreeLLMAPI's quota and the router's config are monkeypatched.
+missing or foreign `state.db`, 60 compactions and the cap, Hermes's order among several continuations with and
+without `last_activity_at` and `messages`, damaged times), the merge per chat, the lowest pools and the glance file,
+the widget's install and its removal by uninstall, the glance after a turn (only with the widget, at most every five
+minutes, a failed ask, the turn's context on a thread of its own, the `post_llm_call` hook), the `ponytail_local`
+setting, and the three routes through FastAPI's TestClient, 400s included. No network: FreeLLMAPI's quota and the
+router's config are monkeypatched.
 
 CI runs `python scripts/build_desktop.py --check` (`.github/workflows/test.yml`).
 
@@ -374,20 +386,25 @@ Nothing here ran in a real Desktop, a real `hermes serve` or a browser. In parti
   profile, and the next poll, at most 30 seconds later, corrects it;
 - the install-time scan of a real `hermes plugins install` (a copy of main's scanner found nothing in `desktop/`);
 - Rescan or Reload picking up an updated half after `hermes plugins update`, as read from the reconcile code;
-- the live parts of phase 2 below: how the route above the input fits over the Desktop's input in a narrow window
-  or split tile, and whether the Desktop keeps a `composer.modelPill` label or `modelMenu.row` mark until its
-  contribution is registered again (read from the source, so the half registers both again on each change);
+- the live parts of phase 2 below: how the route above the input and Keep on this machine fit over the Desktop's
+  input in a narrow window or split tile, and whether the Desktop keeps a `composer.modelPill` label or `modelMenu.row`
+  mark until its contribution is registered again (read from the source, so the half registers both again on each
+  change);
 - that `config.set` with `--session` answers `deferred` or `confirm_required` with `confirm_message` as the
-  Desktop's own model menu expects, and that `host.state.model` then shows the chat's new model;
-- that a model of another provider named exactly like one of the router's models (`auto`, `local`, `cloud` or a
-  route's name) does not get the Polytropos label in the pill: the pill's `label()` gets no provider, so the half
-  goes by the name;
+  Desktop's own model menu expects, that `SDK.surfaceModelSwitchConfirm` shows its dialog for our call as for the
+  menu's (the smoke test has a stand-in), and that the chat's next `session.info` names the new model;
+- that `session.info` names the provider of a chat on the router `polytropos-router`, as the router's config names
+  it (read from the config, not seen); the pill and Keep on this machine go by it;
 - that the web dashboard opens the right view and profile from `?view=<id>&profile=<name>`;
-- the chat lineage against a real `state.db`: its rule is read from v0.23.3's `_CHAIN_STEP_SQL`, and the columns it
-  reads from v0.23.3's DDL, but its order leaves out Hermes's last activity, which matters only when one session has
-  two continuations; main was not compared. With another layout each chat counts its own session only;
-- the TUI widget in a real `hermes` TUI, and on Windows, where it finds the profile from `HERMES_HOME` as the router
-  writes it into its files (the case of a drive letter must match).
+- the chat lineage against a real `state.db`: its rule, cap and order are read from v0.23.3's `_CHAIN_STEP_SQL`,
+  `_CHAIN_CAP` and `_sql_session_last_active`, and the columns it reads from v0.23.3's DDL; main was not compared.
+  With another layout each chat counts its own session only;
+- the throttle of `ctx.os.notify`: Hermes keys it per plugin, so a system notification that another part of
+  Polytropos sends in the same second can still drop ours (read from `store/native-notifications.ts`);
+- the TUI widget in a real `hermes` TUI (that `/polytropos-glance` closes it and the gauge fits the dialog, as read
+  from the TUI's source), on Windows, where it finds the profile from `HERMES_HOME` as the router writes it into its
+  files (the case of a drive letter must match), and the glance a turn leaves for it in a real gateway with FreeLLMAPI
+  running.
 
 ## Added before phase 2
 
@@ -399,18 +416,19 @@ Nothing here ran in a real Desktop, a real `hermes serve` or a browser. In parti
 
 Added by the P2-desktop package. Every top-level name it adds starts with `Dk` and every CSS class with `poly-dk-`, so
 other packages can add theirs to the same module scope and the same `<style>`. `POLY.composer`, `POLY.menuRows`,
-`POLY.areas`, `POLY.panes` and `POLY.styles` stay open for them; `plugin.js` is about 80 KB of the 512 KiB.
+`POLY.areas`, `POLY.panes` and `POLY.styles` stay open for them; `plugin.js` is about 93 KB of the 512 KiB.
 
 ### Where the data comes from
 
 | Data | Source | When |
 |---|---|---|
 | Live turns (`DkLive`) | the session event `plugin.polytropos.route` ([live.md](live.md)) and `GET /live` | the event as it comes; `GET /live` every second while a turn runs and every 10 seconds otherwise, only while the window is visible, and at once when it becomes visible again |
+| What each chat runs (`DkChats`) | the core event `session.info`: its `payload.model` and `payload.provider` | as it comes; without it, a chat's live turns stand in |
 | Today's counts and the lowest pools (`DkGlance`) | `GET /desktop/glance` | with the live poll, at most once a minute |
 | Where the router's models run (`DkMarks`) | `GET /desktop/models` | when the plugin starts, and on a switch of profile or connection |
 | The chat list's marks (`DkRows`) | `GET /desktop/sessions?ids=` | for the rows on screen, 150 ms after the first shows, at most 100 ids per request; again for every row on screen when a turn ends or the profile or connection changes |
 | Notifications | `GET /status`, which `20-api.js` polls anyway | every 30 seconds, also while the window is hidden |
-| The page's views | `GET /attention` (every 15 s), `GET /actions`, `GET /traces?limit=30&skip=` (every 10 s on the first page), `GET /models` (60 s), `GET /freellmapi/quota` (30 s), `GET /settings` | while the view shows and the window is visible (`DkUseRest`) |
+| The page's views | `GET /attention` and `GET /actions` (every 15 s), `GET /traces?limit=30&skip=` (every 10 s on the first page), `GET /models` (60 s), `GET /freellmapi/quota` (30 s), `GET /settings` | while the view shows and the window is visible (`DkUseRest`) |
 
 The live turns merge per turn (`session` and `turn`): the newest `updated` wins, so a replayed event or a late poll
 never takes a turn back. A turn keeps the session id its event came under as `desk`, since after a compaction the
@@ -439,7 +457,10 @@ compactions. `ids` follows the same rules: 1 to 100 ids, and 400 with `{"detail"
 it follows the sessions that compactions continued it in, oldest first, through Hermes's `state.db`, opened read-only:
 the child of a session ended by compression that no `_branched_from`, `_delegate_from` or `_reset_from` marker in its
 `model_config` makes another chat and whose `source` is not `tool`, as Hermes v0.23.3's `_CHAIN_STEP_SQL` finds it, for
-at most 50 segments. The trace lines of all of them count under the id asked for. `segments` is how many sessions of
+at most 1000 steps (its `_CHAIN_CAP`). Of several such children it takes the one Hermes takes: one compacted again, else
+an open one, else the rest; among those the one active last (the later of `last_activity_at` and its newest message,
+a time outside 0 to 4.2e9 counting as none, else its start), then the later start, then the larger id. The columns
+and the `messages` table count when the store has them. The trace lines of all of them count under the id asked for. `segments` is how many sessions of
 the chain had an answered request, and `last` comes from the newest of them. An id without any answered request is
 left out: unknown, not cloud. A `state.db` that is missing, locked or laid out otherwise leaves each id on its own.
 
@@ -466,41 +487,66 @@ cached on the server side, so once a minute is enough.
 
 An answer with `available: true` also replaces `<state dir>/glance/<prefix>.json` (a temp file, then `os.replace`),
 with `prefix` as for the live turn files: `{"v": 1, "time": <checked>, "pools": [...]}`, names and numbers only. The
-TUI widget reads it. A failed check leaves the last good file.
+TUI widget reads it. A failed check leaves the last good file. `<state dir>` is `$XDG_STATE_HOME/polytropos`, else
+`~/.local/state/polytropos`, on Windows `%LOCALAPPDATA%\polytropos`.
+
+The router's turns refresh that file too, so the widget shows the pools without the Desktop: after each LLM call the
+`post_llm_call` hook calls `desktop_view.refresh_glance(home)`. Only in a profile with the widget installed
+(`$HERMES_HOME/tui-widgets/polytropos.mjs`), only when the file is older than 5 minutes (`GLANCE_EVERY`) and this
+process did not ask for the profile in the last 5 minutes, it asks FreeLLMAPI's quota as `GET /freellmapi/quota` does,
+on a thread of its own in a copy of the turn's context (its profile, its key), so the turn never waits. An error leaves
+the last file and never reaches the turn.
 
 ### How the parts register
 
-- The route above the input (`composer.top`) and Keep on this machine (`composer.actions`) take their chat from
-  `SDK.useComposerSession()`, so each composer, split tiles included, follows its own chat, and a fresh draft shows
-  nothing. A turn belongs to a composer when its `session` or `desk` is the composer's `sessionId` or
-  `storedSessionId`.
+- The route above the input and Keep on this machine share one `composer.top` row and take their chat from
+  `SDK.useComposerSession()`, which the Desktop gives only there, per composer: each composer, split tiles included,
+  follows its own chat, and a fresh draft shows nothing. (`composer.actions` is not told its chat, so the toggle is not
+  there.) A turn belongs to a composer when its `session` or `desk` is the composer's `sessionId` or `storedSessionId`.
+- What a chat runs comes from Hermes's `session.info` events, kept per runtime session id (`DkChats`): the chat is on
+  the router when `provider` is `polytropos-router`, and runs `model`. Without an event since the plugin started, a
+  live turn of the chat stands in: the chat is on the router, with the model the turn asked for. A chat with neither
+  shows the Desktop's own pill and no toggle.
 - The Desktop keeps a `composer.modelPill` label and a `modelMenu.row` decoration until their contribution changes, so
-  `80-dk-composer.js` registers both again with `ctx.register` each time what they say changes (the last model, the
-  marks, the focused chat), and drops the old registration first. The pill's `label({ model, compact })` gets no
-  provider, so a model counts as the router's by its name: a key of the marks from `/desktop/models`, or before they
-  come one of `auto`, `local`, `cloud`, `simple` and `complex`. For another model it returns `null`, and the Desktop
-  shows its own label. `decorate({ provider, model })` marks only rows of the provider `polytropos-router`.
+  `80-dk-composer.js` registers both again with `ctx.register` each time what they say changes, and drops the old
+  registration first. The pill's `label({ model, compact })` is asked with a model's name only, not with its
+  composer's chat or provider, so the half labels a name only while that is certain for every composer on screen (each
+  `composer.top` row says which chat it shows, `DkOnScreen`): every chat on screen runs a model the half knows, and
+  every one that runs this name runs it on the router. One such chat gets the model that answered it last, several the
+  name itself. For any other name, and while a chat on screen runs a model the half does not know, `label()` returns
+  `null` and the Desktop shows its own label. `decorate({ provider, model })` marks only rows of the provider
+  `polytropos-router`.
 - Keep on this machine calls `SDK.host.request("config.set", { session_id, key: "model", value: "local --provider
   polytropos-router --session" })`, with `auto` to switch back, as the Desktop's own model menu changes one chat's
-  model. An answer with `confirm_required` changes nothing and shows its `confirm_message` with a pointer to the model
-  menu; `deferred` says the switch applies from the next turn; an error shows as an error. The button shows only in a
-  chat on the router (a live turn of it, or the focused chat's model is one of the router's). It is pressed after
-  this Desktop switched the chat to `local`, or else when the chat's model is `local`, and disabled while `local` has
-  no model (`none`) unless it is pressed.
+  model. On `confirm_required` it hands the switch to `SDK.surfaceModelSwitchConfirm` (in v0.23.3 and main), which
+  asks with `confirm_message` and sends again with `confirm_expensive_model: true`; declined or failed, nothing changes,
+  and a failure shows the Desktop's own message. A Desktop without it shows `confirm_message` with a pointer to the
+  model menu. `deferred` says the switch applies from the next turn; an error shows as an error. The toggle shows in a
+  chat on the router and is pressed while the chat runs `local`. What this Desktop set counts (`DkKeep`) until the
+  chat's next `session.info`, or a turn that started after the switch, says what it runs. While `local` has no model
+  (`none`) an unpressed toggle stays focusable with `aria-disabled` and a title that says why, and a press does nothing.
 - The chat list's mark (`sessionRow.trailing`, through `POLY.areas`) counts its rows on screen and asks for them in one
   request. It shows `local` (share 1), `cloud` (share 0) or the share in percent, with a title and an `aria-label` in
   words, and nothing for an id the answer leaves out.
-- The notifications (`75-dk-notify.js`) read each new `/status`: FreeLLMAPI not running (kind `freellmapi`), `low_pools`
-  in its health (`quota`) and the memory guard refusing (`guard`). A kind is said when it starts, at most once per 10
-  minutes. While the window is hidden or has no focus it goes out through `ctx.os.notify({ title, body, onActivate })`,
-  whose click opens the page at the view it is about; otherwise through `SDK.host.notify` with `kind: "warning"` and
-  `id: "polytropos-<kind>"`.
+- The notifications (`75-dk-notify.js`) read each new `/status`: FreeLLMAPI not running or moved to another port (kind
+  `freellmapi`, from its health's `state`: never while it is not installed, and without a state only when it has a key
+  but does not run), `low_pools` in its health (`quota`) and the memory guard refusing (`guard`). A kind is said when it
+  starts, at most once per 10 minutes, and then held until it ends. In the app each kind goes out through
+  `SDK.host.notify` with `kind: "warning"` and `id: "polytropos-<kind>"`. While the window is hidden or has no focus
+  they go out as one `ctx.os.notify({ title, body, onActivate })`: one kind in its own words, several as `Polytropos:
+  <n> things need attention` with their titles as the body; a click opens the page at the view they share, else
+  Overview. Hermes drops a plugin's system notifications in the 4 seconds after the gateway opens and within a second
+  of its last one, so the half sends none in the 5 seconds after the gateway opens or the profile or connection
+  changes, and a kind counts as said only once its notification went out.
 - `15-dk-style.js` puts `POLY.styles` into one `<style>` element when the plugin starts and removes it when the plugin
   stops. Another package adds its CSS with `POLY.styles.push(...)` from its own src file.
 - "Open in dashboard" opens `http://127.0.0.1:9119/polytropos?view=<view>`, with `&profile=<name>` for a profile other
   than `default`, through `ctx.os.openExternal`. When that returns false or throws, it shows `hermes dashboard` to copy
   and the URL. A fix button runs an action of `GET /actions` with `POST /actions/<id>`, asking first when the action
-  has a `confirm`; a job is polled every 1.5 s through `GET /jobs/<id>` until it ends, for at most 30 minutes.
+  has a `confirm`; a job is polled every 1.5 s through `GET /jobs/<id>` until it ends, for at most 30 minutes. The
+  button shows only for an action the list holds (asked every 15 s while the view shows): while the list loads the fix
+  says `Checking...`, when it fails it says why, and a fix without its action shows its command to copy or Fix in
+  dashboard.
 
 ### Settings
 
@@ -509,14 +555,25 @@ p2-desktop block in `settings.py` adds `ponytail_local` to the keys that section
 the router's `parse_config`), and `view()` returns it. `show_steps` and `save_traces` are booleans and
 `memory_to_cloud` is `strip` or `allow`, as in the web dashboard.
 
+With Polymetis installed in the profile (`polymetis.installed` in `GET /settings`) the page has a Polymetis section
+(`62-dk-polymetis.js`, [91]): the words `tips` and `local_tools` of `apply` and `log` as switches, and `min_score` (0
+to 1000) and `max_tips` (0 to 5) as numbers, saved when the field is left or Enter is pressed. Each change is one
+`PUT /settings/polymetis` with one key, which checks it as Polymetis does; the page then shows the values of the
+answer, and a 400's `detail.message` under the section. The lists (`pin`, `block`, `local_tools` and
+`platform_levels`) show read-only, with Edit in dashboard. Hermes's TUI shows a plugin's settings only from the
+`config_schema` of its plugin.yaml, which for Polymetis lives in Polymetis's own repository, so the TUI has none of them.
+
 ### The TUI widget
 
 `plugins/polytropos/tui/polytropos.mjs` is a widget for Hermes's TUI: plain ESM whose default `register(sdk)` calls
 `sdk.defineWidgetApp({ id: "polytropos-glance", mode: "ambient", width: 44, init, reduce, render })`, so
-`/polytropos-glance` opens and closes it. Its profile is the Hermes home in `HERMES_HOME`, or the home it was installed
-in, whichever the router keeps a tally for. Of that profile it reads the live turn files, the last line of
-`router-traces.jsonl` when no turn counts, today's tally and the glance file. It asks no server and reads no key. While
-the card is open it reads again every second while a turn runs and every 3 seconds otherwise. A full
+`/polytropos-glance` opens and closes it. An ambient app gets no keys, so Esc does not close it and `reduce` returns
+the state as it is. The share gauge is 26 cells, so it and ` 100% local` fit the dialog's 38 columns inside its border
+and padding, and each line is cut at the end rather than wrapped. Its profile is the Hermes home in `HERMES_HOME`, or
+the home it was installed in, whichever the router keeps a tally for. Of that profile it reads the live turn files,
+the last line of `router-traces.jsonl` when no turn counts, today's tally and the glance file that a turn or the
+Desktop left (until one did, its last line says `lowest pool: not known yet`). It asks no server and reads no key.
+While the card is open it reads again every second while a turn runs and every 3 seconds otherwise. A full
 `hermes polytropos install` writes it to `$HERMES_HOME/tui-widgets/polytropos.mjs` through `filechanges`, recorded in
 the profile's state, so `uninstall` removes it, or keeps it when the user changed it; `install --only <part>` leaves it
 alone.

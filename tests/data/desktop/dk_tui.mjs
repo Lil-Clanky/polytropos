@@ -24,9 +24,9 @@ assert.deepEqual(widget.homes({}, here), [home]);  // without HERMES_HOME: the f
 
 // nothing written yet: it says so
 assert.deepEqual(widget.lines(read()), [["no route yet", "muted"], ["today: no requests yet", "muted"],
-                                        ["pools: seen while Hermes Desktop runs", "muted"]]);
+                                        ["lowest pool: not known yet", "muted"]]);
 
-// the trace file's last line of this profile, today's tally and the pools the Desktop last saw
+// the trace file's last line of this profile, today's tally and the pools a turn or the Desktop last saved
 for (const sub of ["live", "tally", "glance"]) mkdirSync(join(folder, sub), { recursive: true });
 const d = new Date(now * 1000);
 const today = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
@@ -56,18 +56,18 @@ assert.deepEqual(widget.lines(read())[0], ["● trying qwen3:8b", "warn"]);
 live(pre + "-run", { turn: "t4", profile: home, running: true, phase: "classifying", slot: null, updated: now - 1 });
 assert.equal(texts(read())[0], "● classifying");
 
-// the card: the lines in the theme's colours and today's share as a gauge; esc or q closes it
+// the card: the lines in the theme's colours and today's share as a gauge, which fits inside the dialog. An ambient
+// card gets no keys, so its slash command closes it, not Esc
 let app = null;
 const h = (type, props, ...children) => ({ type, props: { ...props, children } });
 const sdk = { React: { useState: (init) => [typeof init === "function" ? init() : init, () => {}], useEffect: () => {} },
-              h, Box: "Box", Text: "Text", Dialog: "Dialog", gauge: (ratio, width) => "#".repeat(Math.round(ratio * width)),
+              h, Box: "Box", Text: "Text", Dialog: "Dialog",
+              gauge: (ratio, width) => "#".repeat(Math.round(ratio * width)).padEnd(width, "-"),  // width cells, as the TUI's
               defineWidgetApp: (a) => { app = a; } };
 widget.default(sdk);
 assert.equal(app.id, "polytropos-glance");  // its slash command: /polytropos stays Polytropos's own
 assert.equal(app.mode, "ambient");
-assert.equal(app.reduce({}, { ch: "q", key: {} }), null);
-assert.equal(app.reduce({}, { ch: "", key: { escape: true } }), null);
-assert.deepEqual(app.reduce({ open: 1 }, { ch: "x", key: {} }), { open: 1 });
+assert.deepEqual(app.reduce({ open: 1 }), { open: 1 });
 process.env.HERMES_HOME = home;
 process.env.XDG_STATE_HOME = state;
 const t = { color: { ok: "green", error: "red", warn: "yellow", muted: "gray", label: "blue", text: "white" } };
@@ -79,6 +79,8 @@ const drawn = card.type(card.props);
 const [rows, gauge] = drawn.props.children;
 assert.deepEqual(rows.map((r) => [r.props.children[0], r.props.color]), [["● classifying", "yellow"],
   ["today: 4 local · 2 cloud · 1 failed", "white"], ["lowest pool: Groq 12% requests left (17 min ago)", "yellow"]]);
-assert.equal(gauge.props.children[0], "#".repeat(20) + " 67% local");
+assert.equal(gauge.props.children[0], "#".repeat(17) + "-".repeat(9) + " 67% local");
+assert.equal(gauge.props.wrap, "truncate-end");
+assert.ok(26 + " 100% local".length <= app.width - 6);  // the dialog's border and padding take 6 columns
 
 console.log("tui widget ok");

@@ -1,6 +1,7 @@
 /* Settings, Plugins, Polytropos: the router's main switches through the same settings API as the web dashboard (GET
-   /settings, PUT /settings/router), the routes to read, and where the other settings live. Hermes puts the
-   plugin.yaml settings (the memory guard and keep awake) under this page by itself, as Agent settings. */
+   /settings, PUT /settings/router), the routes to read, Polymetis's settings (62-dk-polymetis.js), and where the
+   other settings live. Hermes puts the plugin.yaml settings (the memory guard and keep awake) under this page by
+   itself, as Agent settings. */
 
 const WHERE = [
   ["Memory guard and keep awake",
@@ -11,7 +12,7 @@ const WHERE = [
   ["Routes, classifier and context windows",
    "The Settings view of the Polytropos tab in Hermes's web dashboard. Kept in config.yaml under "
    + "plugins.entries.polytropos-router."],
-  ["Polymetis skill tips",
+  ["Polymetis's skill lists and levels per platform",
    "The Settings view of the web dashboard's Polytropos tab. Kept under plugins.entries.polymetis.settings."],
   ["Installing, updating and removing", "In a terminal: hermes polytropos install, update, doctor or uninstall."],
 ];
@@ -44,8 +45,8 @@ function DkSwitch(props) {
     h("span", null, h("span", { style: { display: "block" } }, props.label), h("span", { style: STYLE.note }, props.description)));
 }
 
-function DkRouterSettings() {
-  const r = DkUseRest("/settings");
+function DkRouterSettings(props) {
+  const r = props.r;  // GET /settings, read once for the page
   const [saved, setSaved] = useState(null);  // the router's values as the last save answered
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -81,10 +82,12 @@ function DkRouterSettings() {
 }
 
 function SettingsPage() {
+  const r = DkUseRest("/settings");
   return h("div", { style: { display: "grid", gap: 20 } },
     h("p", { style: STYLE.lead }, "Hermes Desktop changes the memory guard, keep awake and the FreeLLMAPI key itself. "
       + "The router's main switches are here; routes and the other settings live in the web dashboard or a terminal."),
-    h(DkRouterSettings),
+    h(DkRouterSettings, { r: r }),
+    h(DkPolymetisSettings, { r: r }),
     h(Section, { title: "Elsewhere" }, WHERE.map(([title, where]) => h(SDK.ListRow, { key: title, title: title, description: where }))));
 }
 

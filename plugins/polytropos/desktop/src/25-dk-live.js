@@ -14,6 +14,13 @@ let DkCtx = null;                  // ctx these stores belong to, null while the
 let DkGen = 0;                     // the live poll's generation: a newer schedule retires the older one
 const DkAsked = { live: 0, glance: 0, marks: 0 };  // request numbers: an older answer never replaces a newer one
 let DkGlanceAt = 0;                // when /desktop/glance was asked, ms
+const DkNoAtom = SDK.atom(null);
+
+/** A store of the Desktop's host state by name; an older Desktop lacks some, which then read as null. */
+function DkHostAtom(name) {
+  const state = SDK.host && SDK.host.state;
+  return (state && state[name]) || DkNoAtom;
+}
 
 function DkNow() { return Date.now() / 1000 + DkLive.get().skew; }
 function DkKey(t) { return (t.session || "") + "\u0000" + t.turn; }

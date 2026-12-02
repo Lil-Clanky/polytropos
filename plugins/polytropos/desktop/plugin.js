@@ -152,7 +152,11 @@ POLY.styles.push(`
   border-radius: 6px; font-size: 0.72rem; cursor: pointer; color: var(--ui-text-tertiary); }
 .poly-dk-toggle:hover { background: var(--ui-control-hover-background, rgba(127, 127, 127, 0.12)); }
 .poly-dk-toggle[aria-pressed="true"] { color: var(--ui-green, #3fb950); }
-.poly-dk-toggle[disabled] { opacity: 0.5; cursor: default; }
+.poly-dk-toggle[disabled], .poly-dk-toggle[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.poly-dk-top { display: flex; align-items: center; gap: 4px; padding-right: 8px; }
+.poly-dk-top-route { flex: 1 1 auto; min-width: 0; }
+.poly-dk-top > .poly-dk-toggle { flex: none; }
+.poly-dk-number { width: 6em; }
 .poly-dk-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--ui-stroke-tertiary, rgba(127, 127, 127, 0.25)); }
 .poly-dk-tab { all: unset; cursor: pointer; padding: 6px 10px; font-size: 0.8125rem; color: var(--ui-text-secondary);
   border-bottom: 2px solid transparent; margin-bottom: -1px; }
@@ -313,6 +317,13 @@ let DkCtx = null;                  // ctx these stores belong to, null while the
 let DkGen = 0;                     // the live poll's generation: a newer schedule retires the older one
 const DkAsked = { live: 0, glance: 0, marks: 0 };  // request numbers: an older answer never replaces a newer one
 let DkGlanceAt = 0;                // when /desktop/glance was asked, ms
+const DkNoAtom = SDK.atom(null);
+
+/** A store of the Desktop's host state by name; an older Desktop lacks some, which then read as null. */
+function DkHostAtom(name) {
+  const state = SDK.host && SDK.host.state;
+  return (state && state[name]) || DkNoAtom;
+}
 
 function DkNow() { return Date.now() / 1000 + DkLive.get().skew; }
 function DkKey(t) { return (t.session || "") + "\u0000" + t.turn; }
@@ -420,6 +431,7 @@ const TONE_WORD = { good: "ok", warn: "warning", bad: "problem", muted: "off" };
 /** The checks in /status, as the web dashboard's health tiles judge them. `short` is the status bar's text for a fault. */
 function checks(s) {
   const r = s.router || {}, fl = s.freellmapi || {}, ol = s.ollama || [], g = s.guard || {}, mem = s.memory || {};
+  const flHealth = fl.health || {}, flMissing = flHealth.state === "not_installed";  // not installed is not "down"
   return [
     { title: "Router", tone: !r.installed ? "bad" : r.default ? "good" : "warn",
       short: !r.installed ? "Router not installed" : r.default ? null : "Router not in use",
@@ -427,8 +439,8 @@ function checks(s) {
         : (r.default ? "Hermes sends its requests through it" : "Installed, but Hermes uses another model provider")
           + (r.version ? ", v" + r.version : "") },
     { title: "FreeLLMAPI", tone: !fl.running ? "bad" : fl.healthy ? "good" : "warn",
-      short: !fl.running ? "FreeLLMAPI down" : fl.healthy ? null : "FreeLLMAPI not ready",
-      line: !fl.running ? "Not running"
+      short: !fl.running ? (flMissing ? "FreeLLMAPI not installed" : "FreeLLMAPI down") : fl.healthy ? null : "FreeLLMAPI not ready",
+      line: !fl.running ? (flMissing ? "Not installed" : flHealth.state === "port_moved" ? flHealth.title || "Moved to another port" : "Not running")
         : fl.healthy ? "Healthy" + (fl.ready != null ? ", " + fl.ready + (fl.ready === 1 ? " provider" : " providers") + " ready" : "")
           : "Answers, but " + (fl.reason || "is not ready") },
     { title: "Ollama", tone: !ol.length ? "muted" : ol.every((o) => o.running) ? "good" : "bad",
@@ -659,10 +671,12 @@ POLY.statusItems.push({
 
 // --- desktop/src/45-dk-strip.js
 
-/* The route right above the input, one per composer (useComposerSession), so split tiles each follow their own chat.
+/* The row right above the input, one per composer (useComposerSession), so split tiles each follow their own chat.
    While a turn runs it draws the steps left to right as the web dashboard's route map does: the route, models passed
    over (dashed), failed tries (red), and the model that answers (green on this machine, the accent in the cloud). A few
-   seconds after the turn ends it folds to one line, which stays until the next turn or until it is closed. */
+   seconds after the turn ends it folds to one line, which stays until the next turn or until it is closed. For a chat
+   on the router the row ends in "Keep on this machine" (80-dk-composer.js), since composer.top is the one composer
+   area that is told its chat. */
 
 const DkFoldMs = 4000;
 const DkSrWords = { skip: "Passed over: ", fail: "Failed: ", answer: "Answer from: " };
@@ -689,8 +703,10 @@ function DkNodeList(props) {
 }
 
 function DkComposerStrip() {
-  const s = DkSession(), lv = SDK.useValue(DkLive);
-  const ids = [s.sessionId, s.storedSessionId].filter(Boolean);
+  const s = DkSession(), lv = SDK.useValue(DkLive), chats = SDK.useValue(DkChats), keep = SDK.useValue(DkKeep);
+  const marks = SDK.useValue(DkMarks);
+  const chat = { sessionId: s.sessionId || null, storedSessionId: s.storedSessionId || null };
+  const ids = [chat.sessionId, chat.storedSessionId].filter(Boolean);
   const turn = ids.length ? DkTurnsOf(lv, ids)[0] || null : null;
   const mark = turn ? DkKey(turn) + "@" + turn.updated : "";
   const [folded, setFolded] = useState("");
@@ -701,20 +717,30 @@ function DkComposerStrip() {
     const id = setTimeout(() => setFolded(mark), DkFoldMs);
     return () => clearTimeout(id);
   }, [mark, ended]);
-  if (!turn) return null;
-  if (ended && (folded === mark || DkNow() - turn.updated > DkFoldMs / 1000)) {
-    if (closed === DkKey(turn)) return null;
+  useEffect(() => {  // the model pill's label asks which chats are on screen
+    const me = { sessionId: chat.sessionId, storedSessionId: chat.storedSessionId };
+    DkOnScreen.set(DkOnScreen.get().concat([me]));
+    return () => DkOnScreen.set(DkOnScreen.get().filter((x) => x !== me));
+  }, [chat.sessionId, chat.storedSessionId]);
+  const on = DkChatOn(chat, chats, lv, keep);
+  const toggle = on && on.router && on.model && chat.sessionId && SDK.host && typeof SDK.host.request === "function"
+    ? h(DkKeepToggle, { chat: chat, on: on.model === "local", none: marks.local === "none" }) : null;
+  let route = null;
+  if (turn && ended && (folded === mark || DkNow() - turn.updated > DkFoldMs / 1000)) {
     const sum = DkSummary(turn);
-    return h("div", { className: "poly-dk-summary", role: "status" },
+    route = closed === DkKey(turn) ? null : h("div", { className: "poly-dk-summary", role: "status" },
       h("span", { className: "poly-dk-dot poly-dk-" + sum.tone, "aria-hidden": "true" }),
       h("span", null, "Polytropos: " + sum.text),
       h("button", { type: "button", "aria-label": "Hide this route summary", onClick: () => setClosed(DkKey(turn)) }, "×"));
+  } else if (turn) {
+    const nodes = DkTurnNodes(turn);
+    route = h(React.Fragment, null,
+      h("span", { className: "poly-dk-sr", role: "status" }, "Polytropos: " + DkPhaseText(turn)),  // said once per step
+      nodes.length ? h(DkNodeList, { nodes: nodes, live: turn.running === true, label: "Route of this turn" })
+        : h("div", { className: "poly-dk-summary" }, "Polytropos: " + DkPhaseText(turn)));
   }
-  const nodes = DkTurnNodes(turn);
-  return h("div", null,
-    h("span", { className: "poly-dk-sr", role: "status" }, "Polytropos: " + DkPhaseText(turn)),  // said once per step
-    nodes.length ? h(DkNodeList, { nodes: nodes, live: turn.running === true, label: "Route of this turn" })
-      : h("div", { className: "poly-dk-summary" }, "Polytropos: " + DkPhaseText(turn)));
+  if (!route && !toggle) return null;
+  return h("div", { className: "poly-dk-top" }, h("div", { className: "poly-dk-top-route" }, route), toggle);
 }
 
 POLY.composer.push({ id: "route", area: "composer.top", order: 10, render: () => h(DkComposerStrip) });
@@ -914,15 +940,21 @@ async function DkRunAction(id, args) {
 }
 
 /** A fix: an action's button (asking first when the action says so), or the command to run by hand. An action this
-    Polytropos does not have, from a package that is not here, shows its command or the dashboard instead. */
+    Polytropos does not have, from a package that is not here, shows its command or the dashboard instead; so does
+    every action while GET /actions (`props.acts`, polled) cannot be read. */
 function DkFix(props) {
-  const fix = props.fix, [state, setState] = useState({ phase: "idle", text: "" });
+  const fix = props.fix, acts = props.acts || {}, [state, setState] = useState({ phase: "idle", text: "" });
   if (!fix) return null;
-  const list = props.actions && Array.isArray(props.actions.actions) ? props.actions.actions : null;
+  const list = acts.data && Array.isArray(acts.data.actions) ? acts.data.actions : null;
   const act = fix.action && list ? list.find((a) => a.id === fix.action) : null;
-  if (!fix.action || (list && !act)) {
-    return fix.command ? h(DkCommand, { command: fix.command }) : fix.action ? h(DkOpenDashboard, { view: "overview", label: "Fix in dashboard" }) : null;
+  const byHand = fix.command ? h(DkCommand, { command: fix.command })
+    : fix.action ? h(DkOpenDashboard, { view: "overview", label: "Fix in dashboard" }) : null;
+  if (!fix.action || (list && !act)) return byHand;
+  if (!list && acts.error) {
+    return h("span", { style: { display: "inline-grid", gap: 4, justifyItems: "end" } },
+      h("span", { role: "alert", style: STYLE.note }, "Could not load the fixes: " + acts.error.text), byHand);
   }
+  if (!list) return h("span", { role: "status", style: STYLE.note }, "Checking...");
   if (act && act.available === false) return h("span", { style: STYLE.note }, act.why || "Cannot run here now");
   const run = async () => {
     setState({ phase: "running", text: "" });
@@ -944,7 +976,7 @@ function DkFix(props) {
   if (state.phase === "running") return h("span", { role: "status", style: STYLE.note }, label + ": running...");
   if (state.phase === "done") return h("span", { role: "status", style: STYLE.note }, label + ": done");
   return h("span", { style: { display: "inline-grid", gap: 4, justifyItems: "end" } },
-    h(SDK.Button, { variant: "outline", size: "sm", disabled: !list,
+    h(SDK.Button, { variant: "outline", size: "sm",
       onClick: () => (act && act.confirm ? setState({ phase: "confirm", text: "" }) : run()) }, label),
     state.phase === "failed" ? h("span", { role: "alert", style: STYLE.note }, state.text) : null);
 }
@@ -952,12 +984,12 @@ function DkFix(props) {
 const DkLevelWord = { fail: "bad", warn: "warn", info: "muted" };
 
 function DkAttention() {
-  const r = DkUseRest("/attention", 15000), acts = DkUseRest("/actions");
+  const r = DkUseRest("/attention", 15000), acts = DkUseRest("/actions", 15000);
   const items = r.data && Array.isArray(r.data.items) ? r.data.items : null;
   return h(Section, { title: "Needs attention" },
     items ? (items.length ? items.map((it) => h(SDK.ListRow, { key: it.id, title: it.title, description: it.detail,
       hint: h(ToneWord, { tone: DkLevelWord[it.level] || "muted" }),
-      action: h(DkFix, { fix: it.fix, actions: acts.data, onDone: r.reload }) }))
+      action: h(DkFix, { fix: it.fix, acts: acts, onDone: r.reload }) }))
       : h("p", { style: STYLE.note }, "Nothing needs attention."))
       : DkState(r));
 }
@@ -1025,7 +1057,7 @@ function DkModelsView() {
 
 function DkFreeView(props) {
   const fl = (props.status && props.status.freellmapi) || {}, hl = fl.health;
-  const q = DkUseRest("/freellmapi/quota", 30000), acts = DkUseRest("/actions");
+  const q = DkUseRest("/freellmapi/quota", 30000), acts = DkUseRest("/actions", 15000);
   const resets = (p) => { const u = p.reset_at && until(p.reset_at, Date.now()); return !u ? "" : u === "now" ? ", resets now" : ", resets in " + u; };
   const pools = q.data && Array.isArray(q.data.pools) ? q.data.pools.filter((p) => typeof p.remaining_pct === "number")
     .sort((a, b) => a.remaining_pct - b.remaining_pct) : null;
@@ -1035,7 +1067,7 @@ function DkFreeView(props) {
         onClick: () => live && live.os && live.os.openExternal && live.os.openExternal(hl.links.dashboard) }, "Open FreeLLMAPI") : null },
       hl ? h(SDK.ListRow, { title: hl.title || "Health", description: hl.detail,
         hint: h(ToneWord, { tone: hl.state === "healthy" ? "good" : DkLevelWord[hl.level] || "warn" }),
-        action: hl.fix ? h(DkFix, { fix: hl.fix, actions: acts.data }) : null })
+        action: hl.fix ? h(DkFix, { fix: hl.fix, acts: acts }) : null })
         : props.status ? h(SDK.ListRow, { title: "Health", description: fixRow.line, action: h(ToneWord, { tone: fixRow.tone }) })
           : h("p", { role: "status", style: STYLE.note }, "Checking...")),
     h(Section, { title: "Free quota", side: h(DkOpenDashboard, { view: "quota" }) },
@@ -1053,8 +1085,9 @@ function DkFreeView(props) {
 // --- desktop/src/60-settings.js
 
 /* Settings, Plugins, Polytropos: the router's main switches through the same settings API as the web dashboard (GET
-   /settings, PUT /settings/router), the routes to read, and where the other settings live. Hermes puts the
-   plugin.yaml settings (the memory guard and keep awake) under this page by itself, as Agent settings. */
+   /settings, PUT /settings/router), the routes to read, Polymetis's settings (62-dk-polymetis.js), and where the
+   other settings live. Hermes puts the plugin.yaml settings (the memory guard and keep awake) under this page by
+   itself, as Agent settings. */
 
 const WHERE = [
   ["Memory guard and keep awake",
@@ -1065,7 +1098,7 @@ const WHERE = [
   ["Routes, classifier and context windows",
    "The Settings view of the Polytropos tab in Hermes's web dashboard. Kept in config.yaml under "
    + "plugins.entries.polytropos-router."],
-  ["Polymetis skill tips",
+  ["Polymetis's skill lists and levels per platform",
    "The Settings view of the web dashboard's Polytropos tab. Kept under plugins.entries.polymetis.settings."],
   ["Installing, updating and removing", "In a terminal: hermes polytropos install, update, doctor or uninstall."],
 ];
@@ -1098,8 +1131,8 @@ function DkSwitch(props) {
     h("span", null, h("span", { style: { display: "block" } }, props.label), h("span", { style: STYLE.note }, props.description)));
 }
 
-function DkRouterSettings() {
-  const r = DkUseRest("/settings");
+function DkRouterSettings(props) {
+  const r = props.r;  // GET /settings, read once for the page
   const [saved, setSaved] = useState(null);  // the router's values as the last save answered
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -1135,14 +1168,95 @@ function DkRouterSettings() {
 }
 
 function SettingsPage() {
+  const r = DkUseRest("/settings");
   return h("div", { style: { display: "grid", gap: 20 } },
     h("p", { style: STYLE.lead }, "Hermes Desktop changes the memory guard, keep awake and the FreeLLMAPI key itself. "
       + "The router's main switches are here; routes and the other settings live in the web dashboard or a terminal."),
-    h(DkRouterSettings),
+    h(DkRouterSettings, { r: r }),
+    h(DkPolymetisSettings, { r: r }),
     h(Section, { title: "Elsewhere" }, WHERE.map(([title, where]) => h(SDK.ListRow, { key: title, title: title, description: where }))));
 }
 
 POLY.settings.push({ id: "settings", title: "Polytropos", icon: "pulse", render: SettingsPage });
+
+// --- desktop/src/62-dk-polymetis.js
+
+/* Polymetis's settings on the settings page [91], through the same settings API as the web dashboard: the polymetis
+   section of GET /settings, saved with PUT /settings/polymetis, which checks each value as Polymetis does. Its switches
+   and numbers change here; its lists (skills to pin or block, the tools for local models, the level per platform)
+   show here and change in the web dashboard. Shown while Polymetis is installed in this profile, as the dashboard
+   does. Polymetis has no settings schema of its own that the Desktop or the TUI could show. */
+
+// [the word in `apply`, title, description], as the web dashboard says them
+const DkApplyDefs = [
+  ["tips", "Give strong models a tip",
+   "One or two relevant skills, named in the turn. Off is shadow mode: deciding and logging only."],
+  ["local_tools", "Smaller requests for local models",
+   "Local models behind the router get only the tools listed below and the chosen skills."],
+];
+
+/** A number that is saved when the field is left or Enter is pressed, not at each key. */
+function DkNumberRow(props) {
+  const [typed, setTyped] = useState(null);  // null while the field shows the saved value
+  const commit = () => {
+    if (typed === null) return;
+    const n = Number(typed);
+    setTyped(null);
+    if (typed.trim() !== "" && Number.isFinite(n) && n !== props.value) props.onSave(n);
+  };
+  return h(SDK.ListRow, { title: props.title, description: props.description,
+    action: h(SDK.Input || "input", { type: "number", className: "poly-dk-number", "aria-label": props.title,
+      min: props.min, max: props.max, step: props.step, disabled: props.disabled,
+      value: typed === null ? String(props.value == null ? "" : props.value) : typed,
+      onChange: (e) => setTyped(e.target.value), onBlur: commit,
+      onKeyDown: (e) => { if (e.key === "Enter") commit(); } }) });
+}
+
+function DkNames(list, none) {
+  return Array.isArray(list) && list.length ? list.join(", ") : none;
+}
+
+function DkPolymetisSettings(props) {
+  const r = props.r, pm = r.data && r.data.polymetis;
+  const [saved, setSaved] = useState(null);  // Polymetis's values as the last save answered
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  if (!pm || !pm.installed) return null;  // the router's section shows the page's loading and error states
+  const values = saved || pm.values || {};
+  const apply = Array.isArray(values.apply) ? values.apply : [];
+  const levels = values.platform_levels && typeof values.platform_levels === "object" ? values.platform_levels : {};
+  const save = async (key, value) => {
+    setBusy(key);
+    setError("");
+    try {
+      const answer = await live.rest("/settings/polymetis", { method: "PUT", body: { [key]: value } });
+      setSaved((answer && answer.view && answer.view.polymetis && answer.view.polymetis.values)
+        || Object.assign({}, values, { [key]: value }));
+    } catch (e) {
+      setError(problemOf(e).text);
+    }
+    setBusy("");
+  };
+  return h(Section, { title: "Polymetis", side: h(DkOpenDashboard, { view: "settings", label: "Edit in dashboard" }) },
+    h("p", { style: STYLE.note }, "Changes apply mostly from the next session."),
+    DkApplyDefs.map(([word, label, description]) => h(DkSwitch, { key: word, id: "polymetis-" + word, label: label,
+      description: description, checked: apply.indexOf(word) >= 0, disabled: !!busy,
+      onChange: (on) => save("apply", apply.filter((x) => x !== word).concat(on ? [word] : [])) })),
+    h(DkSwitch, { id: "polymetis-log", label: "Log Polymetis's choices", description: "The Skills view of the web dashboard reads them.",
+                  checked: values.log === true, disabled: !!busy, onChange: (on) => save("log", on) }),
+    h(DkNumberRow, { title: "Least match for a tip", description: "Below this score a turn gets no skill at all. From 0 to 1000.",
+                     value: values.min_score, min: 0, max: 1000, step: 0.5, disabled: !!busy, onSave: (n) => save("min_score", n) }),
+    h(DkNumberRow, { title: "Skills per tip", description: "From 0 to 5.", value: values.max_tips, min: 0, max: 5, step: 1,
+                     disabled: !!busy, onSave: (n) => save("max_tips", n) }),
+    busy ? h("p", { role: "status", style: STYLE.note }, "Saving...") : null,
+    error ? h("p", { role: "alert", style: STYLE.note }, "Not saved: " + error) : null,
+    h(SDK.ListRow, { title: "Always offer", description: "Pinned skills come first: " + DkNames(values.pin, "none") + "." }),
+    h(SDK.ListRow, { title: "Never offer", description: "Blocked skills leave the index: " + DkNames(values.block, "none") + "." }),
+    h(SDK.ListRow, { title: "Tools for local models", description: DkNames(values.local_tools, "None") + "." }),
+    h(SDK.ListRow, { title: "Level per platform", description: (Object.keys(levels).length
+      ? Object.keys(levels).map((p) => p + ": " + levels[p]).join(", ") : "None set")
+      + ". none gives a platform no skills, lean a short list, full Hermes's own." }));
+}
 
 // --- desktop/src/70-palette.js
 
@@ -1162,17 +1276,24 @@ POLY.palette.push(
 // --- desktop/src/75-dk-notify.js
 
 /* Notifications when something needs the user: FreeLLMAPI went down, a free quota pool runs low, or the memory guard
-   paused local turns. Read from /status, which the half polls anyway. Said when it starts, at most once per kind per
-   10 minutes; a system notification while the window is in the background, the Desktop's own toast otherwise. */
+   paused local turns. Read from /status, which the half polls anyway. A kind is said when it starts, at most once per
+   10 minutes, and again only after it went away. In the foreground each kind is one of the Desktop's own toasts. In
+   the background every kind that is due goes out in one system notification, since Hermes lets a plugin's through
+   once a second; and none goes out in the first seconds after the plugin starts or a connection opens, which Hermes
+   drops unseen. Those kinds stay due for the next /status. */
 
-const DkNoteMs = 600000;
-const DkNoted = {};  // kind -> when it last went out, ms; module scope, so turning the plugin off and on repeats nothing
-let DkHeld = {};     // kind -> its condition held at the last /status
+const DkNoteMs = 600000, DkQuietMs = 5000;
+const DkNoted = {};    // kind -> when it was last said, ms; module scope, so turning the plugin off and on repeats nothing
+let DkHeld = {};       // kind -> said, and its condition held at every /status since
+let DkQuietUntil = 0;  // ms: Hermes holds system notifications back for 4 s after a gateway connection opens
 
 function DkConditions(s) {
   const fl = s.freellmapi || {}, hl = fl.health || {}, g = s.guard || {}, out = {};
-  if (fl.running === false || hl.state === "not_running") {
-    out.freellmapi = { title: "FreeLLMAPI is down", tab: "freellmapi",
+  // With its health known, only a FreeLLMAPI that does not answer where it should: not one that is not installed.
+  const st = typeof hl.state === "string" ? hl.state : null;
+  if (st ? st === "not_running" || st === "port_moved" : fl.running === false && fl.key === true) {
+    out.freellmapi = { title: st === "port_moved" ? hl.title || "FreeLLMAPI moved to another port" : "FreeLLMAPI is down",
+                       tab: "freellmapi",
                        body: hl.detail || "Turns that need a cloud model fail until it runs again. The Polytropos page has the fix." };
   }
   const low = Array.isArray(hl.low_pools) ? hl.low_pools : [];
@@ -1189,68 +1310,103 @@ function DkConditions(s) {
   return out;
 }
 
-function DkSay(ctx, kind, note) {
-  const away = document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus());
-  if (away && ctx.os && typeof ctx.os.notify === "function") {
-    Promise.resolve(ctx.os.notify({ title: note.title, body: note.body, onActivate: () => DkOpen(note.tab) })).catch(() => {});
-  } else {
-    SDK.host.notify({ kind: "warning", id: "polytropos-" + kind, title: note.title, message: note.body });
-  }
+/** As Hermes decides whether the window is in the background. */
+function DkAway() {
+  return document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus());
 }
 
 function DkNotify(ctx, s) {
   if (!s) return;
-  const now = DkConditions(s);
-  Object.keys(now).forEach((kind) => {
-    if (DkHeld[kind] || Date.now() - (DkNoted[kind] || 0) < DkNoteMs) return;
-    DkNoted[kind] = Date.now();
-    DkSay(ctx, kind, now[kind]);
-  });
-  DkHeld = {};
-  Object.keys(now).forEach((kind) => { DkHeld[kind] = true; });
+  const now = DkConditions(s), at = Date.now();
+  Object.keys(DkHeld).forEach((kind) => { if (!now[kind]) delete DkHeld[kind]; });
+  const due = Object.keys(now).filter((kind) => !DkHeld[kind] && at - (DkNoted[kind] || 0) >= DkNoteMs);
+  if (!due.length) return;
+  if (DkAway() && ctx.os && typeof ctx.os.notify === "function") {
+    if (at < DkQuietUntil) return;
+    const one = due.length === 1 ? now[due[0]] : null, tabs = due.map((kind) => now[kind].tab);
+    const tab = tabs.every((t) => t === tabs[0]) ? tabs[0] : "overview";
+    Promise.resolve(ctx.os.notify({ title: one ? one.title : "Polytropos: " + due.length + " things need attention",
+                                    body: one ? one.body : due.map((kind) => now[kind].title).join(". ") + ".",
+                                    onActivate: () => DkOpen(tab) })).catch(() => {});
+  } else {
+    due.forEach((kind) => SDK.host.notify({ kind: "warning", id: "polytropos-" + kind, title: now[kind].title,
+                                            message: now[kind].body }));
+  }
+  due.forEach((kind) => { DkNoted[kind] = at; DkHeld[kind] = true; });
 }
 
 POLY.setup.push((ctx) => {
-  DkHeld = {};
+  const hush = () => { DkQuietUntil = Date.now() + DkQuietMs; };
+  const anew = () => { DkHeld = {}; hush(); };
+  anew();
   ctx.onDispose(view.listen((v) => { if (live === ctx) DkNotify(ctx, v.status); }));
-  ctx.onDispose(SDK.host.state.profile.listen(() => { DkHeld = {}; }));
+  ctx.onDispose(SDK.host.state.profile.listen(anew));
+  ctx.onDispose(SDK.host.state.connectionId.listen(anew));
+  ctx.onDispose(DkHostAtom("gateway").listen((state) => { if (state === "open") hush(); }));
 });
 
 // --- desktop/src/80-dk-composer.js
 
-/* The composer's model pill reads "Polytropos · <the model that answered last>" for the router's models, its model menu
-   marks the router's rows local or cloud, and "Keep this chat on this machine" switches the chat to the router's
-   `local` model and back to `auto`, as the Desktop's own model menu changes a chat's model (config.set with
-   --session). The Desktop keeps a pill label and a row mark until their contribution changes, so both are registered
-   again whenever what they say changes. */
+/* The model pill, the model menu and "Keep on this machine". The pill reads "Polytropos · <the model that answered
+   last>" for a chat on the router, the model menu marks the router's rows local or cloud, and the toggle switches a
+   chat to the router's `local` model and back to `auto` as the Desktop's own model menu changes a chat's model:
+   config.set with --session, through the Desktop's confirm dialog when Hermes asks for one. The toggle sits in the
+   route row above the input (45-dk-strip.js): only composer.top is told which chat its composer holds.
+
+   What a chat runs comes from Hermes's session.info events, else from the chat's live turns. A chat with neither
+   shows the Desktop's own pill and no toggle. The pill's label is asked with a model's name only, not its chat, so it
+   names the model that answered only while one composer on screen runs that model on the router, and keeps the
+   Desktop's own label while a composer on screen could show the same name from another provider. The Desktop keeps a
+   pill label and a row mark until their contribution changes, so both are registered again when what they say does. */
 
 const DkProvider = "polytropos-router";
-const DkPseudoModels = ["auto", "local", "cloud", "simple", "complex"];  // the router's models before /desktop/models answers
-const DkKeep = SDK.atom({});  // runtime session id -> on or off, as this Desktop last set it
-const DkNoAtom = SDK.atom(null);
+const DkChats = SDK.atom({});     // runtime session id -> { model, provider }, as Hermes's last session.info said
+const DkKeep = SDK.atom({});      // runtime session id -> { on, at, ids }: what this Desktop set, until Hermes says more
+const DkOnScreen = SDK.atom([]);  // the composers on screen: { sessionId, storedSessionId }, from their route rows
 
-function DkHostAtom(name) {
-  const state = SDK.host && SDK.host.state;
-  return (state && state[name]) || DkNoAtom;  // an older Desktop lacks some
+/** What a composer's chat runs: { model, router }, model null while its turn has not decided; null when nothing
+    says (a fresh draft, or a chat without an event or a turn since the plugin started). */
+function DkChatOn(s, chats, lv, keep) {
+  const kept = s.sessionId ? keep[s.sessionId] : null;
+  if (kept) return { model: kept.on ? "local" : "auto", router: true };
+  const info = s.sessionId ? chats[s.sessionId] : null;
+  if (info) return { model: info.model, router: info.provider === DkProvider };
+  const ids = [s.sessionId, s.storedSessionId].filter(Boolean);
+  const turns = ids.length ? DkTurnsOf(lv, ids) : [];
+  const decided = turns.find((t) => t.model);
+  return turns.length ? { model: decided ? decided.model : null, router: true } : null;
 }
 
-function DkRouterModel(model, marks) {
-  return !!model && (Object.keys(marks).length ? Object.prototype.hasOwnProperty.call(marks, model) : DkPseudoModels.indexOf(model) >= 0);
-}
-
-/** The model that answered the focused chat last: its live turn, else its row's /desktop/sessions answer. */
-function DkLastModel() {
-  const ids = ["focusedSessionId", "focusedStoredSessionId", "activeSessionId"].map((n) => DkHostAtom(n).get()).filter(Boolean);
-  const t = ids.length ? DkTurnsOf(DkLive.get(), ids).find((x) => x.slot) : null;
+/** The model that answered a chat last: its newest live turn's, else its row's /desktop/sessions answer. */
+function DkLastOf(s, lv, rows) {
+  const ids = [s.sessionId, s.storedSessionId].filter(Boolean);
+  const t = ids.length ? DkTurnsOf(lv, ids).find((x) => x.slot) : null;
   if (t) return DkModel(t);
-  const info = DkRows.get()[DkHostAtom("focusedStoredSessionId").get()];
+  const info = s.storedSessionId ? rows[s.storedSessionId] : null;
   return info && info.last ? modelOf(info.last) : null;
 }
 
-function DkPillLabel(p, last, marks) {
-  if (!p || !DkRouterModel(p.model, marks)) return null;  // another provider's model: the Desktop's own label
-  const name = last || p.model;
-  return p.compact ? name : "Polytropos · " + name;
+/** The pill's words for each router model that a composer on screen runs. */
+function DkPillWords(screen, chats, lv, rows, keep) {
+  const by = {}, words = {}, seen = new Set();
+  for (const s of screen) {
+    const id = s.sessionId + " " + s.storedSessionId;
+    if (seen.has(id)) continue;  // one chat in two composers is one chat
+    seen.add(id);
+    const on = DkChatOn(s, chats, lv, keep);
+    if (!on || !on.model) return {};  // its pill can show a router model's name that is not its router's
+    (by[on.model] = by[on.model] || []).push(on.router ? s : null);
+  }
+  Object.keys(by).forEach((model) => {
+    const list = by[model];
+    if (list.indexOf(null) < 0) words[model] = (list.length === 1 && DkLastOf(list[0], lv, rows)) || model;
+  });
+  return words;
+}
+
+function DkPillLabel(p, words) {
+  if (!p || typeof p.model !== "string" || !Object.prototype.hasOwnProperty.call(words, p.model)) return null;
+  return p.compact ? words[p.model] : "Polytropos · " + words[p.model];
 }
 
 function DkDecorate(row, marks) {
@@ -1258,34 +1414,76 @@ function DkDecorate(row, marks) {
   return { badge: DkMarkWord[marks[row.model]] || marks[row.model] };
 }
 
+function DkForget(store, id) {
+  if (!(id in store.get())) return;
+  const next = Object.assign({}, store.get());
+  delete next[id];
+  store.set(next);
+}
+
 POLY.setup.push((ctx) => {
   let pill = null, menu = null, shown = null;
   const drop = (undo) => { if (typeof undo === "function") undo(); };
   const put = () => {
-    const last = DkLastModel(), marks = DkMarks.get(), key = last + "|" + JSON.stringify(marks);
-    if (key === shown || live !== ctx) return;
+    if (live !== ctx) return;
+    const words = DkPillWords(DkOnScreen.get(), DkChats.get(), DkLive.get(), DkRows.get(), DkKeep.get());
+    const marks = DkMarks.get(), key = JSON.stringify([words, marks]);
+    if (key === shown) return;
     shown = key;
     drop(pill);
     drop(menu);
-    pill = ctx.register({ id: "model-pill", area: "composer.modelPill", data: { label: (p) => DkPillLabel(p, last, marks) } });
+    pill = ctx.register({ id: "model-pill", area: "composer.modelPill", data: { label: (p) => DkPillLabel(p, words) } });
     menu = ctx.register({ id: "model-marks", area: "modelMenu.row", data: { decorate: (row) => DkDecorate(row, marks) } });
   };
+  const anew = () => { DkChats.set({}); DkKeep.set({}); };
+  anew();
+  ctx.onDispose(anew);
+  ctx.onDispose(SDK.host.state.profile.listen(anew));
+  ctx.onDispose(SDK.host.state.connectionId.listen(anew));
+  if (typeof ctx.onEvent === "function") {
+    ctx.onEvent("session.info", (event) => {
+      const p = event && event.payload, sid = event && event.session_id;
+      if (live !== ctx || !sid || !p || typeof p.model !== "string" || typeof p.provider !== "string") return;
+      const old = DkChats.get()[sid];
+      if (!old || old.model !== p.model || old.provider !== p.provider) {
+        DkChats.set(Object.assign({}, DkChats.get(), { [sid]: { model: p.model, provider: p.provider } }));
+      }
+      DkForget(DkKeep, sid);  // Hermes says what the chat runs now
+    });
+  }
+  ctx.onDispose(DkLive.listen((lv) => {  // a turn that started after the switch says what the chat runs now
+    const keep = DkKeep.get();
+    Object.keys(keep).forEach((sid) => {
+      if (DkTurnsOf(lv, keep[sid].ids).some((t) => t.model && (t.started || 0) > keep[sid].at)) DkForget(DkKeep, sid);
+    });
+  }));
   put();
-  [DkLive, DkMarks, DkRows, DkHostAtom("focusedSessionId"), DkHostAtom("focusedStoredSessionId")]
-    .forEach((store) => ctx.onDispose(store.listen(put)));
+  [DkLive, DkMarks, DkRows, DkChats, DkKeep, DkOnScreen].forEach((store) => ctx.onDispose(store.listen(put)));
 });
 
 /** Switch a chat to the router's local model, or back to auto. */
-async function DkSetKeep(sessionId, on) {
+async function DkSetKeep(chat, on) {
+  const params = { session_id: chat.sessionId, key: "model",
+                   value: (on ? "local" : "auto") + " --provider " + DkProvider + " --session" };
   try {
-    const answer = await SDK.host.request("config.set", { session_id: sessionId, key: "model",
-                                                          value: (on ? "local" : "auto") + " --provider " + DkProvider + " --session" });
+    let answer = await SDK.host.request("config.set", params);
     if (answer && answer.confirm_required) {
-      SDK.host.notify({ kind: "info", title: "Polytropos", message: (answer.confirm_message || "Hermes asks to confirm this change.")
-        + " Choose the model in the model menu to go ahead." });
-      return;
+      if (typeof SDK.surfaceModelSwitchConfirm !== "function") {  // an older Desktop: its own model menu asks
+        SDK.host.notify({ kind: "info", title: "Polytropos", message: (answer.confirm_message || "Hermes asks to confirm this change.")
+          + " Choose the model in the model menu to go ahead." });
+        return;
+      }
+      let confirmed = null;
+      const applied = await SDK.surfaceModelSwitchConfirm({
+        confirmMessage: answer.confirm_message, model: on ? "local" : "auto",
+        failureMessage: "The chat's model could not be changed.", isStale: () => !live,
+        finish: (result) => { confirmed = result; },
+        requestConfirmed: () => SDK.host.request("config.set", Object.assign({}, params, { confirm_expensive_model: true })) });
+      if (!applied) return;  // declined, or failed with the Desktop's own message
+      answer = confirmed;
     }
-    DkKeep.set(Object.assign({}, DkKeep.get(), { [sessionId]: on }));
+    DkKeep.set(Object.assign({}, DkKeep.get(), { [chat.sessionId]: { on: on, at: DkNow(),
+      ids: [chat.sessionId, chat.storedSessionId].filter(Boolean) } }));
     if (answer && answer.deferred) {
       SDK.host.notify({ kind: "info", title: "Polytropos", message: on ? "This chat stays on this machine from its next turn."
         : "Polytropos picks the model for this chat again from its next turn." });
@@ -1295,27 +1493,24 @@ async function DkSetKeep(sessionId, on) {
   }
 }
 
-function DkKeepLocal() {
-  const s = DkSession(), lv = SDK.useValue(DkLive), keep = SDK.useValue(DkKeep), marks = SDK.useValue(DkMarks);
-  const focused = SDK.useValue(DkHostAtom("focusedSessionId")), model = SDK.useValue(DkHostAtom("model"));
+/** The toggle for a composer's chat on the router. Without a model on this machine it stays focusable and says why. */
+function DkKeepToggle(props) {
   const [busy, setBusy] = useState(false);
-  if (!s.sessionId || !SDK.host || typeof SDK.host.request !== "function") return null;  // a fresh draft has no chat yet
-  const turn = DkTurnsOf(lv, [s.sessionId, s.storedSessionId].filter(Boolean))[0];
-  const mine = focused === s.sessionId && DkRouterModel(model, marks);
-  if (!turn && !mine) return null;  // a chat that is not on the router
-  const on = s.sessionId in keep ? keep[s.sessionId] : mine ? model === "local" : turn.model === "local";
-  const none = marks.local === "none" && !on;
+  const on = props.on, none = props.none && !on;
+  const press = async () => {
+    if (busy || none) return;
+    setBusy(true);
+    try { await DkSetKeep(props.chat, !on); } finally { setBusy(false); }
+  };
   return h("button", { type: "button", className: "poly-dk-toggle", "aria-pressed": on ? "true" : "false",
-    disabled: busy || none,
+    "aria-disabled": none ? "true" : undefined, disabled: busy,
     title: none ? "The routes hold no model on this machine. Add one in the web dashboard's Models view."
       : on ? "This chat stays on this machine. Press to let Polytropos pick local or cloud again."
         : "Keep this chat on this machine: Polytropos then uses only local models for it.",
-    onClick: async () => { setBusy(true); await DkSetKeep(s.sessionId, !on); setBusy(false); } },
+    onClick: press },
     h("span", { className: "poly-dk-dot " + (on ? "poly-dk-local" : "poly-dk-muted"), "aria-hidden": "true" }),
     "Keep on this machine");
 }
-
-POLY.composer.push({ id: "keep-local", area: "composer.actions", order: 50, render: () => h(DkKeepLocal) });
 
 // --- desktop/src/82-dk-sessions.js
 

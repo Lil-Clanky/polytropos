@@ -168,11 +168,11 @@ Hermes's desktop app gets a Polytropos part of its own, which you turn on under 
 - **Live route.** While a turn runs, its route right above the input: the models passed over, the failed tries and the model that answers, local or cloud. Then one line with the model, the time and the tokens.
 - **Status bar.** The health and today's local share, with a menu that has the checks, the last route and the free quota pools with the least left.
 - **Page.** Now, Overview, Routing log, Models and FreeLLMAPI, with a button that opens the web dashboard's tab where it has more.
-- **Settings and commands.** The router's main switches in Settings, and four commands in the palette.
+- **Settings and commands.** The router's main switches in Settings, Polymetis's too when it is installed, and four commands in the palette.
 - **Notifications.** When FreeLLMAPI goes down, a free quota pool runs low or the memory guard pauses local models.
 - **Chats.** Where each chat ran, in the chat list; the router's models marked local or cloud in the model menu; and a **Keep on this machine** button that keeps a chat on local models.
 
-`hermes polytropos install` also adds a card to Hermes's TUI with the last route, today's split and the lowest free quota pool, which `/polytropos-glance` opens. See [Hermes Desktop](docs/reference.md#hermes-desktop).
+`hermes polytropos install` also adds a card to Hermes's TUI with the last route, today's split and the lowest free quota pool, which `/polytropos-glance` opens and closes. See [Hermes Desktop](docs/reference.md#hermes-desktop).
 <!-- end p2-desktop -->
 
 ## Memory

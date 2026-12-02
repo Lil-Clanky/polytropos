@@ -86,15 +86,21 @@ async function DkRunAction(id, args) {
 }
 
 /** A fix: an action's button (asking first when the action says so), or the command to run by hand. An action this
-    Polytropos does not have, from a package that is not here, shows its command or the dashboard instead. */
+    Polytropos does not have, from a package that is not here, shows its command or the dashboard instead; so does
+    every action while GET /actions (`props.acts`, polled) cannot be read. */
 function DkFix(props) {
-  const fix = props.fix, [state, setState] = useState({ phase: "idle", text: "" });
+  const fix = props.fix, acts = props.acts || {}, [state, setState] = useState({ phase: "idle", text: "" });
   if (!fix) return null;
-  const list = props.actions && Array.isArray(props.actions.actions) ? props.actions.actions : null;
+  const list = acts.data && Array.isArray(acts.data.actions) ? acts.data.actions : null;
   const act = fix.action && list ? list.find((a) => a.id === fix.action) : null;
-  if (!fix.action || (list && !act)) {
-    return fix.command ? h(DkCommand, { command: fix.command }) : fix.action ? h(DkOpenDashboard, { view: "overview", label: "Fix in dashboard" }) : null;
+  const byHand = fix.command ? h(DkCommand, { command: fix.command })
+    : fix.action ? h(DkOpenDashboard, { view: "overview", label: "Fix in dashboard" }) : null;
+  if (!fix.action || (list && !act)) return byHand;
+  if (!list && acts.error) {
+    return h("span", { style: { display: "inline-grid", gap: 4, justifyItems: "end" } },
+      h("span", { role: "alert", style: STYLE.note }, "Could not load the fixes: " + acts.error.text), byHand);
   }
+  if (!list) return h("span", { role: "status", style: STYLE.note }, "Checking...");
   if (act && act.available === false) return h("span", { style: STYLE.note }, act.why || "Cannot run here now");
   const run = async () => {
     setState({ phase: "running", text: "" });
@@ -116,7 +122,7 @@ function DkFix(props) {
   if (state.phase === "running") return h("span", { role: "status", style: STYLE.note }, label + ": running...");
   if (state.phase === "done") return h("span", { role: "status", style: STYLE.note }, label + ": done");
   return h("span", { style: { display: "inline-grid", gap: 4, justifyItems: "end" } },
-    h(SDK.Button, { variant: "outline", size: "sm", disabled: !list,
+    h(SDK.Button, { variant: "outline", size: "sm",
       onClick: () => (act && act.confirm ? setState({ phase: "confirm", text: "" }) : run()) }, label),
     state.phase === "failed" ? h("span", { role: "alert", style: STYLE.note }, state.text) : null);
 }
@@ -124,12 +130,12 @@ function DkFix(props) {
 const DkLevelWord = { fail: "bad", warn: "warn", info: "muted" };
 
 function DkAttention() {
-  const r = DkUseRest("/attention", 15000), acts = DkUseRest("/actions");
+  const r = DkUseRest("/attention", 15000), acts = DkUseRest("/actions", 15000);
   const items = r.data && Array.isArray(r.data.items) ? r.data.items : null;
   return h(Section, { title: "Needs attention" },
     items ? (items.length ? items.map((it) => h(SDK.ListRow, { key: it.id, title: it.title, description: it.detail,
       hint: h(ToneWord, { tone: DkLevelWord[it.level] || "muted" }),
-      action: h(DkFix, { fix: it.fix, actions: acts.data, onDone: r.reload }) }))
+      action: h(DkFix, { fix: it.fix, acts: acts, onDone: r.reload }) }))
       : h("p", { style: STYLE.note }, "Nothing needs attention."))
       : DkState(r));
 }
@@ -197,7 +203,7 @@ function DkModelsView() {
 
 function DkFreeView(props) {
   const fl = (props.status && props.status.freellmapi) || {}, hl = fl.health;
-  const q = DkUseRest("/freellmapi/quota", 30000), acts = DkUseRest("/actions");
+  const q = DkUseRest("/freellmapi/quota", 30000), acts = DkUseRest("/actions", 15000);
   const resets = (p) => { const u = p.reset_at && until(p.reset_at, Date.now()); return !u ? "" : u === "now" ? ", resets now" : ", resets in " + u; };
   const pools = q.data && Array.isArray(q.data.pools) ? q.data.pools.filter((p) => typeof p.remaining_pct === "number")
     .sort((a, b) => a.remaining_pct - b.remaining_pct) : null;
@@ -207,7 +213,7 @@ function DkFreeView(props) {
         onClick: () => live && live.os && live.os.openExternal && live.os.openExternal(hl.links.dashboard) }, "Open FreeLLMAPI") : null },
       hl ? h(SDK.ListRow, { title: hl.title || "Health", description: hl.detail,
         hint: h(ToneWord, { tone: hl.state === "healthy" ? "good" : DkLevelWord[hl.level] || "warn" }),
-        action: hl.fix ? h(DkFix, { fix: hl.fix, actions: acts.data }) : null })
+        action: hl.fix ? h(DkFix, { fix: hl.fix, acts: acts }) : null })
         : props.status ? h(SDK.ListRow, { title: "Health", description: fixRow.line, action: h(ToneWord, { tone: fixRow.tone }) })
           : h("p", { role: "status", style: STYLE.note }, "Checking...")),
     h(Section, { title: "Free quota", side: h(DkOpenDashboard, { view: "quota" }) },
