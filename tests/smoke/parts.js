@@ -109,6 +109,21 @@ function doctorView(NOW) {
       "info  rtk 0.21.0 is behind its pin 0.22.1", "1 problem, 2 warnings"] };
 }
 
+/** A profile right after the pack install: only Polytropos and its router, nothing checked or tested yet. */
+function fresh(NOW) {
+  const list = partsList(NOW);
+  list.updates_checked = null;
+  list.parts = list.parts.map(function (p) {
+    if (p.id === "polytropos") return Object.assign({}, p, { update_available: null, notes: [] });
+    if (p.id === "polytropos-router") return Object.assign({}, p, { notes: [] });
+    return part(p.id, p.name, p.kind, p.scope, p.what, { pinned: p.pinned });
+  });
+  const d = details(NOW);
+  Object.assign(d, { gateway: { stale: null, command: "hermes gateway restart" }, updates: null, pace: null, toggles: {}, hermes: null,
+    canary: { installed: false, commit: null, ollama: null, tested: null, cloud: [], local: [], elsewhere: [], matrix: { fetched: null, cells: 0, failed: null }, checks: d.canary.checks } });
+  return { "GET /parts": list, "GET /parts/details": d };
+}
+
 function job(NOW, id, action, lines, result) {
   return { id: id, action: action, state: "done", started: NOW, ended: NOW, lines: lines, result: result, error: null };
 }
@@ -327,6 +342,21 @@ async function checks(H) {
     }
   }
   H.ok("parts, doctor and companions: loading, failing and an older server");
+
+  // --- right after the pack install: nothing behind, checked, tested or installed beside the plugins
+  const empty = fresh(NOW);
+  let t = H.textOf((await page("/polytropos?view=parts", empty, "parts, fresh")).tree);
+  ["Not checked in the last day.", "Every installed part is at its pin.", "No route has a cloud model on this machine.", "Not tested on this machine yet.",
+    "Ollama is not installed, so the published verdicts do not apply.", "No route has a local Ollama model.", "The matrix has not been downloaded yet."]
+    .forEach(function (s) { assert(t.indexOf(s) >= 0, "a fresh profile: " + s); });
+  assert(t.indexOf("Chats still run") < 0 && t.indexOf("Newer upstream") < 0, "a fresh profile: nothing stale, nothing newer");
+  t = H.textOf((await page("/polytropos", empty, "companions, fresh")).tree);
+  assert(t.indexOf("No companion is installed in this profile.") >= 0, "a fresh profile: no companion");
+  const slot = H.load({ url: "/plugins", routes: routes(empty) }), slotRoot = slot.root();
+  const slotTree = await slotRoot.settle([slot.h(slot.registered.slots["plugins:top"])]);
+  H.clean(slotRoot, slotTree, "plugins:top, fresh");
+  assert(H.textOf(slotTree).indexOf("Polytropos has installed nothing beside the plugins yet.") >= 0, "a fresh profile: the Plugins page card says so");
+  H.ok("parts, companions and plugins:top right after the pack install");
 
   // --- the Companions on the Overview
   p = await page("/polytropos", {}, "companions");
