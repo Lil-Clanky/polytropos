@@ -5381,7 +5381,7 @@ function OnbLevel(props) {
     if (la) args[la.arg] = level;
     apply = entry && entry.available === true
       ? h(ActionButton, { key: level, action: entry, label: "Use level " + level, args: args,
-        onDone: function (result, error) { if (!error && props.onRestart) props.onRestart(); ctx.recheck(); } })
+        onDone: function (result, error) { if (!error && la.restart && props.onRestart) props.onRestart(); ctx.recheck(); } })
       : h(CopyCommand, { key: level, command: String(it.level_command || "").replace("{level}", level), note: "then restart the gateway" });
   }
   return h("div", { className: "poly-onb-level" },

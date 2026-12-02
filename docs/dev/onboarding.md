@@ -80,14 +80,15 @@ Extra fields per step:
 | `desktop` | `skip_label` |
 | `done` | `open` (steps not ready) and `last_turn` (`router.last_trace`) |
 
-`level_action` is `{"id": "ponytail.set_level", "label", "arg", "restart": true}` when this install registers
+`level_action` is `{"id": "ponytail.set_level", "label", "arg", "restart": false}` when this install registers
 `ponytail.set_level` with an argument whose allowed values include the levels; `arg` is that argument's name. Without
-it, `null`, and the view offers `level_command`.
+it, `null`, and the view offers `level_command`. The level applies from the next turn without a restart: ponytail reads
+its config.json on every turn, as docs/dev/ponytail.md says under The action.
 
 The level is the one this profile's gateway reads when it starts. `ponytail_env(home, environ)` gives
 `doctor.ponytail_mode` its environment: `PONYTAIL_DEFAULT_MODE` from `<home>/.env` (the value's first word, without
-quotes or a comment after it), where `hermes config set` and `ponytail.set_level` write it, and `XDG_CONFIG_HOME` and
-`APPDATA` from this process, which find ponytail's config.json. This process's own `PONYTAIL_DEFAULT_MODE` never counts:
+quotes or a comment after it), where `hermes config set` writes it, and `XDG_CONFIG_HOME` and
+`APPDATA` from this process, which find ponytail's config.json, where `ponytail.set_level` writes `defaultMode`. This process's own `PONYTAIL_DEFAULT_MODE` never counts:
 one dashboard serves every profile, and that value came from the profile it started in. A ponytail that is installed but
 turned off (`enabled: false` in the parts list) is `todo` with `hermes plugins enable ponytail`.
 
@@ -100,7 +101,7 @@ turned off (`enabled: false` in the parts list) is `todo` with `hermes plugins e
 | `router` | `model.provider` is `polytropos-router` | `router.make_default` | `hermes polytropos default` |
 | `local` | a route holds a model of a local upstream | `ollama.add_local`, `llamacpp.add_local` | `hermes config edit`, or `ollama serve` when its Ollama is down |
 | `memory` | `memory.provider` is set | `install.memory` (restart) | `hermes polytropos install --only memory` |
-| `savers` | ponytail, rtk and graphify are in place | `ponytail.install` (restart), `ponytail.set_level` (restart), `install.rtk` (restart), `install.graphify` | their `install --only` commands, `hermes plugins enable ponytail`, `hermes plugins enable rtk-rewrite`, `graphify update` |
+| `savers` | ponytail, rtk and graphify are in place | `ponytail.install` (restart), `ponytail.set_level`, `install.rtk` (restart), `install.graphify` | their `install --only` commands, `hermes plugins enable ponytail`, `hermes plugins enable rtk-rewrite`, `graphify update` |
 | `privacy` | none of `OFF_BY_DEFAULT` is on | `freellmapi.privacy_default`; `freellmapi.connect` for `client_profile_key` | |
 | `desktop` | marked done, by the user or by the Desktop half | | |
 | `login` (Windows) | FreeLLMAPI starts at sign-in | `freellmapi.login_start` | the tray icon's switch (`LOGIN_START_HOW`) for the `.exe`; `hermes polytropos doctor` when the start at login could not be read |

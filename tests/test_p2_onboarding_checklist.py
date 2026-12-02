@@ -240,7 +240,7 @@ def test_ponytail_level_action_takes_its_argument_name_from_the_registry(home, m
     monkeypatch.setitem(onboarding.actions.REGISTRY, "ponytail.set_level", entry)
     _, by = steps(home, status())
     assert item(by, "ponytail")["level_action"] == {"id": "ponytail.set_level", "label": "Set ponytail's level", "arg": "level",
-                                                    "restart": True}
+                                                    "restart": False}  # ponytail reads the level every turn
     monkeypatch.setitem(onboarding.actions.REGISTRY, "ponytail.set_level", NS(id="ponytail.set_level", label="x", args={}))
     _, by = steps(home, status())
     assert item(by, "ponytail")["level_action"] is None  # no argument that takes a level: the command instead
