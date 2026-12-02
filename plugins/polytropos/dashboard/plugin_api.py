@@ -389,6 +389,8 @@ def run_doctor():
         started = actions.start("doctor.run", {}, _home())
     except jobs.Busy:
         raise HTTPException(status_code=409, detail="The doctor is already running for this profile")
+    except actions.Unavailable as error:  # p2-parts: while a part is checked again
+        raise HTTPException(status_code=409, detail=str(error))
     except OSError as error:
         raise HTTPException(status_code=500, detail=f"The doctor could not start: {type(error).__name__}")
     return {"running": True, "job": started["job"]}

@@ -6,6 +6,8 @@ parts.py keeps for a while."""
 
 import json
 import os
+import re
+import shlex
 import sys
 import tempfile
 import time
@@ -14,6 +16,7 @@ from urllib.parse import quote
 
 from . import actions, actions_parts, board, doctor, parts, releases
 from ._shared import canary, paths
+from .settings import shown_url
 from .state import load_state
 
 GATEWAY_RESTART = "hermes gateway restart"
@@ -74,17 +77,21 @@ def _router_cfg(home: Path):
 
 
 def hermes_version() -> str | None:
-    """What `hermes --version` prints, from the Hermes that runs this process, as plugin_api reads it."""
+    """The release of the Hermes that runs this process, read as the doctor reads `hermes --version`
+    (cli._hermes_version): a git install past its tag says 0.23.3+5.gabc1234, which is release 0.23.3."""
     try:
         from hermes_cli.version_info import get_version_info
-        return str(get_version_info().derived_version)
+        text = str(get_version_info().derived_version)
     except Exception:
         try:
             import hermes_cli
-            version = str(hermes_cli.__version__)
+            text = str(hermes_cli.__version__)
         except Exception:
             return None
-        return None if version == "0.0.0" else version
+        if text == "0.0.0":  # a source checkout
+            return None
+    found = re.search(r"\d+\.\d+\.\d+", text)
+    return found.group(0) if found else None
 
 
 # --- [30] the gateway
@@ -291,6 +298,14 @@ def _shown(path: str, home: Path) -> str:
         return path
 
 
+def env_command(name: str, value: str, command: str, platform: str = sys.platform) -> str:
+    """`command` with an environment variable set, quoted for the shell it is pasted into: PowerShell on Windows, where
+    single quotes keep $ and & as they are, and a POSIX shell elsewhere."""
+    if platform == "win32":
+        return f"$env:{name}='" + value.replace("'", "''") + f"'; {command}"
+    return f"{name}={shlex.quote(value)} {command}"
+
+
 def programs_view(home: Path, cfg: dict) -> dict:
     record = load_state().profiles.get(str(home)) or {}
     added: dict[str, list[str]] = {}
@@ -318,9 +333,14 @@ def programs_view(home: Path, cfg: dict) -> dict:
     data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
     root = board.freellmapi_url(_router_cfg(home))
     cli_version = (parts._lock().get("freellmapi") or {}).get("cli_version") or "latest"
-    url = f'$env:FREELLMAPI_URL="{root}"; ' if sys.platform == "win32" else f"FREELLMAPI_URL={root} "
-    out["opencode"].update(auth_file=str(data_home / "opencode" / "auth.json"),
-                           setup_command=f"{url}npx -y freellmapi@{cli_version} setup-opencode")
+    setup = f"npx -y freellmapi@{cli_version} setup-opencode"
+    hidden = shown_url(root) != root  # a user, password or query in the address can hold a key: never to the browser
+    out["opencode"].update(
+        auth_file=str(data_home / "opencode" / "auth.json"),
+        setup_command=None if hidden else env_command("FREELLMAPI_URL", root, setup),
+        setup_note=(f"Run {setup} with FREELLMAPI_URL set to the base_url of the router's freellmapi upstream in "
+                    "config.yaml. This page does not show that address, because it holds a user name, password or "
+                    "query.") if hidden else None)
     return out
 
 

@@ -91,7 +91,7 @@ function PartsDoctorView() {
   return h("div", { className: "poly-stack poly-parts-doctor" },
     h(Card, { title: "Doctor" },
       h("p", { className: "poly-muted" }, "Every check of the last run, grouped by part, with its fix: a button where Polytropos runs it here, else a command to copy. The doctor checks the parts, the router settings and this machine. It starts no services."),
-      h("div", { className: "poly-inline", "aria-live": "polite" },
+      h("div", { className: "poly-inline" },  // no live region: the relative time changes on every poll, and notify says when a run ends
         h(PartsDoctorRun, { byId: byId, actions: actions, running: running, onStarted: function () { setFast(true); reload(); } }),
         r ? h("span", null, "Last run " + ago(r.time)) : null,
         ["fail", "warn", "info", "ok"].filter(function (k) { return counts[k]; }).map(function (k) {

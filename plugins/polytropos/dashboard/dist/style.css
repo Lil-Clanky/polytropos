@@ -540,6 +540,7 @@
 .poly-parts-notes li + li { margin-top: 4px; }
 .poly-parts-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 12px; }
 .poly-parts-controls > .poly-action { margin-top: 0; }
+.poly-parts-switched { margin: 8px 0 0; }
 .poly-parts-pack p { margin: 10px 0 0; font-size: 0.88rem; }
 .poly-parts-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 0.86rem; }
 .poly-parts-why { display: block; font-size: 0.8rem; margin-top: 2px; }

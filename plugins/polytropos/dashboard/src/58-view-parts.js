@@ -158,6 +158,7 @@ function PartsUpdates(props) {
       own && own.newer ? h("p", null, h("strong", null, "Polytropos " + own.latest + " is out."),
         " This profile runs " + (own.current || "an unknown version") + ". ", h(PartsOutLink, { href: own.notes_url }, "Release notes"))
         : own && own.latest ? h("p", null, "Polytropos " + (own.current || own.latest) + " is the newest release.") : null,
+      props.hermes ? h("p", null, "Hermes " + props.hermes + " runs this dashboard.") : null,
       h("p", null, "Hermes updates the pack's plugins itself, on ", h(PartsHermesLink, { path: "/plugins" }),
         " or with hermes plugins update, and each plugin's card says how it moves. Polytropos moves the programs and FreeLLMAPI to the versions it pins, here."),
       pack && pack.update_available && (pack.notes || []).length ? h("ul", { className: "poly-parts-notes" },
@@ -250,6 +251,8 @@ function PartsPace(props) {
     }, function (e) { setSave({ busy: false, error: problem(e), done: false }); });
   }
   const w = p.waiting || {};
+  // a minute past its time: a gateway that stopped held them, and /pace now releases only what a running one holds
+  const left = !!w.next_due && w.next_due < Date.now() / 1000 - 60;
   return h("div", { className: "poly-parts-pace" },
     h(Field, { id: "poly-parts-pace-on", label: "Hold WhatsApp replies",
       help: p.pacing_from === ".env" && !("pacing" in draft) ? "HUMAN_PACE_DISABLED in this profile's .env sets this until you save it here." : "Off: replies go out at once. Chats that wait already keep their time." },
@@ -268,8 +271,10 @@ function PartsPace(props) {
     save.error ? h(Problem, { text: save.error }) : null,
     h(KeyValue, { items: [
       ["Disclosure", p.disclosure ? "On: the first reply in a chat says “" + p.disclosure_text + "”" : "Off"],
-      ["Waiting now", w.chats ? plural(w.chats, "chat") + ", " + plural(w.messages, "message") + (w.next_due ? ". The next answer goes out " + PartsIn(w.next_due) : "") : "No chat waits"]] }),
-    h("p", { className: "poly-muted poly-small" }, "The disclosure is set in config.yaml, under plugins.entries.whatsapp-human-pace. Only the gateway holds the waiting chats, so this page cannot send them early: send /pace now in a chat this gateway serves on another platform than WhatsApp."));
+      ["Waiting now", w.chats ? plural(w.chats, "chat") + ", " + plural(w.messages, "message") + (left ? ", held from before the gateway last stopped. Each chat's texts go along with its next message"
+        : w.next_due ? ". The next answer goes out " + PartsIn(w.next_due) : "") : "No chat waits"]] }),
+    h("p", { className: "poly-muted poly-small" }, "The disclosure is set in config.yaml, under plugins.entries.whatsapp-human-pace." + (left ? ""
+      : " Only the gateway holds the waiting chats, so this page cannot send them early: send /pace now in a chat this gateway serves on another platform than WhatsApp.")));
 }
 
 // --- [42] the optional programs
@@ -289,8 +294,10 @@ function PartsProgram(props) {
     props.id === "qmd" && props.installed ? h("p", null, i.models_bytes ? "Its models take " + bytes(i.models_bytes) + " in " + i.models_dir + ", and qmd keeps them loaded while it runs."
       : "It has downloaded no models yet (" + i.models_dir + ").") : null,
     props.id === "opencode" && props.installed ? h("div", null,
-      h("p", null, "OpenCode keeps its own copy of FreeLLMAPI's key, in " + i.auth_file + ". When the key changes, OpenCode stops getting answers until it gets the new one:"),
-      h(CopyCommand, { command: i.setup_command, note: "Polytropos never reads that file." })) : null);
+      h("p", null, "OpenCode keeps its own copy of FreeLLMAPI's key, in " + i.auth_file + ". When the key changes, OpenCode stops getting answers until it gets the new one" + (i.setup_command ? ":" : ".")),
+      // without a command, the router's address holds what the browser never gets, and the note says how instead
+      i.setup_command ? h(CopyCommand, { command: i.setup_command, note: "Polytropos never reads that file." })
+        : h("p", null, i.setup_note, " Polytropos never reads that file.")) : null);
 }
 
 // --- a part
@@ -308,7 +315,9 @@ function PartsExtra(props) {
 
 function PartsCard(props) {
   const p = props.part, st = PartsStateOf(p), common = { byId: props.byId, actions: props.actions, onDone: props.onDone };
+  const [switched, setSwitched] = useState(null);  // what the last switch said: it stays when the button swaps
   const plugin = props.details && (props.details.toggles || {})[p.id];
+  const turn = p.enabled === false ? "parts.enable" : "parts.disable";
   const links = (PartsViewLinks[p.id] || []).filter(function (l) { return POLY.views.some(function (v) { return v.id === l[0] && !v.hidden; }); });
   const where = p.where, notes = p.notes || [];
   const place = !where ? null : PartsHermesPages[where] ? h(PartsHermesLink, { path: where }) : /^https?:\/\//i.test(where)
@@ -321,10 +330,13 @@ function PartsCard(props) {
     notes.length ? h("ul", { className: "poly-parts-notes" }, notes.map(function (n, i) { return h("li", { key: i }, n); })) : null,
     h(PartsExtra, Object.assign({ part: p, details: props.details, loading: props.loading }, common)),
     h("div", { className: "poly-parts-controls" },
-      plugin && p.installed ? h(PartsAction, Object.assign({ id: p.enabled === false ? "parts.enable" : "parts.disable",
-        label: (p.enabled === false ? "Turn on " : "Turn off ") + p.name, args: { part: p.id } }, common)) : null,
+      // keyed by its action: the other button is a new one, without the Done and the log of this one
+      plugin && p.installed ? h(PartsAction, Object.assign({}, common, { key: turn, id: turn, args: { part: p.id },
+        label: (p.enabled === false ? "Turn on " : "Turn off ") + p.name,
+        onDone: function (result) { setSwitched((result && result.message) || null); props.onDone(); } })) : null,
       (p.actions || []).map(function (id) { return h(PartsAction, Object.assign({ key: id, id: id }, common)); }),
-      links.map(function (l) { return h(ViewLink, { key: l[0], view: l[0] }, l[1], " ", h(Icon, { name: "arrow" })); })));
+      links.map(function (l) { return h(ViewLink, { key: l[0], view: l[0] }, l[1], " ", h(Icon, { name: "arrow" })); })),
+    switched ? h("p", { className: "poly-muted poly-small poly-parts-switched", role: "status" }, switched) : null);
 }
 
 function PartsView() {
@@ -346,7 +358,7 @@ function PartsView() {
   const common = { byId: byId, actions: actions, onDone: reload };
   return h("div", { className: "poly-stack poly-parts" },
     h(PartsGateway, { gateway: d && d.gateway, onDone: reload }),
-    h(PartsUpdates, Object.assign({ parts: parts, updates: d && d.updates, checked: list.data.updates_checked }, common)),
+    h(PartsUpdates, Object.assign({ parts: parts, updates: d && d.updates, hermes: d && d.hermes, checked: list.data.updates_checked }, common)),
     more.missing ? h("p", { className: "poly-muted" }, PartsOldServer)
       : !d && more.error ? h(ErrorState, { error: more.error, title: "Could not read more about the parts", onRetry: more.reload }) : null,
     groups.map(function (g) {

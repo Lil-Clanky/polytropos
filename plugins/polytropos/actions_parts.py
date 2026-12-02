@@ -59,15 +59,17 @@ def _switch(on: bool):
         _forget_hermes_cache()
         restart = bool(result.get("restart_required"))
         if result.get("unchanged"):
-            job.say(f"{name} was {'on' if on else 'off'} already.")
+            message = f"{name} was {'on' if on else 'off'} already."
         elif on:
-            job.say(f"{name} is on. " + (f"Restart the gateway to load it in the chats: {parts_details.GATEWAY_RESTART}"
-                                         if restart else "The running gateway loaded it."))
+            message = f"{name} is on. " + (f"Restart the gateway to load it in the chats: {parts_details.GATEWAY_RESTART}"
+                                           if restart else "The running gateway loaded it.")
         else:
-            job.say(f"{name} is off in this profile. A running gateway keeps it until it restarts: "
-                    f"{parts_details.GATEWAY_RESTART}")
+            message = (f"{name} is off in this profile. A running gateway keeps it until it restarts: "
+                       f"{parts_details.GATEWAY_RESTART}")
+        job.say(message)
         return {"part": part, "plugin": name, "on": on, "unchanged": bool(result.get("unchanged")),
-                "restart_required": restart, "gateway_reloaded": bool(result.get("gateway_reloaded"))}
+                "restart_required": restart, "gateway_reloaded": bool(result.get("gateway_reloaded")),
+                "message": message}
     return run
 
 
@@ -104,7 +106,9 @@ class _PartIds:
 @actions.action("doctor.part", "Check again", "polytropos", args={"part": _PartIds()}, available=_rerun_why)
 def _rerun(args: dict, job: jobs.Job) -> dict:
     """[50] Run the checks that report on one part, and put their results in place of theirs in the last run. Its
-    time stays the full run's; "rechecked" says when each part ran again."""
+    time stays the full run's; "rechecked" says when each part ran again. The checks run in the dashboard's process,
+    so one that reads an environment variable reads the dashboard's: ponytail's PONYTAIL_DEFAULT_MODE, which the full
+    run reads from the served profile's environment."""
     part, home = args.get("part"), job.home
     last = board.last_doctor(home)
     if part is None:
@@ -123,7 +127,10 @@ def _rerun(args: dict, job: jobs.Job) -> dict:
     for r in fresh:
         job.say(f"{r['status']:<5} {r['label']}" + (f": {r['detail']}" if r["detail"] else ""))
     # Read again just before the write: a full run that ended meanwhile is the one to add to. One check of a part
-    # runs at a time per profile (jobs.Busy), and this action waits while the full run runs.
+    # runs at a time per profile (jobs.Busy), it does not start while doctor.run runs (_rerun_why), and doctor.run
+    # does not start while it runs (actions.py, the p2-parts block).
+    # shortcut: a run from a terminal that saves between this read and the write is lost, a window of milliseconds;
+    # a lock around board.save_doctor would close it.
     current = board.last_doctor(home) or last
     order = {doctor.check_name(c): i for i, c in enumerate(doctor.CHECKS)}
     kept = [r for r in current["results"] if isinstance(r, dict) and str(r.get("id") or "").split(".")[0] not in names]

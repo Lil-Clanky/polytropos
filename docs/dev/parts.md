@@ -7,6 +7,7 @@ The dashboard's Parts and Doctor views, the Companions card on the Overview and 
 | `plugins/polytropos/parts_details.py` | The data of `GET /parts/details` and `GET /parts/doctor`, and whatsapp-human-pace's settings |
 | `plugins/polytropos/actions_parts.py` | The actions `parts.enable`, `parts.disable`, `doctor.part` and `canary.refresh`, and `TOGGLES` |
 | `plugins/polytropos/doctor.py` | In `stale_router`, the block marked `p2-parts`: a gateway that started after the last old trace line runs the new router |
+| `plugins/polytropos/actions.py` | The block marked `p2-parts`: `doctor.run` is not available while `doctor.part` runs for the profile |
 | `plugins/polytropos/dashboard/plugin_api.py` | The routes, in the block marked `p2-parts` at the end |
 | `plugins/polytropos/dashboard/src/58-view-parts.*` | The Parts view and the Companions card on the Overview |
 | `plugins/polytropos/dashboard/src/59-view-parts-doctor.*` | The Doctor view |
@@ -43,7 +44,8 @@ What the Parts view shows beyond `GET /parts`. It reads files only; the program 
                       "models_bytes": 2300000000},
               "context7": {"note": "...", "added": ["config.yaml: mcp_servers.context7"], "mcp_entry": true, "key": false},
               "opencode": {"note": "...", "added": [], "auth_file": "/home/x/.local/share/opencode/auth.json",
-                           "setup_command": "FREELLMAPI_URL=http://127.0.0.1:3001 npx -y freellmapi@0.9.0 setup-opencode"}},
+                           "setup_command": "FREELLMAPI_URL=http://127.0.0.1:3001 npx -y freellmapi@0.9.0 setup-opencode",
+                           "setup_note": null}},
  "toggles": {"ponytail": "ponytail", "rtk": "rtk-rewrite"},
  "hermes": "0.23.3", "time": 1764680000.0}
 ```
@@ -53,6 +55,8 @@ What the Parts view shows beyond `GET /parts`. It reads files only; the program 
 - `canary.cloud` holds stack-canary's own runs on this machine (`verdict` `pass`, `fail` or `null` when not tested), `local` the published matrix at the installed Ollama version, check by check, with up to three Ollama versions where a failing model passes. `elsewhere` lists models tested earlier that no route has now. Times are Unix times or `null`.
 - `pace` is `null` without the plugin in this profile. `*_from` says where a value comes from: `settings` (`settings.json`, which `/pace` and `PUT /parts/pace` write), `.env` or `default`. `waiting` counts the held chats and messages; their texts never leave the server.
 - `programs` says, per optional program, what install added to the profile and what the program needs. `context7.key` is whether its MCP entry sets an API key (`null` without an entry), never the key. Polytropos never reads OpenCode's `auth_file`.
+- `opencode.setup_command` sets `FREELLMAPI_URL` to the router's FreeLLMAPI address, quoted for PowerShell on Windows and for a POSIX shell elsewhere (`parts_details.env_command`). When that address has a user, a password, a query or a fragment, which can hold a key, `setup_command` is `null` and `setup_note` says how to run it: the address never reaches the browser.
+- `hermes` is the release of the Hermes that runs the dashboard, `x.y.z` as the doctor reads `hermes --version` (a git install past its tag, `0.23.3+5.gabc1234`, is `0.23.3`), or `null`.
 - `toggles` maps a part to the Hermes plugin that switches it, for the plugins this profile has. rtk counts as installed with its program alone, so its plugin `rtk-rewrite` may be missing; then it has no switch.
 - A section that fails is `{"error": "Polytropos could not read this: <error type>"}`, and the others still answer.
 
@@ -89,15 +93,17 @@ A `fix` is `null`, `{"action": "<id>", "label": "..."}` or `{"command": "..."}`,
 | `doctor.part` | Check again | `part`: an id of `parts.PARTS` | no | the doctor runs for this profile, or it never ran |
 | `canary.refresh` | Download the newest verdicts | none | no | never |
 
-- `parts.enable` and `parts.disable` call Hermes's own dashboard switch for the profile of the request, as Hermes's Plugins page does, and drop the page's cache. Polytropos itself, its router, Holographic and context7 have no switch here: Hermes switches them where it manages them. The result is `{"part", "plugin", "on", "unchanged", "restart_required", "gateway_reloaded"}`. A running gateway keeps a plugin it loaded until it restarts.
-- `doctor.part` runs, in this process, the checks that report on the part: those whose results in the last run name it, and those that name it by default. It puts their results in place of theirs in `doctor-last.json`, read again just before the write, keeps the run's time and sets `rechecked`. Its result is a report of the fresh results.
+- `parts.enable` and `parts.disable` call Hermes's own dashboard switch for the profile of the request, as Hermes's Plugins page does, and drop the page's cache. Polytropos itself, its router, Holographic and context7 have no switch here: Hermes switches them where it manages them. The result is `{"part", "plugin", "on", "unchanged", "restart_required", "gateway_reloaded", "message"}`; `message` is the job's last line, which the card keeps under its switch. A running gateway keeps a plugin it loaded until it restarts.
+- `doctor.part` runs, in the dashboard's process, the checks that report on the part: those whose results in the last run name it, and those that name it by default. It puts their results in place of theirs in `doctor-last.json`, read again just before the write, keeps the run's time and sets `rechecked`. Its result is a report of the fresh results. A check that reads an environment variable reads the dashboard's, not the served profile's as the full run does: ponytail's `PONYTAIL_DEFAULT_MODE`.
+- `doctor.run` is not available while `doctor.part` runs for the profile ("A part is being checked again for this profile. Run the doctor when it ends"), and `POST /doctor` answers 409 with that sentence, so a full run that saves is never overwritten by the merge.
 - `canary.refresh` downloads stack-canary's published matrix now, also within the hour after a failed download, and answers `{"cells", "fetched"}`.
 
 ## Rules
 
 - `doctor.stale_router` no longer reports older router code when `gateway.pid` is newer than the newest trace line: a gateway that started after that line loaded the files as they are.
 - `actions.py` imports every `actions_*.py` at its end, and `parts.py` imports `actions`, so `actions_parts.py` can load while `parts.py` is half loaded. It reads `parts.PARTS` only when it checks an argument, and `TOGGLES` lives in `actions_parts.py`, not in `parts_details.py`. A test imports each of these modules first in a process of its own.
-- "Answer the waiting chats now" is not in the dashboard: only the gateway process holds the chats and their adapters. The pace card says to send `/pace now` from a chat the gateway serves on another platform than WhatsApp.
+- "Answer the waiting chats now" is not in the dashboard: only the gateway process holds the chats and their adapters. The pace card says to send `/pace now` from a chat the gateway serves on another platform than WhatsApp. When `waiting.next_due` is more than a minute past, a gateway that stopped held those texts: the plugin sends each chat's texts along with its next message, `/pace now` does not release them, and the card says so instead.
+- A plugin's switch on its card is keyed by its action id, so after the swap the other action is a new button without the first one's Done and log.
 
 ## The page
 

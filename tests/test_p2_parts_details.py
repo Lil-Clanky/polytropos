@@ -4,6 +4,7 @@ settings, the plugin switch, a part's checks run again, stack-canary's verdicts 
 import importlib.util
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -125,9 +126,10 @@ def test_a_plugin_switches_through_hermess_own_switch(home, hermes_switch):
         on.run({}, Lines(home))
     (home / "plugins" / "rtk-rewrite").mkdir()
     job = Lines(home)
+    said = "rtk-rewrite is off in this profile. A running gateway keeps it until it restarts: hermes gateway restart"
     assert off.run({"part": "rtk"}, job) == {"part": "rtk", "plugin": "rtk-rewrite", "on": False, "unchanged": False,
-                                             "restart_required": True, "gateway_reloaded": False}
-    assert hermes_switch.calls == [("rtk-rewrite", False)] and "keeps it until it restarts" in job[-1]
+                                             "restart_required": True, "gateway_reloaded": False, "message": said}
+    assert hermes_switch.calls == [("rtk-rewrite", False)] and job[-1] == said  # the card keeps it after the swap
     hermes_switch.answers["polymetis"] = {"ok": True, "unchanged": False, "gateway_reloaded": True,
                                           "restart_required": False}
     plugin(home, "polymetis")
@@ -197,6 +199,40 @@ def test_checking_a_part_again_puts_its_results_in_place_and_keeps_the_runs_time
     gate.set()
     wait(home, started)
     assert parts_details.doctor_report(home, None) is None
+
+
+def test_a_part_checked_again_reads_hermess_version_as_the_full_run_does(home, monkeypatch):
+    """A git install past its tag says 0.23.3+5.gabc1234, and the full run reads release 0.23.3 from hermes --version:
+    the check of a part again must not turn its OK into a warning about an untested Hermes."""
+    module = type(sys)("hermes_cli.version_info")
+    module.get_version_info = lambda: SimpleNamespace(derived_version="0.23.3+5.gabc1234")
+    monkeypatch.setitem(sys.modules, "hermes_cli", type(sys)("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.version_info", module)
+    assert parts_details.hermes_version() == "0.23.3"
+    module.get_version_info = lambda: SimpleNamespace(derived_version="0.23.3+?")  # a dirty checkout
+    assert parts_details.hermes_version() == "0.23.3"
+    monkeypatch.setattr(doctor, "CHECKS", (doctor.check_hermes,))
+    board.save_doctor(home, [{"id": "hermes", "part": "polytropos", "status": "ok", "label": "Hermes v0.23.3 (tested)",
+                              "detail": "", "fix": ""}], now=1000.0)
+    got = actions.REGISTRY["doctor.part"].run({"part": "polytropos"}, Lines(home))
+    assert [r["label"].split(" ")[:2] for r in got["results"]] == [["Hermes", "v0.23.3"]]
+    assert board.last_doctor(home)["results"][0]["label"] == got["results"][0]["label"]
+
+
+def test_a_full_run_waits_while_a_part_is_checked_again(api):
+    """doctor.part merges into the last run, so a full run that saved meanwhile would be lost."""
+    why = "A part is being checked again for this profile. Run the doctor when it ends"
+    gate = threading.Event()
+    started = api.module.jobs.start(api.home, "doctor.part", lambda job: gate.wait(10) and None)
+    try:
+        assert api.module.actions.why_not(api.module.actions.REGISTRY["doctor.run"], api.home) == why
+        for route, body in (("doctor", None), ("actions/doctor.run", {"args": {}})):
+            got = api.client.post("/api/plugins/polytropos/" + route, json=body)
+            assert got.status_code == 409 and got.json() == {"detail": why}, route
+    finally:
+        gate.set()
+        wait(api.home, started, module=api.module.jobs)
+    assert api.module.actions.why_not(api.module.actions.REGISTRY["doctor.run"], api.home) is None
 
 
 # --- the gateway [30]
@@ -292,6 +328,34 @@ def test_the_optional_programs_say_what_they_changed_and_never_show_a_key(home, 
     assert "ctx7sk-secret" not in json.dumps(view)
     bare = parts_details.programs_view(home, {"mcp_servers": {"context7": {"command": "context7-mcp"}}})
     assert bare["context7"]["key"] is False and parts_details.programs_view(home, {})["context7"]["key"] is None
+
+
+def test_opencodes_setup_command_never_carries_what_the_routers_address_hides(home, monkeypatch):
+    """A user, password or query in the router's FreeLLMAPI address can hold a key, which the browser never gets."""
+    def router(base_url):
+        cfg = SimpleNamespace(upstreams={"freellmapi": SimpleNamespace(base_url=base_url)}, routes={})
+        monkeypatch.setattr(parts_details, "_router_cfg", lambda home: cfg)
+    for base_url in ("https://user:TOKEN1@freellm.lan/v1", "https://freellm.lan/v1?key=TOKEN2&x=1",
+                     "https://freellm.lan/v1#TOKEN3"):
+        router(base_url)
+        opencode = parts_details.programs_view(home, {})["opencode"]
+        assert opencode["setup_command"] is None and "setup-opencode with FREELLMAPI_URL" in opencode["setup_note"]
+        assert "TOKEN" not in json.dumps(parts_details.view(home)), base_url
+    router("http://127.0.0.1:3001/v1")
+    opencode = parts_details.programs_view(home, {})["opencode"]
+    assert opencode["setup_note"] is None and opencode["setup_command"].endswith(" npx -y freellmapi@" +
+                                                                                parts._lock()["freellmapi"]["cli_version"] +
+                                                                                " setup-opencode")
+
+
+def test_a_command_with_an_environment_variable_quotes_it_for_its_shell():
+    url, setup = "http://127.0.0.1:3001/free&llm's $(id)", "npx -y freellmapi@0.8.5 setup-opencode"
+    posix = parts_details.env_command("FREELLMAPI_URL", url, setup, "linux")
+    assert shlex.split(posix) == ["FREELLMAPI_URL=" + url, "npx", "-y", "freellmapi@0.8.5", "setup-opencode"]
+    assert parts_details.env_command("FREELLMAPI_URL", "http://127.0.0.1:3001", setup, "darwin") == (
+        "FREELLMAPI_URL=http://127.0.0.1:3001 " + setup)  # nothing to quote
+    assert parts_details.env_command("FREELLMAPI_URL", url, setup, "win32") == (
+        "$env:FREELLMAPI_URL='http://127.0.0.1:3001/free&llm''s $(id)'; " + setup)  # PowerShell: '' is one '
 
 
 def test_whats_new_links_each_release_to_its_notes(home, monkeypatch):

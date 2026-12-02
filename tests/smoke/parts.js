@@ -139,7 +139,8 @@ function fixtures(o, NOW) {
     "POST /actions/parts.disable": { job: "jp1" },
     "GET /jobs/jp1": job(NOW, "jp1", "parts.disable", ["Switching ponytail off in this profile",
       "ponytail is off in this profile. A running gateway keeps it until it restarts: hermes gateway restart"],
-      { part: "ponytail", plugin: "ponytail", on: false, unchanged: false, restart_required: true, gateway_reloaded: false }),
+      { part: "ponytail", plugin: "ponytail", on: false, unchanged: false, restart_required: true, gateway_reloaded: false,
+        message: "ponytail is off in this profile. A running gateway keeps it until it restarts: hermes gateway restart" }),
     "POST /actions/doctor.part": { job: "jd2" },
     "GET /jobs/jd2": job(NOW, "jd2", "doctor.part", ["Checking again: programs", "info  rtk 0.21.0 is behind its pin 0.22.1"], { time: NOW, counts: { info: 1 }, results: [] }),
     "POST /actions/doctor.run": { job: "jd1" },
@@ -162,7 +163,7 @@ const ACTIONS = [
 ];
 
 async function checks(H) {
-  const assert = H.assert, API = H.API;
+  const assert = H.assert, API = H.API, NOW = H.NOW;
   const withMine = { actions: H.fixtures()["GET /actions"].actions.concat(ACTIONS) };
   const routes = function (more) { return Object.assign({ "GET /actions": withMine }, more); };
   const named = function (name) { return function (n) { return H.hasClass("poly-parts-name")(n) && H.textOf(n) === name; }; };
@@ -183,7 +184,15 @@ async function checks(H) {
   }
 
   // --- the Parts view: every part by kind, its state, versions, scope and place, what is new, the verdicts, the programs
-  let p = await page("/polytropos?view=parts&profile=work", {}, "parts");
+  let off = false;  // ponytail, once its switch turned it off: /parts says so from then on
+  const switching = {
+    "POST /actions/parts.disable": function () { off = true; return { job: "jp1" }; },
+    "GET /parts": function () {
+      const list = partsList(NOW);
+      list.parts.forEach(function (x) { if (x.id === "ponytail" && off) x.enabled = false; });
+      return list;
+    } };
+  let p = await page("/polytropos?view=parts&profile=work", switching, "parts");
   let tree = p.tree, text = H.textOf(tree);
   assert.deepStrictEqual(H.findAll(tree, function (n) { return n.tag === "section" && /^(Plugins|Services|Models|Programs|MCP servers|Other parts)$/.test(n.props["aria-label"]); })
     .map(function (n) { return n.props["aria-label"]; }), ["Plugins", "Services", "Models", "Programs", "MCP servers"], "the parts by kind");
@@ -199,6 +208,7 @@ async function checks(H) {
   assert(text.indexOf("Chats still run router 0.3.9, and 0.4.0 is installed") >= 0, "the gateway with older router code");
   H.findOne(tree, function (n) { return n.props["aria-label"] === "Copy the command hermes gateway restart"; }, "the restart command, without Hermes's API");
   assert(text.indexOf("Polytropos v0.4.1 is out. This profile runs 0.4.0.") >= 0 && text.indexOf("Not checked: qmd: URLError.") >= 0, "what is new");
+  assert(H.textOf(H.findOne(tree, H.hasClass("poly-parts-pack"), "the pack's lines")).indexOf("Hermes 0.23.3 runs this dashboard.") >= 0, "Hermes's version beside the pack's");
   assert.strictEqual(link(tree, "Release notes").props.href, "https://github.com/Lil-Clanky/polytropos/releases/tag/v0.4.1");
   const behind = section(tree, "Behind their pin");
   assert.deepStrictEqual(H.findAll(behind, function (n) { return n.tag === "li"; }).map(function (n) { return H.findOne(n, function (x) { return x.tag === "strong"; }, "name").children[0]; }),
@@ -233,6 +243,13 @@ async function checks(H) {
   const sent = p.env.calls.filter(function (c) { return c.method === "POST"; });
   assert.deepStrictEqual(sent.map(function (c) { return [c.url, c.body]; }), [[API + "/actions/parts.disable", { args: { part: "ponytail" } }]], "the switch names its part");
   assert(H.textOf(tree).indexOf("Turn off ponytail: done") >= 0, "and says it is done");
+  // the switch is now the other action: a new button, without the check mark, Done or log of the one that ran
+  const pony = cardOf(tree, "poly-parts-card", "ponytail");
+  H.findOne(pony, H.button("Turn on ponytail"), "the switch, swapped");
+  assert(H.textOf(pony).indexOf("Done") < 0 && !H.findAll(pony, H.hasClass("poly-check")).length && !H.findAll(pony, H.hasClass("poly-job-log")).length,
+    "the other action shows nothing of the one that ran");
+  assert(H.textOf(H.findOne(pony, H.hasClass("poly-parts-switched"), "what the switch said")) === "ponytail is off in this profile. A running gateway keeps it until it restarts: hermes gateway restart"
+    && H.textOf(H.findOne(pony, H.hasClass("poly-badge"), "the state")) === "Off", "the card keeps what the switch said, and its state is Off");
 
   // the pace settings: a range the plugin cannot take does not save; a save sends what changed, the range together
   input(tree, "poly-parts-pace-min").props.onChange({ target: { value: "60" } });
@@ -252,6 +269,20 @@ async function checks(H) {
   assert.deepStrictEqual(puts.map(function (c) { return [c.url, c.body]; }), [[API + "/parts/pace", { humanize: false, min_seconds: 60, max_seconds: 180 }]]);
   assert(H.textOf(tree).indexOf("Saved") >= 0 && H.textOf(tree).indexOf("whatsapp-human-pace saved") >= 0, "the card says saved");
   H.ok("parts: a plugin switched off after its question, pace settings checked and saved");
+
+  // chats that a gateway held before it stopped, and OpenCode's command left out when the router's address hides a key
+  const held = details(NOW);
+  held.pace.waiting = { chats: 2, messages: 3, next_due: NOW - 3600 };
+  held.programs.opencode = Object.assign({}, held.programs.opencode, { setup_command: null,
+    setup_note: "Run npx -y freellmapi@0.9.0 setup-opencode with FREELLMAPI_URL set to the base_url of the router's freellmapi upstream in config.yaml. This page does not show that address, because it holds a user name, password or query." });
+  const v = await page("/polytropos?view=parts", { "GET /parts/details": held }, "parts, held over");
+  const paced = H.textOf(cardOf(v.tree, "poly-parts-card", "whatsapp-human-pace"));
+  assert(paced.indexOf("2 chats, 3 messages, held from before the gateway last stopped. Each chat's texts go along with its next message") >= 0
+    && paced.indexOf("goes out") < 0 && paced.indexOf("/pace now") < 0, "texts a stopped gateway held go along with each chat's next message, not now");
+  const opencode = cardOf(v.tree, "poly-parts-card", "OpenCode");
+  assert(H.textOf(opencode).indexOf("This page does not show that address, because it holds a user name, password or query. Polytropos never reads that file.") >= 0
+    && !H.findAll(opencode, function (n) { return /^Copy the command/.test(n.props["aria-label"] || ""); }).length, "no command to copy without its address");
+  H.ok("parts: chats held before the gateway stopped, and a setup command whose address stays on the server");
 
   // the gateway restarted through Hermes's own API and question, and what it says when the restart fails
   for (const end of [{ code: 0, says: "Restarted" }, { code: 1, says: "The restart ended with exit code 1: Gateway failed to start" }]) {
@@ -304,7 +335,6 @@ async function checks(H) {
   H.ok("doctor: grouped by part, worst first, fixes as buttons or commands, a part checked again, the run and its output");
 
   // a run that stopped early shows why, open; a run going shows its output so far; no run, and a run without results
-  const NOW = H.NOW;
   const states = [
     [{ running: false, exit_code: 2, job: "jd3", error: "The doctor stopped before it saved results (exit code 2)", report: report(NOW),
       lines: ["Traceback (most recent call last):", "ModuleNotFoundError: No module named 'yaml'"] },
@@ -349,7 +379,7 @@ async function checks(H) {
   ["Not checked in the last day.", "Every installed part is at its pin.", "No route has a cloud model on this machine.", "Not tested on this machine yet.",
     "Ollama is not installed, so the published verdicts do not apply.", "No route has a local Ollama model.", "The matrix has not been downloaded yet."]
     .forEach(function (s) { assert(t.indexOf(s) >= 0, "a fresh profile: " + s); });
-  assert(t.indexOf("Chats still run") < 0 && t.indexOf("Newer upstream") < 0, "a fresh profile: nothing stale, nothing newer");
+  assert(t.indexOf("Chats still run") < 0 && t.indexOf("Newer upstream") < 0 && t.indexOf("runs this dashboard") < 0, "a fresh profile: nothing stale, nothing newer, no Hermes version it cannot read");
   t = H.textOf((await page("/polytropos", empty, "companions, fresh")).tree);
   assert(t.indexOf("No companion is installed in this profile.") >= 0, "a fresh profile: no companion");
   const slot = H.load({ url: "/plugins", routes: routes(empty) }), slotRoot = slot.root();
