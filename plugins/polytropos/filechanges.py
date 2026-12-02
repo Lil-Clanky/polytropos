@@ -292,8 +292,8 @@ def fill(path: Path, values: dict) -> bool:
 
 def add_section(state: State, profile: str, path: Path, start: str, end: str, body: str) -> bool:
     """Append `body`, which runs from the `start` mark through the `end` mark and a line end, to a text file after a
-    blank line, in the file's own line ends, and record it for the profile's uninstall. False, with nothing written, when the file already holds
-    `start`. ValueError for a file that is no UTF-8 text, OSError from the file."""
+    blank line, in the file's own line ends, and record it for the profile's uninstall. False, with nothing written,
+    when the file already holds `start`. ValueError for a file that is no UTF-8 text, OSError from the file."""
     if not (body.startswith(start) and body.rstrip("\r\n").endswith(end)):
         raise ValueError("a section runs from its start mark through its end mark")
     path = Path(path).absolute()

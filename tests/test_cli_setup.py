@@ -150,11 +150,13 @@ def test_the_make_default_action_stands_for_hermes_polytropos_default(tmp_home, 
     assert actions.why_not(a, home) == "The router is the default model already"
 
 
-def test_setup_without_the_key_names_freellmapis_dashboard(tmp_home, monkeypatch, capsys):
+@pytest.mark.parametrize("platform, tray", [("linux", ""), ("win32", ", or click the tray icon of its desktop app")])
+def test_setup_without_the_key_names_freellmapis_dashboard(tmp_home, monkeypatch, capsys, platform, tray):
+    monkeypatch.setattr(cli.sys, "platform", platform)
     home_with(tmp_home)
     monkeypatch.delenv("FREELLMAPI_API_KEY", raising=False)
     assert cli.handle(parse("setup"), cli.Effects(run=FakeRun(), ask=no_questions)) == 1
-    assert f"FreeLLMAPI's dashboard at http://127.0.0.1:{PORT}, copy" in capsys.readouterr().out  # [133]
+    assert f"FreeLLMAPI's dashboard at http://127.0.0.1:{PORT}{tray}, copy" in capsys.readouterr().out  # [133]
 
 
 def test_status_points_to_the_tab_but_not_with_yes(tmp_home, monkeypatch, capsys):
