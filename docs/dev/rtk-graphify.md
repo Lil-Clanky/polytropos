@@ -179,7 +179,10 @@ blank line stays, at the end the gap goes too, so an untouched file comes back a
 never written empty. A section that lost its end mark is left alone and the user is told. `graphify.hint.off` undoes
 its record, or takes out a section that has none. `filechanges.fill(path, values)` sets the keys a file lacks, without
 a record. graphify's hooks are graphify's own: its uninstall keeps the user's hook lines and removes the merge driver it
-registered.
+registered. `graphify.hook.on` records `{"ran": ["graphify", "hook", "install"], "added": <the repository's top>}` in
+the profile's `integrations` when the hook was not on before, and `graphify.hook.off` drops it. `hermes polytropos
+uninstall` undoes that record with `graphify hook uninstall` in the repository, before it removes graphify; without
+graphify it names the repository, and it never deletes the folder.
 
 The view turns rtk's Hermes plugin on and off with the Parts actions `parts.enable` and `parts.disable`
 (`{"part": "rtk"}`, actions_parts.py). They run Hermes's own switch on the server, for the request's profile. The view

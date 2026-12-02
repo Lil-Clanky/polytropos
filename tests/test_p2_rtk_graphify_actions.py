@@ -310,6 +310,26 @@ def test_build_and_hooks_run_graphify_without_keys(home, project, monkeypatch):
         actions.REGISTRY["graphify.hook.off"].run({"project": project.id}, job)
 
 
+def test_keep_fresh_on_commit_is_recorded_for_uninstall(home, project, monkeypatch):
+    FakeChild.seen, FakeChild.code = [], 0
+    monkeypatch.setattr(rg.subprocess, "Popen", FakeChild)
+    job = SimpleNamespace(home=home, say=lambda line: None)
+    hook = project.root / ".git" / "hooks" / "post-commit"
+    monkeypatch.setattr(graphify_panel, "_git", lambda root: {"top": project.root, "head": None, "hook": hook})
+
+    def integrations():
+        return st.load_state().profiles.get(str(home), {}).get("integrations", [])
+    actions.REGISTRY["graphify.hook.on"].run({"project": project.id}, job)
+    actions.REGISTRY["graphify.hook.on"].run({"project": project.id}, job)
+    assert integrations() == [{"ran": ["graphify", "hook", "install"], "added": str(project.root)}]  # once
+    actions.REGISTRY["graphify.hook.off"].run({"project": project.id}, job)
+    assert integrations() == []
+    hook.parent.mkdir(parents=True)
+    hook.write_text(graphify_panel.HOOK_MARK + "\n", encoding="utf-8")  # on before: the user's, uninstall leaves it
+    actions.REGISTRY["graphify.hook.on"].run({"project": project.id}, job)
+    assert integrations() == []
+
+
 def test_the_query_log_switch(home):
     run("graphify.log.on")
     assert graphify_panel.log_on(home) and graphify_panel.log_path(home).parent.is_dir()

@@ -744,6 +744,32 @@ def test_uninstall_runs_rtks_own_undo_and_leaves_what_lies_outside_the_profile(t
     assert load_state().profiles[str(home)] == {"integrations": [qmd]}
 
 
+def test_uninstall_takes_graphifys_hooks_out_of_the_repository(tmp_home, monkeypatch, capsys):
+    home = tmp_home / ".hermes"
+    repo = tmp_home / "src" / "alpha"
+    repo.mkdir(parents=True)
+    item = {"ran": ["graphify", "hook", "install"], "added": str(repo)}
+    which = shutil.which
+    graphify = {"path": "/fake/graphify"}
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: graphify["path"] if name == "graphify" else which(name, *a, **k))
+    for code, path, result, said in ((1, "/fake/graphify", 1, f"Run this in {repo} yourself: graphify hook uninstall"),
+                                     (0, "/fake/graphify", 0, None),
+                                     (0, None, 0, f"graphify's git hooks stay in {repo}")):
+        state = State()
+        state.profiles[str(home)] = {"integrations": [item]}
+        save_state(state)
+        graphify["path"], seen = path, []
+
+        def run(argv, **kw):
+            seen.append((list(argv), kw.get("cwd")))
+            return SimpleNamespace(returncode=code if argv[:1] == ["graphify"] else 0, stdout="", stderr="")
+        assert cli.handle(parse("uninstall"), cli.Effects(run=run, ask=no_questions)) == result
+        assert repo.is_dir()  # a repository is never deleted
+        assert ((["graphify", "hook", "uninstall"], repo) in seen) == (path is not None)
+        assert (load_state().profiles.get(str(home)) == {"integrations": [item]}) == bool(result)  # kept to try again
+        assert said is None or said in capsys.readouterr().out
+
+
 def test_rtk_and_graphify_work_on_this_profile(tmp_home, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-provider-test-key")
     home = tmp_home / ".hermes" / "profiles" / "work"
