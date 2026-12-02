@@ -27,9 +27,10 @@ Never what the data cannot prove:
   FreeLLMAPI did not name counts for no provider.
 - A trace line counts only when it names this profile, so lines from a router before 0.4.0 count nothing. A line that
   ended `failed`, or names no `slot`, had no model that answered.
-- A trace line counts only while it is in the shared routing log (`router-traces.jsonl`, about 10 MB before it rotates)
-  when the dashboard or the Desktop looks. A line rotated out before any look never counts: Open Weights Pilgrim, Free
-  Lunch and Fallback Survivor can miss requests on a busy machine that nobody looks at for days.
+- Open Weights Pilgrim, Free Lunch and Fallback Survivor count from the tally's `local_chats`, `free_tokens` and
+  `rescued`, so a request counts also when its trace line rotated out of the shared routing log before any look. The
+  trace lines still count, for days from before those fields: Free Lunch and Fallback Survivor take the higher of the
+  two counts, and a chat counts once whether the tally or a trace line named it first (`trace.sessions`).
 - A tally day whose key is not a real date, and a trace line whose `time` is not a finite number from 0 to a day ahead
   of now, count nothing, so a hand-edited file cannot fail the page.
 - The router counts only in a profile that has it: `router` is true when the profile's own `plugins/` folder holds
@@ -40,7 +41,7 @@ Never what the data cannot prove:
 
 | id | Name | Category | Source | Counts | Tiers |
 |---|---|---|---|---|---|
-| `open_weights_pilgrim` | Open Weights Pilgrim | Model Lore | trace | chats (distinct `session`) in which a line with `local: true` answered | 1, 3, 10, 30, 100 |
+| `open_weights_pilgrim` | Open Weights Pilgrim | Model Lore | tally | chats (distinct keys of `local_chats`, and distinct `session` of trace lines with `local: true`) in which a model on this machine answered | 1, 3, 10, 30, 100 |
 | `five_model_flight` | Five-Model Flight | Model Lore | tally | distinct models in `served_by` (the part after the first `/`, lower case) | 5, 10, 20, 40, 80 |
 | `multi_model_mage` | Multi-Model Mage | Model Lore | tally | the same | 10, 20, 40, 80, 160 |
 | `provider_polyglot` | Provider Polyglot | Model Lore | tally | distinct keys of `providers`, without `freellmapi` | 2, 3, 5, 8, 12 |
@@ -48,9 +49,9 @@ Never what the data cannot prove:
 | `home_grown` | Home-Grown Tokens | On This Machine | tally | `tokens.local.in + out` | 10k, 100k, 1M, 10M, 100M |
 | `unbroken_hearth` | Unbroken Hearth | On This Machine | tally | the largest `local_streak` | 10, 50, 250, 1k, 5k |
 | `home_majority` | Home Majority | On This Machine | tally | the longest run of days in a row with `0 < local + cloud <= 2 * local` | 2, 7, 30, 90, 365 |
-| `free_lunch` | Free Lunch | Routing | trace | `usage.in + out` of lines whose `slot` starts with `freellmapi/` and that are not local | 10k, 100k, 1M, 10M, 100M |
+| `free_lunch` | Free Lunch | Routing | tally | `free_tokens`: `usage.in + out` of requests whose `slot` starts with `freellmapi/` and that are not local | 10k, 100k, 1M, 10M, 100M |
 | `many_ways` | Many Ways | Routing | tally | `models` other than `auto` | 1, 25, 250, 2.5k, 25k |
-| `fallback_survivor` | Fallback Survivor | Routing | trace | answered lines, not `cut`, where the router went on (`fell_back_from` is set and the answering `slot` is not in it) or FreeLLMAPI did (a `hops` entry names a `model` other than `served_by`) | 1, 25, 250, 2.5k, 25k |
+| `fallback_survivor` | Fallback Survivor | Routing | tally | `rescued`: answered requests, not `cut`, where the router went on (`fell_back_from` is set and the answering `slot` is not in it) or FreeLLMAPI did (a `hops` entry names a `model` other than `served_by`) | 1, 25, 250, 2.5k, 25k |
 | `long_voyage` | Long Voyage | Routing | tally | days with `local + cloud > 0` | 1, 7, 30, 100, 365 |
 | `steady_course` | Steady Course | Routing | tally | the longest run of days in a row with `local + cloud > 0` | 3, 7, 30, 90, 365 |
 | `privacy_keeper` | Privacy Keeper | Privacy and Thrift | tally | `memory.stripped` | 1, 50, 500, 5k, 50k |
@@ -143,12 +144,14 @@ file and `hermes polytropos purge` deletes it with the rest of `plugin-data/poly
 - `n`: the newest number. `seen`: the newest number a page or the Desktop has shown, never more than `n`. The first look
   at a profile, without a file, sets `seen` to `n`, so the past arrives without a toast.
 - `carry`: the final tally days, added once each after the look that recorded their crossings (`until` is the last day
-  added). `days` counts those with a request, for Long Voyage.
+  added), without their `local_chats`, whose chats are in `trace.sessions`. `days` counts those with a request, for
+  Long Voyage.
 - `best`: the longest runs of days seen so far, also from days the tally no longer holds.
 - `high`: the highest value each count showed (see Never going back).
 - `graphs.fresh`: the ids of the projects Mapmaker counted.
 - `trace.through`: the `time` of the newest trace line counted. Each look counts only the profile's lines after it; a
-  mark more than a day ahead of now is taken as now plus a day.
+  mark more than a day ahead of now is taken as now plus a day. `trace.sessions`: the last 5000 chats counted, from
+  trace lines and from the `local_chats` of the tally's days after `carry.until`, so each counts once.
 
 A file that does not hold `v: 1` is treated as broken. Every field is checked when it is read, and an unlock that is
 not whole is dropped.
@@ -173,7 +176,7 @@ Counts what is new, keeps the unlocks it finds, and answers where everything sta
  "categories": ["Model Lore", "On This Machine", "Routing", "Privacy and Thrift"],
  "achievements": [{"id": "open_weights_pilgrim", "name": "Open Weights Pilgrim", "category": "Model Lore",
    "icon": "terminal", "description": "Chat with a model that runs on this machine.",
-   "counts": "chats in which a model on this machine answered", "one": "chat", "unit": "chats", "source": "trace",
+   "counts": "chats in which a model on this machine answered", "one": "chat", "unit": "chats", "source": "tally",
    "available": true, "note": null, "value": 1, "tier": "Copper", "next_tier": "Silver", "next_threshold": 3, "pct": 0,
    "tiers": [{"name": "Copper", "threshold": 1, "unlocked": true, "at": "2026-12-02T17:00:00+01:00"},
              {"name": "Silver", "threshold": 3, "unlocked": false, "at": null}]}],
@@ -304,7 +307,8 @@ an unknown name draws the trophy.
 1. A `Badge` row in `CATALOG`: a new `id` (unlocks are keyed by it, so never rename one), the category, an icon name,
    five rising thresholds and the source.
 2. Its count: a function in `_SUMS` for a tally sum, in `_walk` for a distinct count, `_runs` for days in a row, or
-   `_scan` for the traces. A count of another source gets its own reader, cached like `_gain`, and its `note`.
+   `_scan` for the traces, which a tally field should back so that rotation loses nothing. A count of another source
+   gets its own reader, cached like `_gain`, and its `note`.
 3. The icon in `AchIcons`, when it is new.
 4. The row in `CATALOG` and `COUNTS` of `tests/smoke/achievements.js`, and a test in `tests/test_p2_achievements_count.py`.
 

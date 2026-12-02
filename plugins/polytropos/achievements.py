@@ -14,7 +14,6 @@ looks when the dashboard or the Desktop asks."""
 
 import contextlib
 import datetime as _dt
-import hashlib
 import importlib
 import json
 import math
@@ -70,7 +69,7 @@ CATALOG = (
     # icons and tier ladders: Hermes sees only `auto` while the router answers, so these count what really answered.
     Badge("open_weights_pilgrim", "Open Weights Pilgrim", "Model Lore", "terminal",
           "Chat with a model that runs on this machine.",
-          "chats in which a model on this machine answered", ("chat", "chats"), (1, 3, 10, 30, 100), "trace"),
+          "chats in which a model on this machine answered", ("chat", "chats"), (1, 3, 10, 30, 100), "tally"),
     Badge("five_model_flight", "Five-Model Flight", "Model Lore", "prism",
           "Get answers from five different models instead of marrying the first one.",
           "different models that answered", ("model", "models"), (5, 10, 20, 40, 80), "tally"),
@@ -100,7 +99,7 @@ CATALOG = (
     Badge("free_lunch", "Free Lunch", "Routing", "cloud",
           "Tokens that FreeLLMAPI's free cloud providers read and wrote.",
           "tokens that FreeLLMAPI's providers counted for the requests they answered; estimates do not count",
-          ("token", "tokens"), _TOKENS, "trace"),
+          ("token", "tokens"), _TOKENS, "tally"),
     Badge("many_ways", "Many Ways", "Routing", "compass",
           "Ask for local, cloud or a route by its name, instead of auto.",
           "requests for the model local, cloud or a route's name", ("request", "requests"),
@@ -108,7 +107,7 @@ CATALOG = (
     Badge("fallback_survivor", "Fallback Survivor", "Routing", "buoy",
           "A model answered after another one failed: the router, or FreeLLMAPI, went on to the next.",
           "requests that another model answered after one failed; a first answer kept because no other model "
-          "answered does not count", ("request", "requests"), (1, 25, 250, 2_500, 25_000), "trace"),
+          "answered does not count", ("request", "requests"), (1, 25, 250, 2_500, 25_000), "tally"),
     Badge("long_voyage", "Long Voyage", "Routing", "ship",
           "Days on which the router answered requests.",
           "days on which a model answered at least one request through the router", ("day", "days"),
@@ -253,6 +252,8 @@ _SUMS: dict[str, Callable[[dict], int]] = {
     "many_ways": lambda d: sum(n for m, n in _counts(d, "models").items() if m != "auto"),
     "privacy_keeper": lambda d: _n(d, "memory", "stripped"),
     "lean_ponytail": lambda d: _n(d, "ponytail_stripped"),
+    "free_lunch": lambda d: _n(d, "free_tokens"),
+    "fallback_survivor": lambda d: _n(d, "rescued"),
     "xp": lambda d: sum(xp * _n(d, *field.split(".")) for field, xp, _ in XP_RULES),
 }
 
@@ -316,8 +317,8 @@ def _fold(carry: dict, days: dict[str, dict], today: _dt.date) -> None:
     for key in sorted(days):
         if key > cutoff:
             break
-        if carry["until"] is None or key > carry["until"]:
-            tallyfile.merge(carry["day"], days[key])
+        if carry["until"] is None or key > carry["until"]:  # its chats are in trace.sessions: the file stays small
+            tallyfile.merge(carry["day"], {k: v for k, v in days[key].items() if k != "local_chats"})
             carry["days"] += _active(days[key])
             carry["until"] = key
 
@@ -326,15 +327,6 @@ def _since(carry: dict, rows: list[tuple[str, dict]]) -> str | None:
     """The first request in the carry and the tally's newer days."""
     firsts = [t for t in [carry["day"].get("first")] + [day.get("first") for _, day in rows] if isinstance(t, str)]
     return min(firsts, key=_ts) if firsts else None
-
-
-def _went_on(line: dict) -> bool:
-    """FreeLLMAPI went on to another model: a failed hop names a model other than the one that answered."""
-    via, hops = line.get("served_by"), line.get("hops")
-    if not isinstance(via, str) or not via or not isinstance(hops, list):
-        return False
-    return any(isinstance(hop, dict) and isinstance(hop.get("model"), str) and hop["model"].lower() != via.lower()
-               for hop in hops)
 
 
 def _scan(trace: dict, profile: str, lines: list[dict], now: float) -> dict[str, list[tuple[str | None, int]]]:
@@ -354,7 +346,7 @@ def _scan(trace: dict, profile: str, lines: list[dict], now: float) -> dict[str,
             continue  # no model answered it
         when, session = _iso(t), line.get("session")
         if line.get("local") is True and isinstance(session, str) and session:
-            key = hashlib.sha256(session.encode("utf-8")).hexdigest()[:16]
+            key = tallyfile.chat_key(session)
             if key not in known:
                 known.add(key)
                 trace["sessions"].append(key)
@@ -365,12 +357,25 @@ def _scan(trace: dict, profile: str, lines: list[dict], now: float) -> dict[str,
             if _n(usage, "in") + _n(usage, "out"):
                 trace["free_tokens"] += _n(usage, "in") + _n(usage, "out")
                 points["free_lunch"].append((when, trace["free_tokens"]))
-        fell = line.get("fell_back_from")
-        rescued = isinstance(fell, list) and bool(fell) and slot not in fell  # else the router kept a broken answer
-        if (rescued or _went_on(line)) and line.get("ended") != "cut":
+        if tallyfile.rescued(line):
             trace["survived"] += 1
             points["fallback_survivor"].append((when, trace["survived"]))
     trace["through"] = through
+    del trace["sessions"][:-SESSIONS_KEPT]
+    return points
+
+
+def _chats(trace: dict, rows: list[tuple[str, dict]]) -> list[tuple[str | None, int]]:
+    """Add the local chats of the tally's days after the carry to ``trace``, each chat once with the ones the traces
+    counted, so a chat counts also when its trace lines rotated out before any look; the count after each new one."""
+    known, points = set(trace["sessions"]), []
+    for _, day in rows:
+        new = [key for key in _counts(day, "local_chats") if key not in known]
+        if new:
+            known.update(new)
+            trace["sessions"] += new
+            trace["chats"] += len(new)
+            points.append((_last(day), trace["chats"]))
     del trace["sessions"][:-SESSIONS_KEPT]
     return points
 
@@ -648,6 +653,9 @@ def view(home: Path, *, state: Path | None = None, now: float | None = None,
                   "steady_course": _runs(days, record["best"]["steady_course"], _active)}
         record["best"] = {key: run[-1][1] for key, run in points.items()}
         points.update(_scan(record["trace"], profile, lines, now))
+        points["open_weights_pilgrim"] += _chats(record["trace"], rows)
+        for key in ("free_lunch", "fallback_survivor"):  # the tally's count, or the traces' while that is more
+            points[key] = [(when, counts[key]) for when, counts in walked] + points[key]
         points["mapmaker"] = _map(record["graphs"], sources["graphs"], stamp)
         values = _values(record, points, walked, sources["rtk"], stamp)
         xp_points = [(when, counts["xp"]) for when, counts in walked]

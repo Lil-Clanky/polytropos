@@ -188,8 +188,15 @@ def _delta(record: dict, at: str) -> dict:
         usage = record.get("usage")
         if isinstance(usage, dict) and all(_number(usage.get(k), None) is not None for k in ("in", "out")):
             delta["tokens"] = {where: {"in": usage["in"], "out": usage["out"]}}
+            if where == "cloud" and slot.startswith("freellmapi/"):  # Free Lunch: FreeLLMAPI's own counts
+                delta["free_tokens"] = usage["in"] + usage["out"]
         else:  # the upstream sent no counts: the router's estimate of what went in
             delta["tokens"] = {where: {"unknown": 1, "est_in": _number(record.get("tokens_est"))}}
+        if tallyfile.rescued(record):
+            delta["rescued"] = 1
+        session = record.get("session")
+        if where == "local" and isinstance(session, str) and session:  # Open Weights Pilgrim counts each chat once
+            delta["local_chats"] = {tallyfile.chat_key(session): 1}
     why = record.get("classifier_why")
     if why == SAME_ROUTES:
         delta["classifier"] = {"skipped": 1}

@@ -10,7 +10,7 @@ const STEPS = [1, 25, 250, 2500, 25000];
 // id, name, category, icon, description, counts, one, many, tiers, source: the server's catalogue
 const CATALOG = [
   ["open_weights_pilgrim", "Open Weights Pilgrim", "Model Lore", "terminal", "Chat with a model that runs on this machine.",
-    "chats in which a model on this machine answered", "chat", "chats", [1, 3, 10, 30, 100], "trace"],
+    "chats in which a model on this machine answered", "chat", "chats", [1, 3, 10, 30, 100], "tally"],
   ["five_model_flight", "Five-Model Flight", "Model Lore", "prism", "Get answers from five different models instead of marrying the first one.",
     "different models that answered", "model", "models", [5, 10, 20, 40, 80], "tally"],
   ["multi_model_mage", "Multi-Model Mage", "Model Lore", "prism", "Get answers from a real spread of different models.",
@@ -26,11 +26,11 @@ const CATALOG = [
   ["home_majority", "Home Majority", "On This Machine", "calendar", "Days in a row on which models on this machine answered at least half of the requests.",
     "the longest run of days in a row on which models on this machine answered at least half of the requests; a day without requests ends a run", "day", "days", [2, 7, 30, 90, 365], "tally"],
   ["free_lunch", "Free Lunch", "Routing", "cloud", "Tokens that FreeLLMAPI's free cloud providers read and wrote.",
-    "tokens that FreeLLMAPI's providers counted for the requests they answered; estimates do not count", "token", "tokens", TOKENS, "trace"],
+    "tokens that FreeLLMAPI's providers counted for the requests they answered; estimates do not count", "token", "tokens", TOKENS, "tally"],
   ["many_ways", "Many Ways", "Routing", "compass", "Ask for local, cloud or a route by its name, instead of auto.",
     "requests for the model local, cloud or a route's name", "request", "requests", STEPS, "tally"],
   ["fallback_survivor", "Fallback Survivor", "Routing", "buoy", "A model answered after another one failed: the router, or FreeLLMAPI, went on to the next.",
-    "requests that another model answered after one failed; a first answer kept because no other model answered does not count", "request", "requests", STEPS, "trace"],
+    "requests that another model answered after one failed; a first answer kept because no other model answered does not count", "request", "requests", STEPS, "tally"],
   ["long_voyage", "Long Voyage", "Routing", "ship", "Days on which the router answered requests.",
     "days on which a model answered at least one request through the router", "day", "days", [1, 7, 30, 100, 365], "tally"],
   ["steady_course", "Steady Course", "Routing", "anchor", "Days in a row on which the router answered requests.",

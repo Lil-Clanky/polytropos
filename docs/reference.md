@@ -371,7 +371,7 @@ While a turn runs, the router also keeps a record of it next to the traces, in t
 
 ### The daily tally
 
-With `save_traces: true` the router also keeps a daily tally for each profile, in the folder `tally` next to the traces. For each local day it counts the requests, the answers from this machine and from the cloud, the failures, the tokens in and out on each side, the models that answered and their providers, the router's models that Hermes asked for, the classifier's calls and skips, what stayed out of the requests, and the longest run of answers from this machine. It keeps 400 days, so the numbers outlive the traces. The dashboard reads it at `/api/plugins/polytropos/tally?days=<1 to 400>`, 30 days by default. The format, for anything that builds on it, is in [The daily tally](dev/tally.md).
+With `save_traces: true` the router also keeps a daily tally for each profile, in the folder `tally` next to the traces. For each local day it counts the requests, the answers from this machine and from the cloud, the failures, the tokens in and out on each side, the models that answered and their providers, the router's models that Hermes asked for, the classifier's calls and skips, what stayed out of the requests, the longest run of answers from this machine, and for the achievements FreeLLMAPI's tokens, the requests another model rescued and the chats a local model answered, each as a short hash of its session id. It keeps 400 days, so the numbers outlive the traces. The dashboard reads it at `/api/plugins/polytropos/tally?days=<1 to 400>`, 30 days by default. The format, for anything that builds on it, is in [The daily tally](dev/tally.md).
 
 ### Models other than auto
 
@@ -790,7 +790,7 @@ The routes are `parts/details`, `parts/pace` (`PUT`) and `parts/doctor`, and the
 
 The tab's **Achievements** view, `/polytropos?view=achievements`, shows badges and a level for the profile the dashboard shows. They are counted only from what was recorded for that profile: the router's daily tally, its routing log (the trace lines that name this profile, so those of router 0.4.0 and later), rtk's ledger and the graphify graphs of the profile's projects. Nothing is estimated. Tokens count only when a model counted them itself, `auto` is a choice and not a model, and a request through FreeLLMAPI counts toward a provider only when FreeLLMAPI named it. The router counts only in a profile where it is installed. With `save_traces: false` the router records nothing, so nothing new counts; the view says so and the unlocks so far stay.
 
-The routing log is shared by all profiles and keeps about 10 MB before it rotates. Open Weights Pilgrim, Free Lunch and Fallback Survivor count its lines when the dashboard or Hermes Desktop looks, so a request whose line rotated out before any look never counts for them.
+The routing log is shared by all profiles and keeps about 10 MB before it rotates. Open Weights Pilgrim, Free Lunch and Fallback Survivor count from the router's daily tally, which keeps each day's local chats (as short hashes), FreeLLMAPI's tokens and rescued requests, so a request counts also when its line rotated out of the routing log before anyone looked.
 
 ### Badges
 
