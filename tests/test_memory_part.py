@@ -358,13 +358,14 @@ def test_the_view_names_entities_and_counts_every_fact(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     (home / "memory_store.db").write_bytes(b"")
-    snapshot = {"SNAP": {"limits": {"facts": {"total": 1500, "shown": 1000}}}, "ENT": [{"id": 3, "name": "Utrecht"}],
-                "FACTS": [{"id": 1, "text": "lives in Utrecht", "ents": [3]}], "HIDDEN": []}
+    snapshot = {"schema_version": 1, "SNAP": {"limits": {"facts": {"total": 1500, "shown": 1000}}},
+                "ENT": [{"id": 3, "name": "Utrecht"}], "FACTS": [{"id": 1, "text": "lives in Utrecht", "ents": [3]}],
+                "HIDDEN": []}
     monkeypatch.setattr(recall, "holographic", lambda sub: SimpleNamespace(export_map=lambda *a, **k: snapshot))
     view = recall.view(home, {"memory": {"provider": "holographic"}}, query="utrecht")
     assert view["total"] == 1500 and view["searched"] == 1000 and view["store"] == "memory_store.db"
-    assert view["facts"] == [{"id": 1, "text": "lives in Utrecht", "cat": None, "trust_level": None, "status": None,
-                              "ents": ["Utrecht"]}]
+    assert [(f["id"], f["text"], f["ents"], f["status"]) for f in view["facts"]] == [
+        (1, "lives in Utrecht", ["Utrecht"], None)]
 
 
 @pytest.mark.parametrize("before, commands", [

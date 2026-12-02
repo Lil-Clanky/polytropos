@@ -81,7 +81,8 @@ def view(config: dict, *, models: list[str], polymetis_skills: list[str], polyme
                       "platforms": list(PLATFORMS), "levels": list(LEVELS)},
         "memory": {"provider": memory_provider, "values": {
             "memory_to_cloud": raw.get("memory_to_cloud", "strip") if isinstance(raw, dict) else "strip",
-            "prefetch_max_tokens": dig(config, MEMORY_STORE + ".prefetch_max_tokens", 0)}}}
+            "prefetch_max_tokens": dig(config, MEMORY_STORE + ".prefetch_max_tokens", 0),
+            "graph_expansion": _truthy(dig(config, MEMORY_STORE + ".graph_expansion", False))}}}
     if (parser := _parser()) is None:
         return {"router": {"values": None, "problem": NO_ROUTER, "upstreams": [], "slots": [],
                            "platforms": list(PLATFORMS)}, **sections}
@@ -261,14 +262,21 @@ def _date(text: str) -> bool:
 
 
 def _memory(config: dict, values: dict) -> list[tuple[str, Any]]:
-    _known(values, ("memory_to_cloud", "prefetch_max_tokens"))
+    _known(values, ("memory_to_cloud", "prefetch_max_tokens", "graph_expansion"))
     out = []
     if "memory_to_cloud" in values:
         out += _router(config, {"memory_to_cloud": values["memory_to_cloud"]})
     if "prefetch_max_tokens" in values:
         out.append((f"{MEMORY_STORE}.prefetch_max_tokens",
                     _int(values["prefetch_max_tokens"], "prefetch_max_tokens", 0, 20_000)))
+    if "graph_expansion" in values:  # Holographic's recall along shared entities, off unless asked for
+        out.append((f"{MEMORY_STORE}.graph_expansion", _bool(values["graph_expansion"], "graph_expansion")))
     return out
+
+
+def _truthy(value: Any) -> bool:
+    """A switch as Holographic reads it (Hermes's is_truthy_value): "on", "yes", "true" and "1" are on."""
+    return value.strip().lower() in ("1", "true", "yes", "on") if isinstance(value, str) else bool(value)
 
 
 def recorded(key: str) -> bool:
