@@ -45,7 +45,7 @@ class FakeFreeLLMAPI:
         self.models = [{"id": "auto", "object": "model", "available": True},
                        {"id": "groq/llama-3.3-70b", "object": "model", "available": True, "execution_status": "ready"}]
         self.providers = [{"platform": "groq", "name": "Groq", "status": "healthy", "keys": 1,
-                           "requests_remaining_pct": 0.8},
+                           "requests_remaining_pct": 80},  # status.ts: a whole percent, 0 to 100
                           {"platform": "kilo", "name": "Kilo Gateway", "status": "rate_limited", "keys": 1,
                            "resume_at": "2026-12-02T12:30:00.000Z", "last_error": "429 from upstream"}]
         self.counts = {"healthy": 1, "rate_limited": 1, "invalid": 0, "unknown": 0}
@@ -58,6 +58,7 @@ class FakeFreeLLMAPI:
                       "byKey": [{"keyId": 1, "platform": "groq", "label": "main", "enabled": True, "requests": 40,
                                  "tokens": 8000, "requestCap": None, "tokenCap": 100000}]}
         self.quota_states: list[dict] = []
+        self.check_status = "healthy"  # what FreeLLMAPI's test of a stored key finds
         # keys.ts: id, platform, label, status, enabled, keyless, maskedKey, maskedProxyUrl, lastHealthError, ...
         self.keys: list[dict] = [{"id": 1, "platform": "groq", "label": "main", "status": "healthy", "enabled": True,
                                   "keyless": False, "maskedKey": "gsk_...cdef", "maskedProxyUrl": "",
@@ -203,10 +204,9 @@ class FakeFreeLLMAPI:
             self.keyless_offer = []
             return 200, {"ok": True}
         match = re.fullmatch(r"/api/health/check/(\d+)", path)
-        if match and method == "POST":
-            if not any(k["id"] == int(match.group(1)) for k in self.keys):
-                return 404, {"error": {"message": "Key not found"}}
-            return 200, {"keyId": int(match.group(1)), "status": "healthy"}
+        if match and method == "POST":  # services/health.ts: an id without a key row is status 'error', not a 404
+            known = any(k["id"] == int(match.group(1)) for k in self.keys)
+            return 200, {"keyId": int(match.group(1)), "status": self.check_status if known else "error"}
         if path == "/api/health":
             return 200, {"platforms": [], "keys": [], "quotaStates": self.quota_states, "degradation": None,
                          "keyStore": {"decryptable": True}}

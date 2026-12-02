@@ -32,7 +32,12 @@ from .freellmapi_service import Problem, mask
 log = logging.getLogger(__name__)
 Call = Callable[..., tuple[int | None, Any]]
 SESSION_FILE = "dashboard-session.json"
+# Why the install account does not sign in by itself: {"stamp": the admin file's [mtime_ns, size] that FreeLLMAPI
+# refused} and {"until": the time FreeLLMAPI's lock on sign-in ends}
+REFUSED_FILE = "dashboard-admin-refused.json"
+LOCKOUT_S = 15 * 60  # routes/auth.ts: 5 wrong passwords lock an email for 15 minutes
 KEY_NAME = "FREELLMAPI_API_KEY"
+ROUTER_URL = "plugins.entries.polytropos-router.upstreams.freellmapi.base_url"
 PLATFORM = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _KEY_SHAPE = re.compile(r"[\x21-\x7e]{8,512}")  # printable, no spaces: what FreeLLMAPI hands out
 PROVIDER_KEY = re.compile(r"[\x21-\x7e]{4,4096}")  # one provider key, as FreeLLMAPI's form takes it (one line)
@@ -149,15 +154,66 @@ def _token(base: str, call: Call, *, fresh: bool = False) -> str | None:
             return held
     status, data = call("POST", f"{base}/api/auth/desktop-session")
     token = data.get("token") if status == 200 and isinstance(data, dict) else None
-    admin = _read(_folder() / freellm.ADMIN_FILE) if _loopback(base) else {}  # this machine's account: never elsewhere
-    if not token and isinstance(admin.get("email"), str) and isinstance(admin.get("password"), str):
-        status, data = call("POST", f"{base}/api/auth/login", body={"email": admin["email"],
-                                                                    "password": admin["password"]})
-        token = data.get("token") if status == 200 and isinstance(data, dict) else None
+    if not token and _loopback(base):  # this machine's install account: never sent elsewhere
+        token = _admin_login(base, call)
     if isinstance(token, str) and token:
         _keep(base, token)
         return token
     return None
+
+
+_admin_refusal: dict = {}  # REFUSED_FILE's content in this process, also when the data folder cannot be written
+_login_lock = threading.Lock()  # requests that come together try the install password once
+
+
+def _stamp(path: Path) -> list[int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return [info.st_mtime_ns, info.st_size]
+
+
+def _refuse(**record: Any) -> None:
+    _admin_refusal.update(_admin_refusal or _read(_folder() / REFUSED_FILE), **record)
+    try:
+        freellm.write_private(_folder() / REFUSED_FILE, dict(_admin_refusal))
+    except OSError:
+        pass
+
+
+def _admin_trouble(admin_file: Path) -> str | None:
+    """Why the install account does not sign in by itself now, or None. FreeLLMAPI deletes every session when the
+    password is reset or changed, and locks an email for 15 minutes after 5 wrong passwords (also the user's own
+    sign-in), so a refused password is not sent again until its file changes."""
+    refusal = _admin_refusal or _read(_folder() / REFUSED_FILE)
+    until = refusal.get("until")
+    if isinstance(until, (int, float)) and until > time.time():
+        return "FreeLLMAPI locked sign-in for 15 minutes after too many wrong passwords. Sign in after that."
+    stamp = _stamp(admin_file)
+    if stamp is not None and refusal.get("stamp") == stamp:
+        return ("The password Polytropos saved at install no longer works, as after a password reset. Sign in once "
+                "with FreeLLMAPI's dashboard email and password.")
+    return None
+
+
+def _admin_login(base: str, call: Call) -> str | None:
+    """A session from the account a managed install created (dashboard-admin.json), until FreeLLMAPI refuses it."""
+    admin_file = _folder() / freellm.ADMIN_FILE
+    with _login_lock:
+        admin = _read(admin_file)
+        if not isinstance(admin.get("email"), str) or not isinstance(admin.get("password"), str) or \
+                _admin_trouble(admin_file):
+            return None
+        status, data = call("POST", f"{base}/api/auth/login", body={"email": admin["email"],
+                                                                    "password": admin["password"]})
+        if status == 200 and isinstance(data, dict) and isinstance(data.get("token"), str):
+            return data["token"]
+        if status == 401:
+            _refuse(stamp=_stamp(admin_file))
+        elif status == 429:
+            _refuse(until=time.time() + LOCKOUT_S)
+        return None
 
 
 def _sign_in_needed(base: str, call: Call) -> Problem:
@@ -167,8 +223,9 @@ def _sign_in_needed(base: str, call: Call) -> Problem:
     if isinstance(data, dict) and data.get("needsSetup"):
         return Problem(401, "FreeLLMAPI has no account yet. Open its dashboard on the machine that runs it, create "
                             "the account, then sign in here.", session="setup_needed")
-    return Problem(401, "Sign in to FreeLLMAPI once with its dashboard email and password, so Polytropos can manage "
-                        "its keys.", session="sign_in_needed")
+    why = _admin_trouble(_folder() / freellm.ADMIN_FILE) if _loopback(base) else None
+    return Problem(401, why or "Sign in to FreeLLMAPI once with its dashboard email and password, so Polytropos can "
+                               "manage its keys.", session="sign_in_needed")
 
 
 def api(method: str, base: str, path: str, *, body: Any = None, call: Call = call) -> tuple[int | None, Any]:
@@ -198,7 +255,8 @@ def sign_in(base: str, email: str, password: str, *, call: Call = call) -> dict:
     if status == 401:
         raise Problem(401, "FreeLLMAPI did not accept this email and password.")
     if status == 429:
-        raise Problem(429, "Too many tries: FreeLLMAPI waits 15 minutes after 5 wrong passwords.")
+        raise Problem(429, "FreeLLMAPI locked sign-in for 15 minutes after too many wrong passwords. Try again after "
+                           "that.")
     err = data.get("error") if isinstance(data, dict) else None
     if status == 403 and isinstance(err, dict) and err.get("type") == "password_login_disabled":
         raise Problem(403, "This FreeLLMAPI signs in only through single sign-on, which Polytropos cannot do.")
@@ -290,10 +348,10 @@ def health(base: str, key: str | None, *, kind: str | None, models: board.Get, m
     code, live = call("GET", f"{base}/livez", timeout=2.0)
     if code is None:
         return {**_down(kind, base, moved_to, call), **extra}
-    extra["api_version"] = live.get("version") if isinstance(live, dict) else None
     if not isinstance(live, dict) or "status" not in live:
         return _state("unhealthy", f"Another program answers at {base}",
                       "FreeLLMAPI cannot run there while it does. Stop that program or move FreeLLMAPI.", **extra)
+    extra["api_version"] = live.get("version")  # set only when FreeLLMAPI itself answers: _fill_card relies on it
     if code != 200 or live.get("status") != "ok":
         checks = live.get("checks") if isinstance(live.get("checks"), dict) else {}  # {db, encryption_key}: booleans
         failed = ", ".join(sorted({"db": "database", "encryption_key": "encryption key"}.get(name, name)
@@ -413,12 +471,23 @@ def add_to_status(data: dict, home: Path, key: str | None, *, call: Call = call,
         card.update(version=None, api_version=None, health=None)
 
 
+def _settle() -> None:
+    """The managed service answers, so this boot applied its declarative config: the file becomes {}, also when the
+    install's own wait for the first boot ran out."""
+    try:
+        freellm.FreeLLM(node="node").settle_config()
+    except OSError:
+        log.warning("FreeLLMAPI's declarative config could not be settled")
+
+
 def _fill_card(card: dict, home: Path, key: str | None, call: Call, now: float) -> None:
-    base = card.get("url") or board.freellmapi_url(board.router_config(home))
+    base, explicit = base_url(home), _explicit(home) is not None
     kind = service.kind()
     expected = f"http://127.0.0.1:{paths.freellmapi_port()}"
-    moved_to = expected if _loopback(base) and _port(base) != _port(expected) else None
+    moved_to = expected if explicit and _loopback(base) and _port(base) != _port(expected) else None
     state = health(base, key, kind=kind, models=models_get(str(home), call), moved_to=moved_to, call=call, now=now)
+    if kind == "managed" and state["api_version"]:
+        _settle()
     desktop = service.desktop_settings()
     tag = _managed_tag() if kind == "managed" else ""
     pinned = service.pinned_tag() if tag else None
@@ -427,7 +496,7 @@ def _fill_card(card: dict, home: Path, key: str | None, call: Call, now: float) 
         if key and state.get("unified_key") else []
     state.update(
         mode=kind, url=base, links=links(base),
-        port={"configured": _port(base), "expected": _port(expected)},
+        port={"configured": _port(base), "expected": _port(expected), "explicit": explicit},
         lan_access=desktop["lan_access"] if desktop else None,
         login_start=service.login_start(),
         router_replaced=router_replaced(board.config(home), base),
@@ -522,8 +591,9 @@ def _health_pools(base: str, names: dict, now: float, call: Call) -> tuple[list[
     if status != 200 or not isinstance(data, dict):
         return [], {}, "unavailable"
     states = [q for q in data.get("quotaStates") or [] if isinstance(q, dict)]
+    # the forecast's pools are request pools; a pool's token row (Cerebras: per minute) has its own window
     windows = {(q.get("platform"), q.get("quotaPoolKey") or f"{q.get('platform')}::default"): q.get("resetStrategy")
-               for q in states}
+               for q in states if q.get("metric") == "requests"}
     tightest: dict[tuple, dict] = {}
     for q in states:
         if q.get("metric") in (None, "requests"):
@@ -665,11 +735,17 @@ def add_key(base: str, platform: str, key: str | None, label: str | None = None,
 
 
 def check_key(base: str, key_id: int, *, call: Call = call) -> dict:
-    """FreeLLMAPI's own test of one stored key (its Test button): the key's new status."""
+    """FreeLLMAPI's own test of one stored key (its Test button): the key's new status. FreeLLMAPI answers status
+    'error' for an id it does not have (services/health.ts), so a gone key is told apart by the key list."""
     status, data = api("POST", base, f"/api/health/check/{key_id}", call=call)
-    if status == 200 and isinstance(data, dict):
-        return {"ok": True, "id": key_id, "status": data.get("status")}
-    raise Problem(404 if status == 404 else 502, _error(data, status))
+    if status != 200 or not isinstance(data, dict):
+        raise Problem(502, _error(data, status))
+    if data.get("status") == "error":
+        kstatus, keys = api("GET", base, "/api/keys", call=call)
+        if kstatus == 200 and isinstance(keys, list) and \
+                not any(isinstance(k, dict) and k.get("id") == key_id for k in keys):
+            raise Problem(404, "FreeLLMAPI has no key with this id any more. Load the list again.")
+    return {"ok": True, "id": key_id, "status": data.get("status")}
 
 
 def set_provider(base: str, platform: str, enabled: bool, *, call: Call = call) -> dict:
@@ -692,15 +768,24 @@ def keyless_choice(base: str, choice: str, *, call: Call = call) -> dict:
 
 # --- actions
 
-def _base(home: Path) -> str:
-    return board.freellmapi_url(board.router_config(home))
+def _explicit(home: Path) -> str | None:
+    """The FreeLLMAPI address this profile's config.yaml sets, or None."""
+    url = board.dig(board.config(home), ROUTER_URL)
+    return url if isinstance(url, str) else None
+
+
+def base_url(home: Path) -> str:
+    """FreeLLMAPI's root for this profile: the address config.yaml sets, as the router reads it. Without one, the
+    port FreeLLMAPI uses now: the router's default takes the port when its process starts (polytropos_router/
+    config.py), so new sessions follow a moved desktop app at once and the gateway after a restart."""
+    return board.freellmapi_url(board.router_config(home) if _explicit(home) else None)
 
 
 def forget(home: Path) -> None:
     """Drop the cached views of this profile, so a change shows at once."""
     board.forget(("status", str(home)), ("models", str(home)), ("quota", str(home)), ("freellmapi-low", str(home)),
                  ("freellmapi-quota", str(home)), ("freellmapi-usage", str(home)), ("freellmapi-service",),
-                 ("freellmapi-providers", str(home)), ("freellmapi-models", str(home), f"{_base(home)}/v1/models"))
+                 ("freellmapi-providers", str(home)), ("freellmapi-models", str(home), f"{base_url(home)}/v1/models"))
 
 
 def _save_env(name: str, value: str) -> None:
@@ -712,7 +797,7 @@ def connect(home: Path, params: dict | None = None, *, call: Call = call,
             save: Callable[[str, str], None] | None = None) -> dict:
     """Fetch FreeLLMAPI's unified key through its own API (never its database or .env) and save it as this profile's
     FREELLMAPI_API_KEY. Also what to do after a 401: the key was made anew."""
-    base = _base(home)
+    base = base_url(home)
     status, data = api("GET", base, "/api/settings/api-key", call=call)
     key = data.get("apiKey") if status == 200 and isinstance(data, dict) else None
     if not isinstance(key, str) or not _KEY_SHAPE.fullmatch(key):
@@ -742,8 +827,7 @@ def repoint(home: Path, params: dict | None = None) -> dict:
     routes, and uninstall can put the old value back."""
     from hermes_cli.config import load_config, save_config
     from . import settings, state
-    port = paths.freellmapi_port()
-    name = "plugins.entries.polytropos-router.upstreams.freellmapi.base_url"
+    port, name = paths.freellmapi_port(), ROUTER_URL
     with _config_lock():
         old = board.dig(board.config(home), name)
         if not isinstance(old, str):
@@ -769,7 +853,7 @@ def repoint(home: Path, params: dict | None = None) -> dict:
 def privacy_default(home: Path, params: dict | None = None, *, call: Call = call) -> dict:
     """Turn off the providers that log or train on prompts (Kilo, AI Horde, OVH), as a new managed install has them.
     A provider without keys has nothing to turn off."""
-    base, done, failed = _base(home), [], []
+    base, done, failed = base_url(home), [], []
     for platform in providers.OFF_BY_DEFAULT:
         status, data = api("PATCH", base, f"/api/keys/platform/{platform}", body={"enabled": False}, call=call)
         if status == 200 and isinstance(data, dict):
@@ -807,8 +891,9 @@ def _managed(home: Path) -> bool:
 
 
 def _moved(home: Path) -> bool:
-    base = _base(home)
-    return _loopback(base) and _port(base) != paths.freellmapi_port()
+    """Repoint can help: config.yaml sets an address on this machine and FreeLLMAPI now uses another port."""
+    base = base_url(home)
+    return _explicit(home) is not None and _loopback(base) and _port(base) != paths.freellmapi_port()
 
 
 ACTIONS = {a.id: a for a in (

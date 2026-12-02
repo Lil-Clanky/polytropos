@@ -279,7 +279,7 @@ fl_service = importlib.import_module(_pkg.__name__ + ".freellmapi_service")
 
 
 def _fl_base(home: Path) -> str:
-    return board.freellmapi_url(board.router_config(home))
+    return fl.base_url(home)
 
 
 def _fl_error(message: str, status: int = 400, **extra) -> JSONResponse:

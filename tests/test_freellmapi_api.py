@@ -25,9 +25,11 @@ SILENT = "http://127.0.0.1:9"  # discard port: nothing answers
 def _clean(tmp_home):
     board._health.clear()
     fl._sessions.clear()
+    fl._admin_refusal.clear()
     yield
     board._health.clear()
     fl._sessions.clear()
+    fl._admin_refusal.clear()
 
 
 @pytest.fixture
@@ -122,7 +124,7 @@ def test_add_to_status_fills_in_the_card(fake, tmp_home, monkeypatch):
     monkeypatch.setattr(fl.paths, "freellmapi_port", lambda: int(fake.url.rsplit(":", 1)[1]))
     fake.forecast["pools"] = [
         {"platform": "groq", "pool": "groq::account", "used": 990, "remaining": 10, "limit": 1000,
-         "remaining_pct": 0.01, "reset_at": iso(3600), "low_balance": True, "seconds_until_reset": 3600,
+         "remaining_pct": 1, "reset_at": iso(3600), "low_balance": True, "seconds_until_reset": 3600,
          "rate_per_min": 2, "estimated_exhaustion_at": iso(300)},
         {"platform": "kilo", "pool": "kilo::default", "used": None, "remaining": None, "limit": 200,
          "remaining_pct": None, "reset_at": None, "low_balance": False, "seconds_until_reset": None,
@@ -139,8 +141,49 @@ def test_add_to_status_fills_in_the_card(fake, tmp_home, monkeypatch):
     assert h["router_replaced"] == {"model": "auto", "base_url": f"{fake.url}/v1"}
     assert h["logging_providers"] == ["kilo"] and "enabled_providers" not in h
     assert [p["pool"] for p in h["low_pools"]] == ["groq::account"]
-    assert h["port"]["configured"] == h["port"]["expected"]
+    assert h["port"]["configured"] == h["port"]["expected"] and h["port"]["explicit"] is False
     assert UNIFIED not in json.dumps(data)
+
+
+def router_address(home: Path, url: str) -> None:
+    (home / "config.yaml").write_text(yaml.safe_dump({"plugins": {"entries": {"polytropos-router": {
+        "upstreams": {"freellmapi": {"base_url": f"{url}/v1", "api_key_env": "FREELLMAPI_API_KEY"}},
+        "routes": {"simple": ["freellmapi/auto"], "complex": ["freellmapi/auto"]}}}}}))
+
+
+def test_a_moved_port_needs_repoint_only_when_the_profile_sets_the_address(fake, tmp_home, monkeypatch):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    monkeypatch.setattr(fl.service, "kind", lambda: "desktop")
+    monkeypatch.setattr(fl.paths, "freellmapi_port", lambda: int(fake.url.rsplit(":", 1)[1]))  # the app moved here
+    data = {"freellmapi": {"url": SILENT}}  # the router's default, read when this process started
+    fl.add_to_status(data, home, UNIFIED)
+    h = data["freellmapi"]["health"]
+    assert h["state"] == "healthy" and h["url"] == fake.url and h["port"]["explicit"] is False  # follows the app
+    assert fl._moved(home) is False and fl.base_url(home) == fake.url
+    router_address(home, SILENT)  # config.yaml sets the old port: only repoint changes it
+    board._health.clear()
+    fl.add_to_status(data, home, UNIFIED)
+    h = data["freellmapi"]["health"]
+    assert h["state"] == "port_moved" and h["fix"]["action"] == "freellmapi.repoint" and h["port"]["explicit"] is True
+    assert fl._moved(home) is True and fl.base_url(home) == SILENT
+
+
+def test_a_status_that_sees_the_managed_service_answer_settles_its_declarative_config(fake, tmp_home, monkeypatch):
+    path = freellm.FreeLLM(node="node").ensure_config()  # a new install whose wait for the first boot ran out
+    monkeypatch.setattr(fl.service, "kind", lambda: "managed")
+    monkeypatch.setattr(fl, "_managed_tag", lambda: "v0.16.57")
+    monkeypatch.setattr(fl.paths, "freellmapi_port", lambda: 9)
+    fl.add_to_status({"freellmapi": {}}, tmp_home / ".hermes", UNIFIED)
+    assert json.loads(path.read_text())["keys"]  # nothing answers: the next boot must still apply it
+    fake.live = {"version": "0.4.1"}  # another program: not FreeLLMAPI's boot
+    monkeypatch.setattr(fl.paths, "freellmapi_port", lambda: int(fake.url.rsplit(":", 1)[1]))
+    fl.add_to_status({"freellmapi": {}}, tmp_home / ".hermes", UNIFIED)
+    assert json.loads(path.read_text())["keys"]
+    fake.live = {"status": "ok", "version": "0.4.1", "uptime_s": 5, "stored_keys_decryptable": True}
+    board._health.clear()
+    fl.add_to_status({"freellmapi": {}}, tmp_home / ".hermes", UNIFIED)
+    assert json.loads(path.read_text()) == {}
 
 
 def test_add_to_status_works_when_freellmapi_is_down(tmp_home, monkeypatch):
@@ -231,6 +274,36 @@ def test_without_the_desktop_app_the_install_account_signs_in_else_the_user_must
     assert down.value.status == 503
 
 
+def test_a_refused_install_password_is_not_sent_again_until_its_file_changes(fake):
+    fake.desktop = False
+    admin = fl._folder() / freellm.ADMIN_FILE
+    freellm.write_private(admin, {"email": "me@example.com", "password": "before the reset"})
+    for _ in range(6):  # quota and key helper loads: five failures would lock the user's own sign-in
+        with pytest.raises(fl.Problem) as need:
+            fl.api("GET", fake.url, "/api/keys")
+    assert len(fake.seen("POST", "/api/auth/login")) == 1 and fake.failed_logins == 1
+    assert need.value.extra == {"session": "sign_in_needed"} and "no longer works" in str(need.value)
+    fl._admin_refusal.clear()  # a new dashboard process remembers it as well
+    with pytest.raises(fl.Problem):
+        fl.api("GET", fake.url, "/api/keys")
+    assert len(fake.seen("POST", "/api/auth/login")) == 1
+    freellm.write_private(admin, {"email": "me@example.com", "password": "correct horse"})  # the new password
+    assert fl.api("GET", fake.url, "/api/keys")[0] == 200
+    assert len(fake.seen("POST", "/api/auth/login")) == 2
+
+
+def test_no_install_sign_in_while_freellmapi_locks_sign_in(fake):
+    fake.desktop, fake.failed_logins = False, 5  # locked by wrong passwords typed elsewhere
+    freellm.write_private(fl._folder() / freellm.ADMIN_FILE, {"email": "me@example.com", "password": "correct horse"})
+    for _ in range(3):
+        with pytest.raises(fl.Problem) as locked:
+            fl.api("GET", fake.url, "/api/keys")
+    assert len(fake.seen("POST", "/api/auth/login")) == 1 and "locked sign-in" in str(locked.value)
+    fake.failed_logins = 0
+    fl._admin_refusal["until"] = time.time() - 1  # the 15 minutes have passed
+    assert fl.api("GET", fake.url, "/api/keys")[0] == 200
+
+
 def test_the_install_account_signs_in_on_this_machine_only():
     freellm.write_private(fl._folder() / freellm.ADMIN_FILE, {"email": "a@b.example", "password": "pw-of-this-machine"})
     sent = []
@@ -281,10 +354,13 @@ def test_connect_saves_the_unified_key_through_hermes_and_returns_none_of_it(fak
 def test_quota_keeps_unknown_balances_unknown_and_drops_past_resets(fake):
     fake.forecast["pools"] = [
         {"platform": "groq", "pool": "groq::account", "used": 10, "remaining": 990, "limit": 1000,
-         "remaining_pct": 0.99, "reset_at": iso(-60), "low_balance": False, "seconds_until_reset": 0,
+         "remaining_pct": 99, "reset_at": iso(-60), "low_balance": False, "seconds_until_reset": 0,
          "rate_per_min": None, "estimated_exhaustion_at": None},
         {"platform": "openrouter", "pool": "openrouter::account", "used": None, "remaining": None, "limit": 50,
          "remaining_pct": None, "reset_at": iso(3600), "low_balance": False, "seconds_until_reset": 3600,
+         "rate_per_min": None, "estimated_exhaustion_at": None},
+        {"platform": "cerebras", "pool": "cerebras::default", "used": 100, "remaining": 14300, "limit": 14400,
+         "remaining_pct": 99, "reset_at": iso(3600), "low_balance": False, "seconds_until_reset": 3600,
          "rate_per_min": None, "estimated_exhaustion_at": None}]
     fake.quota_states = [
         {"platform": "groq", "keyId": 1, "quotaPoolKey": "groq::account", "metric": "requests", "limit": 1000,
@@ -292,16 +368,24 @@ def test_quota_keeps_unknown_balances_unknown_and_drops_past_resets(fake):
         {"platform": "cloudflare", "keyId": 3, "quotaPoolKey": None, "metric": "neurons", "limit": 10000,
          "remaining": 4000, "resetAt": iso(7200), "resetStrategy": "fixed_calendar"},
         {"platform": "cloudflare", "keyId": 4, "quotaPoolKey": None, "metric": "neurons", "limit": 10000,
-         "remaining": 9000, "resetAt": iso(7200), "resetStrategy": "fixed_calendar"}]
+         "remaining": 9000, "resetAt": iso(7200), "resetStrategy": "fixed_calendar"},
+        # provider-quota.ts: Cerebras reports requests per day and tokens per minute, in one pool, metric order
+        {"platform": "cerebras", "keyId": 5, "quotaPoolKey": None, "metric": "requests", "limit": 14400,
+         "remaining": 14300, "resetAt": iso(3600), "resetStrategy": "provider_reported"},
+        {"platform": "cerebras", "keyId": 5, "quotaPoolKey": None, "metric": "tokens", "limit": 60000,
+         "remaining": 59000, "resetAt": iso(30), "resetStrategy": "token_bucket"}]
     q = fl.quota(fake.url, UNIFIED, now=NOW)
-    groq, openrouter, neurons = q["pools"]
+    groq, openrouter, cerebras, neurons, tokens = q["pools"]
     assert groq["name"] == "Groq" and groq["reset_at"] is None and groq["seconds_until_reset"] is None
     assert groq["window"] == "fixed_calendar" and groq["metric"] == "requests"
+    assert groq["remaining_pct"] == 99  # FreeLLMAPI's whole percent, passed as it is; threshold.pct is a fraction
     assert openrouter["balance"] == "unknown" and openrouter["remaining"] is None and openrouter["reset_at"]
+    assert cerebras["window"] == "provider_reported"  # its daily request limit, not the token row's per-minute bucket
+    assert (tokens["platform"], tokens["metric"], tokens["window"]) == ("cerebras", "tokens", "token_bucket")
     assert neurons["metric"] == "neurons" and neurons["remaining"] == 4000 and neurons["name"] == "Cloudflare Workers AI"
     assert q["threshold"] == {"pct": 0.1, "absolute": 20, "absolute_min_limit": 200}
     assert q["counts"]["rate_limited"] == 1 and q["more_pools"] == "ok"
-    assert q["providers"][1]["name"] == "Kilo Gateway"
+    assert q["providers"][0]["requests_remaining_pct"] == 80 and q["providers"][1]["name"] == "Kilo Gateway"
     assert fl.quota(fake.url, None)["state"] == "no_key"
     client = fl.quota(fake.url, CLIENT)
     assert client["available"] is False and client["state"] == "client_profile_key"
@@ -347,8 +431,11 @@ def test_keys_go_to_freellmapi_only(fake):
     assert bad.value.status == 400 and "bad-key-value-123" not in str(bad.value)
     assert fl.add_key(fake.url, "ovh", None)["ok"] is True  # a provider that needs no key
     assert fl.check_key(fake.url, 1) == {"ok": True, "id": 1, "status": "healthy"}
-    with pytest.raises(fl.Problem):
+    fake.check_status = "error"  # a key that fails its test is still there
+    assert fl.check_key(fake.url, 1) == {"ok": True, "id": 1, "status": "error"}
+    with pytest.raises(fl.Problem) as gone:  # FreeLLMAPI answers 200 with status error for an id it does not have
         fl.check_key(fake.url, 99)
+    assert gone.value.status == 404
     assert fl.set_provider(fake.url, "groq", False)["updated_keys"] == 1
     with pytest.raises(fl.Problem) as unknown:
         fl.set_provider(fake.url, "nope", True)
