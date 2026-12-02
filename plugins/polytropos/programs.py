@@ -87,6 +87,14 @@ def rtk_skipped(platform: str, machine: str) -> str | None:
             "parts work without it.")
 
 
+OLLAMA_AGENT = "io.github.lil-clanky.polytropos.ollama"  # the LaunchAgent that the tab's Start Ollama loads
+
+
+def ollama_agent() -> Path:
+    """The agent's file. It serves every profile, as the binary does, so no profile's file record holds it."""
+    return Path.home() / "Library" / "LaunchAgents" / f"{OLLAMA_AGENT}.plist"
+
+
 def _ollama(lock: dict, platform: str) -> Program:
     o = lock["ollama"]
     v = o["version"]

@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import actions, board, filechanges, settings, state
+from . import actions, board, programs, settings
 from . import localmodels as lm
 from ._shared import canary, guard, paths
 from .jobs import JobError
@@ -20,7 +20,6 @@ URL = lm.Matching(lambda v: lm.local_root(v) is not None, "an http address on th
 MODEL = lm.Matching(lm.model_name, "an Ollama model name, such as qwen3:8b")
 CHOICE = lm.Matching(lambda v: v == "none" or lm.model_name(v), "a pulled model's name, or none to change no route")
 SERVED = lm.Matching(lambda v: v == "none" or lm.slot_name(f"x/{v}"), "a model id of Hermes's server, or none")
-LABEL = "io.github.lil-clanky.polytropos.ollama"
 
 
 def _router(home: Path) -> str | None:
@@ -231,20 +230,15 @@ def _can_start(home: Path) -> str | None:
 @actions.action("ollama.start", "Start Ollama and keep it running", "ollama", platforms=("darwin",),
                 available=_can_start, alone=True)
 def start_ollama(args: dict, job) -> dict:
-    binary, plist = _polytropos_ollama(), Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+    binary, plist, label = _polytropos_ollama(), programs.ollama_agent(), programs.OLLAMA_AGENT
     log = paths.state_dir() / "ollama.log"
-    text = plistlib.dumps({"Label": LABEL, "ProgramArguments": [str(binary), "serve"], "RunAtLoad": True,
+    text = plistlib.dumps({"Label": label, "ProgramArguments": [str(binary), "serve"], "RunAtLoad": True,
                            "KeepAlive": {"SuccessfulExit": False}, "StandardOutPath": str(log),
                            "StandardErrorPath": str(log)}).decode()
-    try:
-        with state.lock():  # uninstall deletes the file again
-            saved = state.load_state()
-            filechanges.change(saved, str(job.home), plist, text)
-            state.save_state(saved)
-    except state.Busy:
-        raise JobError(lm.BUSY) from None
+    plist.parent.mkdir(parents=True, exist_ok=True)
+    plist.write_text(text, encoding="utf-8")  # uninstall removes it when no profile holds Ollama any more
     domain = f"gui/{os.getuid()}"
-    subprocess.run(["launchctl", "bootout", f"{domain}/{LABEL}"], capture_output=True, check=False)  # an older one
+    subprocess.run(["launchctl", "bootout", f"{domain}/{label}"], capture_output=True, check=False)  # an older one
     done = subprocess.run(["launchctl", "bootstrap", domain, str(plist)], capture_output=True, text=True, check=False)
     if done.returncode:
         raise JobError(f"launchctl could not start Ollama: {(done.stderr or '').strip()[:300]}")

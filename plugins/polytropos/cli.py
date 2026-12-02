@@ -912,6 +912,15 @@ def _remove_program(p: programs.Program, fx: Effects) -> None:
         print(f"Polytropos cannot remove {p.name} on this system. Remove it yourself.")
 
 
+def _remove_ollama_agent(fx: Effects) -> None:
+    """Stop the LaunchAgent that the tab's Start Ollama loaded and delete its file, before the binary goes: a loaded
+    job outlives its file, and its KeepAlive would restart a deleted binary until logout."""
+    plist = programs.ollama_agent()
+    if sys.platform == "darwin" and plist.exists():
+        _run(fx, ["launchctl", "bootout", f"gui/{os.getuid()}/{programs.OLLAMA_AGENT}"])  # fails when not loaded
+        plist.unlink()
+
+
 def _undo_integration(item: dict, home: Path, fx: Effects) -> bool:
     """Undo one recorded integration of this profile. False keeps the record, so the next uninstall tries again."""
     ran, added, env = item["ran"], Path(item["added"]), None
@@ -1037,6 +1046,8 @@ def _uninstall(args, fx: Effects) -> int:
         if profile not in entry.get("profiles", []) or not release_shared(state, part, profile):
             continue  # another profile still uses it
         try:
+            if part == "ollama":  # the last profile that used Ollama lets it go, also one it did not install
+                _remove_ollama_agent(fx)
             if entry.get("installed_by_us"):
                 if part == "freellmapi":
                     _remove_freellmapi(fl)

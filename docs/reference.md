@@ -592,7 +592,7 @@ Hermes counts every request through the router as the model `auto`. The card on 
 
 ### Uninstall
 
-`uninstall` puts back the router settings that the add actions wrote. On macOS it deletes the LaunchAgent `io.github.lil-clanky.polytropos.ollama.plist` that **Start Ollama** wrote, but it does not stop that Ollama, which runs until you log out or restart. Models downloaded with **Download** stay in Ollama: delete them first if you want them gone.
+`uninstall` puts back the router settings that the add actions wrote. On macOS the LaunchAgent `io.github.lil-clanky.polytropos.ollama.plist` that **Start Ollama** wrote serves every profile, as Ollama does. When no profile uses Ollama any more, uninstall stops that Ollama with `launchctl bootout` and deletes the file, before it deletes the Ollama that install put there. Models downloaded with **Download** stay in Ollama: delete them first if you want them gone.
 <!-- end p2-local-models -->
 <!-- p2-freellmapi-ui -->
 ## FreeLLMAPI in the dashboard
@@ -1167,6 +1167,7 @@ The file holds no B6 cells and no results of `--openai-endpoint` runs. Polytropo
 | `~/.config/systemd/user/polytropos-freellmapi.service` | FreeLLMAPI service on Linux |
 | `~/.local/bin/rtk` | rtk, `rtk.exe` on Windows |
 | `~/.local/bin/ollama`, `~/.local/lib/polytropos/ollama/<version>/` | Ollama on macOS |
+| `~/Library/LaunchAgents/io.github.lil-clanky.polytropos.ollama.plist` | Ollama's start at login on macOS, from the tab's Start Ollama; uninstall stops and deletes it when no profile uses Ollama |
 | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\FreeLLMAPI.lnk` | On Windows, the shortcut that the tab's Start at login makes, so that FreeLLMAPI's Store app starts when you sign in; uninstall leaves it and prints its path |
 
 On Windows the Hermes paths are under `%LOCALAPPDATA%\hermes` instead of `~/.hermes`, and the `polytropos` folders under `~/.local/share`, `~/.local/state` and `~/.cache` are one folder, `%LOCALAPPDATA%\polytropos`. Windows keeps no POSIX modes, so the files marked mode 0600 are as private as their folder in the user's profile.

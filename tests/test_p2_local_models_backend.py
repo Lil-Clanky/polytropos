@@ -409,6 +409,16 @@ def test_delete_tells_a_missing_model():
     assert lm.delete("http://127.0.0.1:11434", "nope", open_=missing) is False
     assert lm.delete("http://127.0.0.1:11434", "qwen3:8b", open_=lambda request, timeout: Streamed(b"")) is True
 
+    def failing(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 500, "boom", {}, None)
+    with pytest.raises(RuntimeError, match="HTTP 500"):
+        lm.delete("http://127.0.0.1:11434", "qwen3:8b", open_=failing)
+
+    def refused(request, timeout):
+        raise ConnectionRefusedError
+    with pytest.raises(RuntimeError, match="Ollama does not answer: ConnectionRefusedError"):
+        lm.delete("http://127.0.0.1:11434", "qwen3:8b", open_=refused)
+
 
 def test_machine_reports_ram_the_guard_hermes_and_the_last_sleep_check(tmp_home):
     home = tmp_home / ".hermes"
