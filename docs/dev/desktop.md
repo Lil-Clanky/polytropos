@@ -136,14 +136,19 @@ So a src file never has an `import` or `export` line; the build refuses one that
 | `35-dk-words.js` | the words for a turn's steps, its summary and a trace line's route; `DkDashboardUrl` |
 | `40-status.js` | the status bar item and `Guard`, an error boundary |
 | `45-dk-strip.js` | the route above the input (`composer.top`) and the step list the page uses too |
+| `45-menu-rtk-graphify.js` | rtk's line in the status bar item's menu: what it cut in 7 days, or that it stopped rewriting |
 | `50-page.js` | the page, its tabs and its sidebar row |
 | `55-dk-views.js` | the page's views beside the overview, a GET that follows the profile, fix buttons, Open in dashboard |
+| `55-memory-pane.js` | the memory graph as a pane beside the chat, with the dashboard's graph and memory model |
 | `60-settings.js` | the settings page and its switches |
 | `62-dk-polymetis.js` | Polymetis's section of the settings page |
 | `70-palette.js` | the palette rows |
 | `75-dk-notify.js` | the notifications |
+| `75-ponytail-band.js` | ponytail's band above the chat input: the level, today's tokens, the last test run, callers left open |
 | `80-dk-composer.js` | the model pill, the model menu's marks and Keep on this machine |
+| `80-achievements.js` | a notice when a badge tier or a level is unlocked |
 | `82-dk-sessions.js` | the chat list's marks (`sessionRow.trailing`) |
+| `85-onboarding.js` | the Desktop step of Setup, and the line above the composer while setup is unfinished |
 | `90-plugin.js` | `activate(ctx)` and the `plugin` object |
 
 All files share one module scope. The build stops when two of them declare the same top-level name (a declaration

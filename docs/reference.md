@@ -6,6 +6,17 @@ This reference covers Polytropos 0.4.0 on Hermes Agent v0.23.2 and v0.23.3. Path
 - [How the router picks a model](#how-the-router-picks-a-model)
 - [The classifier's extra call](#the-classifiers-extra-call)
 - [Dashboard](#dashboard)
+  - [Setup and the welcome dialog](#setup-and-the-welcome-dialog)
+  - [Live routing in the dashboard](#live-routing-in-the-dashboard)
+  - [Local and cloud models](#local-and-cloud-models)
+  - [FreeLLMAPI in the dashboard](#freellmapi-in-the-dashboard)
+  - [Token savers: rtk and graphify](#token-savers-rtk-and-graphify)
+  - [The Polymetis view](#the-polymetis-view)
+  - [The Ponytail view](#the-ponytail-view)
+  - [The Memory view](#the-memory-view)
+  - [Parts, updates and the doctor in the tab](#parts-updates-and-the-doctor-in-the-tab)
+  - [Achievements](#achievements)
+  - [Hermes Desktop](#hermes-desktop)
 - [Settings](#settings)
 - [Memory guard](#memory-guard)
 - [Sleep hold](#sleep-hold)
@@ -16,7 +27,6 @@ This reference covers Polytropos 0.4.0 on Hermes Agent v0.23.2 and v0.23.3. Path
 - [Hermes v0.23.2 notes](#hermes-v0232-notes)
 - [Not included](#not-included)
 - [For maintainers](#for-maintainers)
-- [Achievements](#achievements) <!-- p2-achievements toc -->
 
 ## Commands
 
@@ -450,7 +460,7 @@ The tab works on the profile the dashboard shows. Its server side runs in the da
 | Health | FreeLLMAPI's `/livez` and `/readyz`, Ollama's `/api/version` and `/api/ps` for each local Ollama upstream, the memory guard's readings, the profile's `config.yaml` and the plugins' `plugin.yaml` versions |
 | Today, the week and the routing log | The router's traces, this profile's lines only. Lines from a router before 0.4.0 name no profile; the log marks them with `?`. |
 | Models | Ollama's `/api/tags`, `/api/ps` and `/api/show`, the router's routes, the cached stack-canary matrix (never fetched from here), and FreeLLMAPI's `/v1/models` |
-| Quota | FreeLLMAPI's `/v1/quota-forecast` and `/v1/providers`. These need FreeLLMAPI's unified key, which the server side reads through Hermes's secret scope and never sends to the browser. The "Add a key" links open FreeLLMAPI's own page, `/keys?add=<provider>`. |
+| FreeLLMAPI | FreeLLMAPI's health, models, providers, keys, quota pools and usage, asked by the server side, which reads FreeLLMAPI's unified key through Hermes's secret scope and never sends it to the browser. See [FreeLLMAPI in the dashboard](#freellmapi-in-the-dashboard). |
 | Skills | Polymetis's `decisions.jsonl` and `index-<platform>.json` in `plugin-data/agent-plugin-polymetis-*` in the profile, and its settings |
 | Doctor | `plugin-data/polytropos/doctor-last.json` in the profile, which `hermes polytropos doctor` writes after each run |
 | Memory | Holographic's facts, read with Holographic's own `memory_map.export_map`, which leaves out what looks like a secret, and its scoped stores; the size of `MEMORY.md` and `USER.md` against Hermes's limits; and the notes folder with qmd's last index time |
@@ -473,6 +483,391 @@ The tab's cards on Hermes's own pages use the slots `analytics:top` (where the r
 <!-- foundation: views in the URL, what needs attention, the restart banner -->
 Each view has its own address, such as `/polytropos?view=log`, so reload, Back and Forward keep the view; links in the tab move within the dashboard without loading it again, under a base path too. When the server side has `/attention`, the Overview starts with what needs attention, worst first, each with a button for a fix the server runs or a command to copy, and the status dot shows the worst of them, or a warning when the list cannot be read. A fix's button runs only an action the server lists as available, after the confirmation the server asks for. Without `/attention`, the Overview shows the router notes and the dot follows the health. `GET /status` names `api_version`, the plugin version the dashboard process imported at its start. After an update the browser loads the new page at once while the dashboard runs the old server side until it restarts, so when the two versions differ the tab says "Restart hermes dashboard to finish the update". A part of the tab that fails shows its error with a Reload button, and a card on Hermes's own pages that fails shows nothing. On a plugin SDK of another major version than 1 the tab shows a notice and adds no cards.
 <!-- /foundation -->
+
+<!-- p2-onboarding -->
+## Setup and the welcome dialog
+
+The Polytropos tab's **Setup** view is the first-run checklist of the profile the dashboard shows. Each step checks the profile as it is now and offers the one action that completes it. The dashboard runs that action on its own server, as the Overview's fixes run. When the server does not offer the action, or may not run it on this machine, the step shows the command to run in a terminal instead. When an action ends, the checklist checks again.
+
+| Step | Done when | What completes it |
+|---|---|---|
+| FreeLLMAPI runs | FreeLLMAPI answers | Start FreeLLMAPI or install it; by hand `hermes polytropos service start` or `hermes polytropos install --only freellmapi` |
+| Connect FreeLLMAPI | the profile has FreeLLMAPI's key and providers answer | Connect, after signing in to FreeLLMAPI when it asks; by hand `hermes config set FREELLMAPI_API_KEY <key>` with the unified key from FreeLLMAPI's dashboard |
+| The router is the default model | `model.provider` is `polytropos-router` | Make it the default; by hand `hermes polytropos default`. Uninstall puts back the model you had |
+| A local model, optional | a route holds a model of a local upstream | Add Ollama, or use the llama.cpp server Hermes runs; by hand `hermes config edit` |
+| Memory, optional | a memory provider is set | Set up memory; by hand `hermes polytropos install --only memory`, then restart the gateway |
+| Token savers, optional | ponytail, rtk and graphify are in place | Their installs and ponytail's level; a code graph per project in Token savers, or `graphify update` in a project's folder |
+| Which providers may see prompts, optional | Kilo, AI Horde and OVH are off | Turn them off, or choose providers in FreeLLMAPI's dashboard |
+| Hermes Desktop, optional | Polytropos runs in Hermes Desktop, or you mark it done | In Hermes Desktop, Capabilities, Plugins, turn on Polytropos; a new half shows after Rescan, Reload desktop plugins or a restart |
+| FreeLLMAPI starts at login, optional, Windows only | FreeLLMAPI starts when you sign in | Start at login, or the switch in the tray icon's Compact Panel |
+| Done | you press Finish setup | |
+
+A step's state is Done, To do, Waits (an earlier step comes first), Skipped, Not checked (the check itself failed; `hermes polytropos doctor` says why) or Not for this machine. Skip marks an optional step as not wanted, and it counts as handled until you undo it. A skipped step that gets done later counts as done. Hermes Desktop keeps its plugin switches to itself, so its Polytropos half marks that step done while it runs; without it you mark the step yourself. When an action fails, the step shows the command as well, and the Connect step leads to FreeLLMAPI, where you can sign in. The Router step warns when FreeLLMAPI's own Connect Hermes has made one of its models the default model: turns then skip the router, and only the key that Connect Hermes saved helps Polytropos.
+
+Memory, rtk, ponytail and ponytail's level take effect when the gateway starts again. After those actions the step offers **Restart gateway**, which asks first, because running chats stop and connected channels reconnect, and then restarts the gateway the way Hermes's own System page does. On a Hermes without that, the step shows `hermes gateway restart`.
+
+ponytail adds about 700 tokens to each turn at every level but off; the router keeps its rules out of requests to local models unless `ponytail_local` is `keep`. ponytail's own benchmark finds no gain on small local models such as llama3.2. The level shown is the one the profile's gateway reads when it starts: `PONYTAIL_DEFAULT_MODE` in the profile's `.env`, else `defaultMode` in ponytail's `config.json`, else full. `hermes config set PONYTAIL_DEFAULT_MODE <level>` sets it in the profile's `.env`; restart the gateway after it. When ponytail is installed but turned off, the step says so, with `hermes plugins enable ponytail`. With rtk set up, the step shows how many tokens it saved so far, and whether that counts every agent on this machine or only this profile. graphify maps a codebase from its code alone, without a model and for free; the step says how many of the profile's projects have a map, and Token savers builds one per project.
+
+Once you press Finish setup, Setup shows a short summary: each step in a line, the steps that need a look now with their fix, and Show the checklist. The Overview shows a Setup card with the next step until then.
+
+The first time a profile opens Hermes's web dashboard, a welcome dialog opens over whichever page it shows. It says in three lines what Polytropos does and offers **Set up**, which opens the checklist, and **Later**. Escape and its close button count as Later. The answer is saved in the profile's `plugin-data/polytropos/onboarding.json` and never in the browser, so the welcome shows once per profile, in any browser; the Setup summary has Show the welcome again. When that file cannot be read, the welcome stays closed. Its animation, paths fanning out from a turn to the models, is off when the system asks for reduced motion.
+
+After Later, a line above Hermes's other pages says how many steps are done and which is next, with Open Setup, until every step is done. **Don't remind me** turns it off; it saves the same answer as Finish setup.
+
+In Hermes Desktop, the first time Polytropos runs for a profile it opens its Polytropos page once. While setup is not finished and the welcome was not answered or was answered with Later, a line above the chat's input says how many steps are done and which is next, with Open Polytropos and Don't remind me. The checklist itself is in the web dashboard's Setup view.
+<!-- end p2-onboarding -->
+<!-- p2-live-ui -->
+## Live routing in the dashboard
+
+While a turn runs, the dashboard shows its route as it happens, and a finished turn replays the same way. The tab reads the router's live turns at `/api/plugins/polytropos/live` (see [Live routing](dev/live.md)), which the router writes only with `save_traces: true`. The page asks once a second while a turn runs and every 10 seconds otherwise, only while its browser tab is visible, and at once when it becomes visible again; one ask serves every part of the page.
+
+- **Now.** The Overview's first card after what needs attention: each turn that runs, with what it does now, such as `Thinking on cerebras/qwen-3-235b in the cloud`, its seconds, its chat and its route map. When nothing runs, the last turn in one line, with Show its route.
+- **The status dot.** While a turn runs, a ring beats around the dot in Hermes's sidebar, and its name and tooltip say what the newest turn does.
+- **Routing log.** Under All, one row per turn of Hermes, newest first. A turn of several requests, such as one round of tools each, is one row, with the number of requests under its time. A turn that runs is on top and fills in live. The filters Local, Cloud, Fell back and Errors list single requests instead, each with its own time, tokens and duration, since only some requests of a turn may match. Each row names its chat by the title Hermes gave it, else by its session id, with the platform it came from; the link opens the chat in Hermes (`/chat?resume=<id>`). Enter or a click on a row opens its route map. Show older requests still pages by requests, 50 at a time.
+- **Search the log.** The box above the log keeps the rows whose chat title, session id, platform, route, models (FreeLLMAPI's included) or reasons, such as `connection refused` or `UpstreamDown`, hold every word you type. It looks in the requests loaded so far; Show older requests loads more.
+- **The route map.** A turn's way through its route, left to right: the route and how the turn got it; each model tried, where a model the router passed over or that failed bends away below the line with its reason; FreeLLMAPI's own attempts behind its `auto`, and what answered there: a model, FreeLLMAPI's cache, its replay of an earlier answer or a fusion of several models; the model that answers, which lights up at its first word; how long it thought and answered; and how the request ended, with its time and tokens. The stop that runs now beats and the line into it flows. A turn of several requests shows one request at a time, with buttons for the earlier and later ones. With reduced motion the map shows its final state without movement.
+- **Hermes's Chat page.** A strip at the top with the chat's newest running turn: a small route map, what it does, its seconds and its chat. When nothing runs, the chat's last route in one line. A chat you resumed has its session in the address (`?resume=<id>`), so the strip shows that chat's turns; when Hermes goes on with it under a new session, as after it compressed the conversation, reload the page to follow it. A new chat has no such id, and Hermes does not tell a plugin which chat is on screen, so the strip shows this profile's newest turn of any chat, which with several chats at once can be another chat than the one you look at; it names its chat, and its tooltip says so.
+- **Hermes's Sessions page.** A strip with today's turns, the share a model on this machine answered, the failures and a link to the tab, since Hermes's own pages name only the model `auto`.
+
+The chats' titles come from `/api/plugins/polytropos/sessions/titles?ids=<id>,<id>`: up to 100 session ids of letters, digits and `. _ : -`, 128 characters each, read from the profile's `state.db`, which it opens read-only. It answers `{"titles": {"<id>": "<title>"}}`, leaves out chats without a title, cuts a title at 120 characters, and answers HTTP 400 with `{"error": "..."}` for other ids. The format of everything above, for anything that builds on it, is in [Live UI](dev/live-ui.md).
+<!-- end p2-live-ui -->
+<!-- p2-local-models -->
+## Local and cloud models
+
+The tab's **Models** view shows the models this machine runs and the free cloud models FreeLLMAPI offers, with what the router does with each. The server side is `plugins/polytropos/localmodels.py` and `plugins/polytropos/actions_local_models.py`; [dev/local-models.md](dev/local-models.md) is the contract with the page.
+
+### On this machine
+
+Two runtimes are listed. Ollama stays the default: each local upstream with `runtime: ollama`, or Ollama's usual address `http://127.0.0.1:11434` when the router has none. Next to it the llama.cpp server that Hermes starts for its own local model, found through Hermes's `hermes_cli.local_runtime`. For each runtime the view says whether it is installed and answers, its version and address, which upstream the router uses it as and with which window, and which models are loaded now. Under it is the one step that makes it useful.
+
+| State | What the view offers |
+|---|---|
+| Ollama is not installed | The install command to copy: `curl -fsSL https://ollama.com/install.sh \| sh` on Linux, `irm https://ollama.com/install.ps1 \| iex` on Windows, `hermes polytropos install --only ollama` on macOS |
+| Ollama is installed and does not answer | On macOS, when Polytropos installed it, **Start Ollama and keep it running** (`ollama.start`). Elsewhere the command `ollama serve` to copy |
+| Ollama answers and the router does not use it | **Use local Ollama models** (`ollama.add_local`), with a window of 8,192 to 131,072 tokens, 32,768 by default. An 8,192-token window serves short requests without tools only, and the view says so when you pick it |
+| Hermes's llama.cpp server runs and the router does not use it | **Use Hermes's own local model** (`llamacpp.add_local`), with the window Hermes gives that model: the one its server granted, or for a model it has not loaded yet the one Hermes plans for it. A smaller window can be asked for, a larger one never, since the server refuses a longer prompt. When Polytropos cannot tell that window, it asks you to load the model in Hermes first |
+
+Both add actions accept only an address on this machine. They write an upstream with `local: true`, its `runtime` and the window, and no `api_key_env`: the router hands Hermes's llama.cpp server the key Hermes keeps for it at request time, so `config.yaml` never holds that key. It hands that key only to an upstream at that server's own address; another llama.cpp server, on this machine or elsewhere, never gets it. A router section without `upstreams` gets FreeLLMAPI's upstream, its routes and its classifier written out too, because an `upstreams` section replaces the router's defaults. The model they pick goes first on the `simple` route: Hermes's loaded model, or the downloaded Ollama chat model with the best tool check that fits. They record their changes like setup does, so `uninstall` puts the settings back.
+
+Each model shows its size, the memory its context takes at the upstream's window, whether it fits (see [Fit check](#fit-check); when it does not, the largest window that would), whether it is loaded, its tool check and the routes that hold it. The tool check says where it comes from: **Test tool calling** on this machine, else the published stack-canary matrix for the Ollama version. A chat model that fits and is on no route has **Add to route**, which puts it first on the route you pick and keeps the other routes as saved. **Delete** (`ollama.delete`) removes an Ollama model that nothing uses, after a confirmation. A model stays while a route holds it, while the router's classifier runs on it, or while memory recall searches by meaning with it (`plugins.hermes-memory-store.embedding_model` with `embeddings` on); the row says which. When Ollama answers and holds no chat model, the view offers a small one, `llama3.2:3b`, as a one-click download, unless the public matrix says it fails the tool check on that Ollama version.
+
+A local upstream that a route uses with a `context_window` of 0 gets no requests: the router passes it over. The view says so above the list, with a button that sets a window of 32,768 tokens, and the router's section in Settings marks that field.
+
+### Downloads
+
+**Check the fit** reads the model from ollama.com's registry before anything downloads: its size from the manifest, and the numbers of its layers from the first 512 KiB of its weights file. From those it works out the memory the model's context takes at the window you pick, by default the one the router gives Ollama's models, and compares the model and its context with this machine's RAM. The verdict is one of these: it fits; it is tight, because it fits only once the loaded models are unloaded or with more free memory than now, or on Windows because it would take the RAM in use past the guard's limit; it will not fit, because it needs more than the RAM minus the 4.3 GB Polytropos keeps for the system; or it is unknown. When only its context is too large, the view names the largest window at which it fits and checks that window in one click. A model from another registry, such as `hf.co`, has no size before its download, so its fit is unknown; a weights file whose head does not give the layer numbers is judged on its size alone, and the text says its context adds to that. A model that will not fit gets no download button, only the command `ollama pull <model>` to run yourself. Otherwise **Download** (`ollama.pull`) asks first. The server checks the fit again at the same window and stops before the download when the model will not fit, then shows Ollama's progress lines, and at the end the fit from Ollama's own numbers. When that window is not the router's, the view and the download say so: Settings, Router changes the router's.
+
+### In the cloud
+
+The cloud part lists FreeLLMAPI's models that can answer now and those a route holds, and **Show all models** lists every one. Each model shows its provider, its window, marked when it is under 64,000 tokens, the least Hermes works with, whether it makes tool calls, FreeLLMAPI's status in words (ready, needs a key, exhausted, turned off), the routes that hold it and its last tool check, with **Test tool calling** for a ready one. A filter finds a model by name or provider. FreeLLMAPI's routers (`auto`, `auto:<chain>`, `fusion`) and its aliases (`claude-*-4-5`, its names for a free model, not Claude) are listed apart.
+
+### Tool checks
+
+**Test tool calling** runs the action `canary.run` with one model, which runs `hermes polytropos canary run --model <upstream>/<model>`. `--model` can be given more than once. It tests only those models, local ones too, whether a route holds them or not. Hermes's llama.cpp server gets the key Hermes keeps for it through the variable `POLYTROPOS_RUNTIME_KEY`, set for stack-canary alone, and only when the upstream's address is that server's. The results join the others in `openai-results.json`, and the router prefers a result from this machine to the published matrix.
+
+### Routes in Settings
+
+The route editor offers only models that can answer now: a local chat model that fits this machine, and a cloud model FreeLLMAPI calls ready. They come in groups: *On this machine*, *FreeLLMAPI's routers* and *Cloud models*, and last *Other upstreams*, with the models of an upstream neither list covers, such as one written into `config.yaml` by hand, offered as they are. With a `freellmapi` upstream the editor always offers `freellmapi/auto`, `freellmapi/auto:fast` (the fastest ready model, by FreeLLMAPI's measured speed) and `freellmapi/auto:smart` (the most capable), and explains them. A model that is on a route already and cannot answer stays there, marked with the reason. When the model lists cannot be read, the editor offers every model the router knows and says so. The up and down buttons keep the focus on the moved model and tell screen readers its new place. The row slides there unless the system asks for reduced motion.
+
+### This machine in Settings
+
+The section shows the RAM in use and the memory guard's verdict. Next to it is Hermes's own reading of memory pressure, from the gateway's heartbeat in Hermes 0.23 and later. It also shows the doctor's last sleep check, with its fix and a button that runs the doctor again. Hermes Desktop can keep the computer awake itself (Settings, Keep computer awake, While working); with that on, Polytropos's [Sleep hold](#sleep-hold) can stay off. Where the hold's tool is missing (`systemd-inhibit` on Linux, `caffeinate` on macOS), the section says that the switch does nothing there.
+
+On Windows the guard's two limits are settings. Each is a whole percent of RAM in use from 50 to 99, and the first must be below the second.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `plugins.entries.polytropos.settings.guard_load_warning_pct` | `90` | From this share of RAM in use, local turns pause |
+| `plugins.entries.polytropos.settings.guard_load_critical_pct` | `95` | From this share, a running local turn stops |
+
+The settings refuse other values. A value written by hand that is out of range, or a pair out of order, counts as the defaults.
+
+### Sleep check on Windows and Linux
+
+The doctor's Sleep check also runs on Windows and Linux when the gateway runs in the background. On Windows that is Hermes's gateway script in `gateway-service`, or its Startup entry. The check reads `powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE`, in any language of Windows: it reads the values, not the labels. It gives a `warn` when the PC sleeps on power, with `powercfg /change standby-timeout-ac 0` as the fix, and only notes the timer on battery. On Linux that is a `hermes-gateway*.service` in `~/.config/systemd/user`. The check is `ok` when `sleep.target` and `suspend.target` are masked. It gives a `warn` when GNOME's idle action on power, or logind's `IdleAction`, suspends the machine, and names the command for you to run.
+
+### Hermes's Models page
+
+Hermes counts every request through the router as the model `auto`. The card on its Models page (slot `models:top`) says which models answered them, from the router's [daily tally](dev/tally.md), over 7, 30 or 90 days. It shows the local and cloud split, the five models that answered most, the requests no model took, and the model names Hermes asked for.
+
+### Uninstall
+
+`uninstall` puts back the router settings that the add actions wrote. On macOS it deletes the LaunchAgent `io.github.lil-clanky.polytropos.ollama.plist` that **Start Ollama** wrote, but it does not stop that Ollama, which runs until you log out or restart. Models downloaded with **Download** stay in Ollama: delete them first if you want them gone.
+<!-- end p2-local-models -->
+<!-- p2-freellmapi-ui -->
+## FreeLLMAPI in the dashboard
+
+The tab's **FreeLLMAPI** view, where Quota was, is the one place for FreeLLMAPI. A link or bookmark to `?view=quota` opens it. The browser never talks to FreeLLMAPI and never holds a key: the dashboard's server does the asking, with the routes in [dev/freellmapi.md](dev/freellmapi.md).
+
+- **Health.** One line on how FreeLLMAPI is, and one button for the thing to do. Connect fetches FreeLLMAPI's unified key through its own API and saves it as this profile's `FREELLMAPI_API_KEY`, without copy and paste; Connect again does the same after FreeLLMAPI refused the key; Use the unified key replaces a client key (`sk-cp-...`), with which turns work but quota and usage do not. Start FreeLLMAPI starts the service Polytropos runs or the desktop app, Restart restarts the service, Use port N follows a desktop app that moved, and on Windows Install from the Store opens the Store's own install, which asks you first. Where Polytropos cannot do it, the view shows the command to run. When no provider key works, Test the keys tests the failing ones at once and says what each test found. Below it, what else asks for something: FreeLLMAPI does not start when you sign in, its LAN access is on, its own Connect Hermes replaced the router as the default model, providers that log prompts are on, or an update waits.
+- **Getting started.** FreeLLMAPI's three steps, a provider key, a test request and Connect. As in FreeLLMAPI's own dashboard, they go for good once FreeLLMAPI has a key and has served a request, or when you dismiss them; each profile keeps its own.
+- **Providers.** How many providers have a key, the ones that do with their keys and an on and off switch, and a chip for each one without. A chip or a provider opens its key helper: where to sign up, the free tier and what trips people up, what the provider says it may do with your prompts (logs, trains, human review), the stored keys with a Test button each, the switch, and a field for a new key. The key goes to FreeLLMAPI through the dashboard's server, and FreeLLMAPI tests it at once. The field clears when you send it, and the page never shows the key again. Turning on a provider that logs or trains on prompts asks first, and the view never turns on Kilo, AI Horde or OVH by itself. FreeLLMAPI's offer of the providers that need no key can be accepted one by one, all at once, or dismissed.
+- **Quota outlook.** Each pool FreeLLMAPI counts, in requests, tokens, credits or Neurons, with what is left, how it resets (a fixed schedule, a rolling window, a steady refill, or the provider's own reset time) and when it may run out, in FreeLLMAPI's words. A balance FreeLLMAPI does not know shows as unknown, never as 0. As FreeLLMAPI does, a pool that refills within the hour is not rated, and an empty pool whose reset has passed needs a fresh reading rather than being exhausted. Above the pools, how many providers are healthy or rate limited, and how much of each provider's requests is left. Token, credit and Neuron pools need FreeLLMAPI's dashboard session, see below.
+- **This month.** Requests and tokens per provider since the first of the month, and the caps set on keys.
+- **Service.** How FreeLLMAPI runs here, its release and pin, the address, on Windows which app and whether it starts at sign-in, the dashboard account of a managed install, the last lines of its log and the command that shows more. The same card is on Hermes's Logs page, and on the Overview while FreeLLMAPI is down or unhealthy.
+
+The key helper and the extra pools need a session in FreeLLMAPI's dashboard. The desktop app hands one to Polytropos on this machine, and a managed install signs in with the account it created. Otherwise the view asks once for FreeLLMAPI's dashboard email and password; they go to FreeLLMAPI only, and the session stays in the dashboard's server for FreeLLMAPI's 30 days. FreeLLMAPI's own dashboard answers only on the machine that runs it, so from another device the view says so instead of linking to it.
+
+Hermes's Keys page gets a **FreeLLMAPI key** card: whether `FREELLMAPI_API_KEY` is set and accepted, Connect when it is missing or refused, and Check again, which checks FreeLLMAPI anew rather than repeating the last check. While FreeLLMAPI is down or refuses the key, a short banner above every page says that cloud turns fail, and when the memory guard has paused local turns as well, that nothing can answer now. Dismiss hides it for this outage and profile until the browser tab closes; a new outage shows again, and it never shows while all is well. When a provider's free quota runs low or may run out within the hour, a notice says so once, on whatever page is open, and stays quiet about that pool for six hours.
+<!-- end p2-freellmapi-ui -->
+<!-- p2-rtk-graphify -->
+## Token savers: rtk and graphify
+
+The dashboard's Token savers view (`?view=savers`) shows what rtk and graphify save, and has their switches. `docs/dev/rtk-graphify.md` has the routes and actions.
+
+rtk: the tokens it cut from the agent's command output in the last 7, 30 or 90 UTC days and in all the history it keeps, with their scope, how long those commands ran, and on request the same per project folder. The tokens are rtk's estimate, about four characters of output a token, not tokens a provider counts or bills. rtk counts every agent on the machine in one file; **Count this profile apart** sets `RTK_DB_PATH` in the profile's `.env`, so rtk counts the agent's commands in `<HERMES_HOME>/plugin-data/polytropos/rtk-history.db` from the gateway's next restart. A warning shows when the agent ran at least three commands in the last 24 hours that rtk rewrites and rtk recorded none on those days: its Hermes plugin then is not rewriting them, and the warning names the likely cause. Next to the numbers: rtk's Hermes plugin on or off in this profile (Hermes's own switch, or the `hermes -p <profile> plugins enable rtk-rewrite` command), the days of history rtk keeps, the commands it leaves alone, and whether its telemetry sends anything (rtk sends only when it is on and you agreed, and `RTK_TELEMETRY_DISABLED=1` stops it). Those settings live in rtk's `config.toml` and count for every agent and profile on the machine. rtk ignores that whole file while a `[tracking]`, `[display]`, `[filters]`, `[telemetry]` or `[limits]` table lacks a value; **Complete rtk's settings** adds rtk's own defaults.
+
+graphify: graphify's version against the one Polytropos pins, its skill in this profile and how often Hermes used it, and each project Hermes knows (its projects, the terminal's working folder, the repositories it found and the folders its sessions ran in) with its graph's size, how sure its links are, when it was built, how many commits it is behind and what building it cost. **Build the graph** runs `graphify update`, which reads the code only: no model, no cost. When documents changed, the view says that only the graphify skill's `--update` rebuilds them, with the agent's model. **Keep fresh on commit** installs graphify's git hooks in the repository, also for a project deep in one, after it asks; the off button removes them and keeps your own hook lines. **Add the hint for Hermes** adds a marked section that tells the agent to ask the graph first, to the instructions file Hermes reads in that project (`AGENTS.md`, or its `CLAUDE.md`, `.hermes.md` or `.cursorrules`). **Turn on the query log** sets `GRAPHIFY_QUERY_LOG` in the profile's `.env`, so graphify writes the agent's queries to a file in the profile; the view shows counts per kind only, never the questions. **Show the report** shows graphify's `GRAPH_REPORT.md` as text. **Show the graph** draws the project's 1,500 best connected nodes; choosing one shows what it links to.
+
+Hermes's Analytics page gets a second card, Tokens: rtk's estimate and the share of output it cut, the tokens of the router's requests on this machine and to cloud models, and how many queries graphify answered, in tokens, never in money. The status bar menu of Hermes Desktop gets an rtk line.
+
+Uninstall puts back every change these switches made to `.env` and `config.toml`, and takes the hint's section out of the instructions file, whatever else changed in it. The doctor's warning that rtk is not on PATH now comes with a command that adds `~/.local/bin` to the user's PATH once, and the full doctor run tells whether rtk rewrote the agent's commands lately.
+<!-- end p2-rtk-graphify -->
+<!-- p2-polymetis-ui -->
+## The Polymetis view
+
+The tab's Polymetis view, which was called Skills, shows what Polymetis does in this profile and changes it. It reads
+Polymetis's own code and files, so its numbers are those of `hermes polymetis report`. Its text is English; numbers
+and dates follow the dashboard's language.
+
+**On and off.** The top says whether Hermes loads Polymetis in this profile, with a button that runs Hermes's own
+`hermes plugins enable polymetis` or `disable`. Either one loads or unloads it in the running gateway at once; a chat
+open in a terminal (CLI or TUI) keeps its state until it starts again. Its settings and its log stay.
+
+**The modes.** Each mode says what it changes, for which models and from when:
+
+| Mode | What it changes | From |
+|---|---|---|
+| Watch | Nothing a model gets: Polymetis ranks the skills, gives each session a level and logs it | the next turn |
+| Tips | A hint in the user's message naming up to `max_tips` skills that score at least `min_score`. Every model gets it; a local request that smaller local requests shape drops it | the next turn |
+| Smaller local requests | A request the Polytropos router sends to a local model keeps only `local_tools`, `skill_view` and the session's own skills (lean), or no skill index (none). Cloud models get Hermes's request as it is. It needs the router as the profile's model; the view says when it is not | the next turn; a running session keeps its level |
+| Experiment | A share of new sessions runs without skills, for every model | the gateway's next load of the plugin |
+
+The facts below say which Polymetis the gateway runs and since when, whether the log is on, the open sessions, and
+the skill index. Problems with the settings, as Polymetis reads them and as the running processes found them, come
+with their fix: a button, a command to copy, or the way to Settings. An end date of the experiment without quotes
+makes every new session fail; the view's fix saves it as a string.
+
+**The experiment.** Set a share of new sessions (1 to 100 percent) and a last day, or none to run until you stop it,
+and press Start the experiment. A running gateway starts it at its next load of the plugin: Start now asks Hermes to
+load the gateway's plugins again. Running sessions keep going without a group; a chat open in a terminal starts it at
+its next start. Stop ends it from the next turn. The view shows the sessions open in each group and the report's
+comparison: tool errors, corrections, repeats, failed turns and tokens per turn, for both groups. After a stop, the
+gateway still copies each request until it loads Polymetis again; a restart ends that. When Polymetis refuses the
+experiment's values, such as a share above 100 percent, the view says so and why: none runs until you save a share
+and a last day again, or stop it.
+
+**Decisions.** Each turn as Polymetis decided it, newest first, with the turns that run now; filter them by days,
+platform, level, tip, loaded skills, outcome and group, and page back with Show older decisions. Open one to read why
+the session has its level, how each candidate scored against `min_score` and why it is or is not in the tip, what the
+local request kept, the models that answered, the turn's tokens, tools and outcome, the settings it ran with, and its
+requests in the routing log with their route. A request among the routing log's newest 50 opens there.
+
+**Skills.** Every skill Hermes has in this profile, and each name pinned or blocked, with how often it was a
+candidate, tipped, would have been tipped and loaded, its last scores and when a turn last loaded it. Pin and Block
+save at once. Turn off in Hermes and Turn on in Hermes change the skill for this profile, as Hermes's Skills page
+does; Hermes keeps its essential skills on, and the table says so. Show SKILL.md shows the skill's file. A pin of a
+skill Hermes has off or lacks, or of a blocked skill, has no effect, and the table says so.
+
+**Try a message.** Type a message to see the skills ranked as at a turn, the level a new session would get, the tip,
+and the scale of the scores, with the saved `min_score` and `max_tips` or values to try. The message goes only to the
+dashboard's server, which ranks it with Polymetis's code and keeps nothing.
+
+**The report.** The numbers of `hermes polymetis report` for 7, 30 or 90 days: chats and turns, the tips sent and the
+tips not sent apart, levels per chat and why, platforms, the skills loaded most, local requests, tokens per turn by
+level, outcomes, turns per day, and each turn's best score against `min_score`. The skills no turn loaded (once the
+log covers 14 days) each get Turn off in Hermes, which takes the skill out of the index Hermes sends to every model,
+with Undo, and Block in Polymetis, which only stops Polymetis ranking and tipping it. Hermes keeps its essential skills
+on.
+
+**Polymetis's files.** Where Polymetis keeps its log, status and skill index, their sizes, and Clear the decision log,
+which asks first and cannot be undone.
+
+Not installed, the view offers Install Polymetis, which runs `hermes plugins install Lil-Clanky/polymetis --enable`.
+
+### Settings, Polymetis
+
+Settings, Polymetis holds the same settings with what each changes and from when. A level per platform lists the
+platforms Hermes knows, with its labels, and changes requests only while smaller local requests are on. `local_tools`
+cannot be empty: without a tool, a local model at lean or none can only answer in text. When each setting counts:
+
+| Setting | Counts from |
+|---|---|
+| `apply`, `log`, `max_tips`, `block`, `local_tools` | the next turn |
+| `min_score` | tips from the next turn, levels from the next session |
+| `pin` | ranking from the next turn, the lean local request from the next session |
+| `platform_levels` | the next session |
+| `ablation` | the next load of the plugin; its end from the next turn |
+
+### Elsewhere
+
+The Overview has a Polymetis card: on or off, the mode, the last decision, the experiment and the problems. On
+Hermes's Skills page, the card at the top turns Polymetis on and off and sets its modes and levels per platform at
+once, and a card at the bottom (`skills:bottom`) lists the skills no turn loaded. `hermes polytropos status` has a
+line on Polymetis, and the doctor checks that it is on, that its settings and log folder are fine, that smaller local
+requests can work, and whether an experiment waits for a load of the plugin.
+<!-- end p2-polymetis-ui -->
+<!-- p2-ponytail -->
+## The Ponytail view
+
+The dashboard tab has a view **Ponytail** (`/polytropos?view=ponytail`), laid out like the board of [ponytail](https://github.com/DietrichGebert/ponytail)'s band in Claude Code, for the profile the dashboard shows. It reads Hermes's session store, `state.db` in the profile, read-only for each request, as Hermes's own dashboard pages do. [dev/ponytail.md](dev/ponytail.md) is the contract.
+
+### The board
+
+| Part | What it shows |
+|---|---|
+| Period and project | 7 days, 30 days, 90 days or a year, and all projects or one. A project is the working folder of a chat, its git root when Hermes knows it. The six with the most busy time have a colour; the rest are other projects. |
+| Chats, busy time, cost, tokens | Each with its line per day and the change against the same number of days before. A chat is a Hermes session with the sessions that carry it on: the one after a context compression, and the sessions of its subagents and tools. Busy time is the agent's time from your message to its last reply before your next one, at most two hours a turn. |
+| Per day | A bar per day, split by project, for the measure you pick. **Show as a table** lists the same numbers per active day, newest first. |
+| Chats list | The chats of the period with their busy time, cost, tokens in and out, turns, ponytail's level, the tests after the last change, the callers left open, and reuse. Search filters by title, project, model and platform. |
+| Activity | Busy time per day over the last 12 weeks as a honeycomb, the active days and the streak of active days in a row up to today (or yesterday while today has none yet), and the busiest day, the longest chat and the averages. **Show as a table** lists the active days with their busy time. |
+| Level per chat | ponytail's level per chat (off, lite, full or ultra), read from the marker ponytail writes into the messages it changes. A chat without a marker is "no marker". |
+| Claude Code | Only when ponytail's band in Claude Code has written its files to `~/.config/ponytail/band/` (`$XDG_CONFIG_HOME/ponytail/band/` when that is set; also `~/.config` on Windows). Read only, labelled as Claude Code, and never mixed into Hermes's numbers. A file that cannot be read as a band file is counted, and the lane says its sessions are missing. |
+
+Cost is $0 for turns that FreeLLMAPI or Ollama answered and for turns a plan includes. Otherwise it is the cost Hermes recorded, marked "about" when Hermes estimated it; a total with an estimate in it is "about" too, and the cost number says how many sessions are estimated. A turn without a recorded price has no price, and the board says how many there are; it never makes one up. Tokens and cost count on the day their session started, because Hermes keeps them per session. A message that a rewind, an edit or a regenerate replaced does not count, as in Hermes.
+
+**Share card.** **Share card** opens an image of the project and period on screen, as ponytail's board makes one: busy time, cost, tokens, chats and busy time per day, in the theme's colours. **Save PNG** and **Save SVG** download it. It names the project and no chat.
+
+**Tests and reuse.** The polytropos plugin's `post_tool_call` hook counts what ponytail's band counts in Claude Code, with ponytail's own rules: a terminal command that runs tests, with its exit status and its passed and failed counts, and each `write_file` or `patch` of a code file in a git project. Tests shows the last run after the last change: passed, failed, stale (code changed after it) or not run. A test command that was denied, waits for approval or that the terminal refused is no run. Reuse is the share of the functions a chat's changes used that the project already had, against the ones it defined; it needs at least three names. **Callers open** counts, as ponytail's band does, the lines that still call a function the chat removed or renamed and that nothing defines again; it goes back to 0 once the chat fixes them. The hook writes `plugin-data/polytropos/ponytail-ledger.jsonl` in the profile: times, session ids, exit status, counts, and 12-character hashes of function names. It never stores command output, file content or file paths. The file moves to `.1` past 1 MB, so the two stay under about 2 MB. Git runs on a thread of its own, so a tool call never waits for it.
+
+### The ponytail card
+
+- **Installed.** ponytail's version and commit against the pin in `versions.lock`, and who installed it: Polytropos (recorded, so `uninstall` removes it), Hermes's installer, or neither. When it is missing, the doctor's fix installs it.
+- **On or off.** Whether Hermes loads ponytail in this profile: Hermes loads a plugin only when `plugins.enabled` in `config.yaml` lists it. When the dashboard runs this profile, **Turn on** or **Turn off** uses Hermes's own plugin switch; restart Hermes so running chats follow. Hermes's switch changes the profile the dashboard was started with, so for another profile the card gives the command instead, such as `hermes -p work plugins enable ponytail`.
+- **Default level.** The level for new turns, with a switch for off, lite, full and ultra. The switch runs the action `ponytail.set_level`, which writes `defaultMode` into ponytail's `config.json` (`$XDG_CONFIG_HOME/ponytail/`, `%APPDATA%\ponytail\` on Windows, or `~/.config/ponytail/`), keeps the file's other keys, and records the change, so `hermes polytropos uninstall` puts the old value back. The file is per user of the computer: the level also changes for ponytail in Claude Code, in Codex and in every Hermes profile. Chats pick it up from their next turn without a restart; a Hermes process where someone typed `/ponytail <level>` keeps that level for all its chats until it restarts. When `PONYTAIL_DEFAULT_MODE` is set, in the profile's `.env` or in the environment Hermes runs in, it wins over the file: the card says "Overridden by environment" with where it is set, and the switch is off. When the server does not offer the action, the switch gives the command to type in a chat instead.
+- **Added to each turn.** What ponytail adds to every turn at each level, measured on its installed rules, in characters and about tokens.
+- **Local models.** "Left out on N local turns today": the turns whose request to a local model went without ponytail's rules, with the router's setting `ponytail_local` (`strip`, the default, or `keep`) to change it. The router counts these turns only while its routing log is on (`save_traces`). See [Ponytail and local models](#ponytail-and-local-models).
+- **Platforms.** Per platform (CLI, Telegram, WhatsApp and the others) the chats of the last 30 days, and how many got ponytail's rules.
+- **Commands.** ponytail's commands in Hermes with what they do.
+- **Benchmark.** ponytail's published benchmark, Claude Code + Opus 5.5, labelled as a benchmark with a link to its numbers. The board shows no saving per repository, because nothing measures one.
+- **Doctor.** The doctor's ponytail findings, each with its fix: an action the server runs, or a command to copy. A ponytail folder that neither Hermes nor Polytropos recorded, and a ponytail that Hermes recorded at another commit than the pin, get `hermes plugins remove ponytail` and then `hermes polytropos install --only ponytail`. The doctor's info line names the level, where it comes from and about 700 tokens a turn.
+
+### Shortcut debt and reviews
+
+For this profile's projects in Hermes (the projects of its Desktop sidebar, from `projects.db` in the profile, not the archived ones) and the git projects that its chats worked in over the last 90 days, the eight with the most chats, the view lists the comments that mark a deliberate shortcut, as ponytail's `/ponytail-debt` does: `git grep --no-index --exclude-standard -nE '(#|//|/[*]) ?(shortcut|ponytail):'`, so ignored and binary files are skipped. A project in Hermes shows under its name. No model reads the code, and only the text after the marker reaches the page. Each row is a prompt to copy into a chat in that project, `Fix the shortcut at <file>:<line>`, with the limit and the upgrade path of the convention `shortcut: <the limit>, <when to upgrade>`, and "no trigger" when the comment says neither when nor to what. The count per project and day is kept 90 days in `plugin-data/polytropos/ponytail-debt.json` for the trend. A scan is kept five minutes; Scan again scans now. The marker word can be one of your own (letters, digits, `_` or `-`), kept in `plugin-data/polytropos/ponytail.json`. Below each project are the last `/ponytail-review` and `/ponytail-audit` of the last year in a chat in that project, with their verdict line and counts, read from the answer as well as its form allows, a link that opens that chat, and the command to run it again. The dashboard's chat is a terminal, so the command is copied, not sent; for a project without one, pick its folder as the chat's workspace first.
+
+### The band in Hermes Desktop
+
+Above the chat input, Hermes Desktop shows a ponytail band for that chat: buttons for the four levels with the chat's level pressed (or the default, marked so), the tokens in and out of the profile's chats active today, the chat's last test run and the callers it left open, and Review and Audit. A button sends `/ponytail <level>`, `/ponytail-review` or `/ponytail-audit` to that chat as if you typed it. A level picked so applies to every chat of that Hermes process until it restarts, as `/ponytail <level>` typed by hand does. While ponytail is installed but turned off in the profile, the band says so in one line, with how to turn it on. The band shows nothing while ponytail is not installed or the Polytropos API is not loaded.
+<!-- end p2-ponytail -->
+<!-- p2-memory-ui -->
+## The Memory view
+
+The Memory view of the Polytropos tab shows what Holographic remembers and the notes folder together, and asks you what Holographic cannot settle alone. It stays behind the dashboard's login, and nothing on it shares or exports the text of a fact.
+
+- **Memory.** The provider, how many facts it holds and how many of them ended, the recall budget, whether cloud models get recalled memory, and search by meaning as it really is: off, on with a model that answers, on but failing (with the reason Holographic logged), or on with a model that is missing (with the `ollama pull` command to copy). Facts that look like a secret or an instruction are only counted, and Forget these deletes them after you confirm.
+- **Needs your answer.** Two facts that contradict each other, with the one recall puts first: say which no longer holds, and Holographic ends it. It leaves recall and stays in the fact's history. Then the nightly review's questions: two facts that look the same (Merge them), a fact against a `MEMORY.md` entry (remove the entry, or end the fact), an entry no chat mentioned for a while (remove it, or leave it), and writes that wait for your approval in Hermes (type `/memory pending` in a chat). Ending a fact, a merge and a removal ask first: the page cannot undo them.
+- **This week.** What Holographic stored, corrected, confirmed, ended, merged and forgot, day by day, and when the nightly review ran.
+- **Always in the prompt.** How much of its character limit `MEMORY.md` and `USER.md` each use, and their entries with Edit and Remove. An entry that looks like a secret shows masked, with its file and line, and Mask the secret replaces the secret in the file with Hermes's redaction. Every change asks first, because these files go to every model.
+- **Memory graph.** Facts, people, topics, notes, missing notes and tags in one graph. A fact links to the names in it, names that share facts link to each other, and a note links to the notes it names and to the name it is about. Contradictions, near repeats and open merge questions have lines of their own. A name in more than 40 links is a hub, which Holographic's graph recall never goes through. Filter by kind, ended facts, weak trust, this week and store; typing lights what matches, and Search all facts asks the store. Merged copies, off at first, are the facts Holographic merged into others: they show faded, with a line to the fact they became part of. Picking another store or loading more keeps your filters and your search. The List tab shows the same items as rows, for the keyboard and screen readers. Select an item for its details: a fact's whole text, trust, recalls, dates and history with Correct, Confirm it holds, Forget and its contradictions; a name's facts, the names it shares facts with and its notes, and when the graph did not load its facts, Load more and a search for its name; a note's links and its text.
+- **Notes folder.** How many notes there are, when qmd last indexed them, and Index the notes again, with qmd's own output, and its exit code when it fails. To use another folder, the card shows the command: it sets up the memory part again, so a recall budget you changed in Settings goes back to 500 tokens.
+
+The Memory section of the settings adds **Recall along shared names**, Holographic's `graph_expansion`. It counts once Hermes, and a running gateway, start again.
+
+Hermes Desktop shows the same graph in a **Memory graph** pane, folded at the right edge beside the chat until you open it. While it shows, it asks every 10 seconds, so a fact the agent stores appears within seconds, marked new. Correcting and forgetting stay in the web dashboard.
+<!-- end p2-memory-ui -->
+<!-- p2-parts -->
+## Parts, updates and the doctor in the tab
+
+The tab has a **Parts** view and a **Doctor** view, the Overview lists the companions, and Hermes's Plugins page gets a card **Polytropos parts** (slot `plugins:top`).
+
+**Parts** has a card for every part, grouped by kind. A card says what the part does, its state in a word, the installed version against the pin, its scope (this profile, every profile of this user, or the machine) and where it lives: Hermes's Plugins or MCP page, FreeLLMAPI's address, or the program's path. It has the part's actions and links to the views with its settings or data. The pack's plugins that this profile has, Polymetis, ponytail, superpowers, whatsapp-human-pace and rtk's plugin `rtk-rewrite`, can be turned on and off through Hermes's own switch, from Hermes 0.23.2 on; turning one off asks first. A running gateway keeps a plugin it loaded until it restarts. Polytropos, its router, Holographic and context7 are switched where Hermes manages them.
+
+**Updates.** Check for updates asks GitHub, npm and PyPI once, and its answer counts for a day. The card names each newer release with a link to its notes, and the Hermes release that runs the dashboard. Hermes updates the pack's plugins itself, on its Plugins page or with `hermes plugins update`, and each plugin's card says how that plugin moves; Polytropos's buttons move the programs and FreeLLMAPI to the versions it pins. When the router's trace lines show that the chats still run older router code than the files hold, the view says so with Restart gateway. That uses Hermes's own restart and its question, and on a Hermes without it the view shows `hermes gateway restart` to copy. A restart interrupts the chats that are running.
+
+**stack-canary.** The verdicts behind the router's choice of a model for a tool turn: stack-canary's own runs on the cloud models in the routes (Test the cloud models, which uses some of their free quota), and the published matrix for the local Ollama models, check by check, at the installed Ollama version, with the Ollama versions where a failing model passes. Download the newest verdicts fetches the matrix now, also within the hour after a failed download.
+
+**whatsapp-human-pace.** Holding replies on or off, the shortest and the longest delay in seconds (0 to 86400), and whether replies are made to read like a person's. A save writes the plugin's `settings.json` as `/pace` does, and the gateway reads it at the next message. The disclosure shows as `config.yaml` sets it. The waiting chats show as numbers only: the dashboard never shows the messages. Only the gateway holds the waiting chats, so to answer them now, send `/pace now` in a chat the gateway serves on another platform than WhatsApp. Texts held by a gateway that has stopped since show as such: the plugin sends each chat's texts along with that chat's next message, and `/pace now` does not release them.
+
+**The optional programs.** What install added to the profile, such as a skill or the context7 MCP entry; whether context7's entry has an API key, without showing it (without one, add `CONTEXT7_API_KEY` to the entry's env on Hermes's MCP page); how much disk qmd's models take, which qmd keeps loaded while it runs; and that OpenCode keeps its own copy of FreeLLMAPI's key, with the `setup-opencode` command that gives it the current key. When the router reaches FreeLLMAPI at an address with a user name, password or query, which can hold a key, the page leaves that address out and says how to run the command instead. Polytropos never reads OpenCode's auth file.
+
+**Doctor** shows every check of the last run, grouped by part, worst first, each fix as a button for an action Polytropos runs here or as a command to copy. Run the doctor runs every check. Check a part again runs only the checks that report on that part and puts their results in place of the old ones; the run keeps its time. It runs in the dashboard's process, so a check that reads an environment variable, such as ponytail's `PONYTAIL_DEFAULT_MODE`, reads the dashboard's; the full run reads the profile's. Run the doctor waits while a part is checked again. The run's output and exit code are in a folded block, which is open when the run stopped before it saved results.
+
+The routes are `parts/details`, `parts/pace` (`PUT`) and `parts/doctor`, and the actions `parts.enable`, `parts.disable`, `doctor.part` and `canary.refresh`; [dev/parts.md](dev/parts.md) has their fields.
+<!-- end p2-parts -->
+<!-- p2-achievements -->
+## Achievements
+
+The tab's **Achievements** view, `/polytropos?view=achievements`, shows badges and a level for the profile the dashboard shows. They are counted only from what was recorded for that profile: the router's daily tally, its routing log (the trace lines that name this profile, so those of router 0.4.0 and later), rtk's ledger and the graphify graphs of the profile's projects. Nothing is estimated. Tokens count only when a model counted them itself, `auto` is a choice and not a model, and a request through FreeLLMAPI counts toward a provider only when FreeLLMAPI named it. The router counts only in a profile where it is installed. With `save_traces: false` the router records nothing, so nothing new counts; the view says so and the unlocks so far stay.
+
+The routing log is shared by all profiles and keeps about 10 MB before it rotates. Open Weights Pilgrim, Free Lunch and Fallback Survivor count its lines when the dashboard or Hermes Desktop looks, so a request whose line rotated out before any look never counts for them.
+
+### Badges
+
+Each badge has Hermes's five tiers, Copper, Silver, Gold, Diamond and Olympian, each at a larger count. A badge's card shows its highest tier, the count that unlocks the next one, how far it is, and under **What counts** every tier with the day it was unlocked.
+
+| Badge | Category | Counts | Copper, Silver, Gold, Diamond, Olympian |
+|---|---|---|---|
+| Open Weights Pilgrim | Model Lore | chats in which a model on this machine answered | 1, 3, 10, 30, 100 |
+| Five-Model Flight | Model Lore | different models that answered | 5, 10, 20, 40, 80 |
+| Multi-Model Mage | Model Lore | different models that answered | 10, 20, 40, 80, 160 |
+| Provider Polyglot | Model Lore | providers whose models answered | 2, 3, 5, 8, 12 |
+| Quota Saver | On This Machine | requests a model on this machine answered | 1, 100, 1,000, 10,000, 100,000 |
+| Home-Grown Tokens | On This Machine | tokens that models on this machine counted | 10 thousand to 100 million, times 10 per tier |
+| Unbroken Hearth | On This Machine | the longest run of requests in a row that models on this machine answered | 10, 50, 250, 1,000, 5,000 |
+| Home Majority | On This Machine | the longest run of days in a row on which models on this machine answered at least half of the requests | 2, 7, 30, 90, 365 |
+| Free Lunch | Routing | tokens that FreeLLMAPI's providers counted | 10 thousand to 100 million, times 10 per tier |
+| Many Ways | Routing | requests for the model `local`, `cloud` or a route's name instead of `auto` | 1, 25, 250, 2,500, 25,000 |
+| Fallback Survivor | Routing | requests that another model answered after one failed, when the router or FreeLLMAPI went on to the next; a first answer the router kept because no other model answered does not count | 1, 25, 250, 2,500, 25,000 |
+| Long Voyage | Routing | days on which the router answered a request | 1, 7, 30, 100, 365 |
+| Steady Course | Routing | the longest run of days in a row on which the router answered a request | 3, 7, 30, 90, 365 |
+| Privacy Keeper | Privacy and Thrift | requests to a cloud model that left stored memories out | 1, 50, 500, 5,000, 50,000 |
+| Lean Ponytail | Privacy and Thrift | requests to a local model that left ponytail's rules out | 1, 100, 1,000, 10,000, 100,000 |
+| Output Trimmer | Privacy and Thrift | tokens that rtk's ledger says it saved | 10 thousand to 100 million, times 10 per tier |
+| Mapmaker | Privacy and Thrift | projects whose graphify graph Polytropos saw built at the project's latest commit | 1, 2, 4, 8, 16 |
+
+The four Model Lore badges are Hermes's own, with its names and tiers. Hermes's Achievements page reads its session records, where every turn the router answers runs on the model `auto`, so it keeps them locked. Polytropos counts them from the models that really answered. Output Trimmer reads the profile's own rtk ledger when its `.env` names `RTK_DB_PATH`, which **Count this profile apart** in the **Token savers** view sets, and otherwise rtk's ledger for the whole machine, where every program that runs its commands through rtk counts; its card says which. Mapmaker reads the projects of the **Token savers** view at most every 10 minutes: a project counts once its graph is at its latest commit, and stays counted when the graph falls behind later.
+
+### Levels
+
+Requests earn XP: 3 for each request a model on this machine answered, 1 for each request a cloud model answered, and 1 for each request to a cloud model that left stored memories out. Each level needs more XP than the one before: level 2 starts at 50 XP, level 5 at 1,600, level 10 at 12,150 and level 20 at 78,678. Each level has a rank, from Deckhand at level 1 to Polytropos at level 20. The view shows the level, the rank, the XP to the next level, and how XP is earned.
+
+Beside the level, the view shows the streak, the days in a row up to today on which the router answered a request (today counts once it has one, and does not end the streak before it is over), the longest streak, and the active days among the last 84, as ponytail's board counts them.
+
+### Unlocks
+
+An unlock is a badge's tier or a level. Polytropos keeps them with their time in `$HERMES_HOME/plugin-data/polytropos/achievements.json`, with the counts so far: each tally day goes into the file once it is two days old, and every count keeps the highest value it showed. So no unlock, level or count goes back when the tally drops old days, the routing log rotates, or a new machine starts without the tally; a card never shows a count below a tier it unlocked. A tier reached before the file was started over shows no date. The file holds no message text and no keys; it keeps a chat only as a short hash of its session id, to count each chat once. Uninstall leaves the file, `hermes polytropos purge` deletes it, and `hermes backup` takes it along. A file that cannot be read is moved aside as `achievements.json.broken-<time>`, and counting starts over from what the tally and the routing log still hold.
+
+Nothing counts in the background: the dashboard asks once a minute while its browser tab is visible, and Hermes Desktop at most once a minute while its window is visible. The first look takes in the past quietly. After that, each new unlock shows once:
+
+- In the web dashboard, on any page: a toast such as "Unlocked: Quota Saver, Silver" or "Level 4 reached: Rigger", and the badge rising at the top right for a moment. When the system asks for reduced motion, the toast shows without the badge.
+- In Hermes Desktop: a notice, "Polytropos: achievement unlocked" or "Polytropos: level up".
+
+When several unlocks arrive together, one toast names the newest and how many more came with it. An unlock that one of them showed is not shown again by the other, or by another browser tab, unless both looked within the same 20 seconds.
+
+### Share cards
+
+Each unlocked badge in the view has a **Share** button. It draws the badge as an image of 1200 by 630 pixels, the size of Hermes's own share cards and the one social sites show whole, in the dashboard's colours: the badge's icon in its tier's colour, its name, tier, count and description, and the level. **Download PNG** saves it, and **Copy image** puts it on the clipboard where the browser allows that (on `https` or `localhost`). The image is drawn in the browser and goes nowhere else; there is no share link.
+
+### On Hermes's Achievements page
+
+Hermes's own Achievements page gets a **Polytropos** section above its list, with the four Model Lore badges as Polytropos counts them, the level and a link to the view. It is not shown in a profile without the router where nothing was unlocked.
+
+The routes are `GET /api/plugins/polytropos/achievements` and `POST /api/plugins/polytropos/achievements/seen`, which takes `{"n": <the number of the newest unlock shown>}`. [docs/dev/achievements.md](dev/achievements.md) lists every field.
+<!-- end p2-achievements -->
+<!-- p2-desktop -->
+## Hermes Desktop
+
+Hermes's desktop app does not show the web dashboard's tabs. Polytropos brings a part of its own for it, `plugins/polytropos/desktop/plugin.js`, which the app copies from the installed plugin. It stays off until you turn it on under Capabilities, Plugins. A new or updated version shows after a restart of the app, Rescan on that page, or Reload desktop plugins in the command palette. It asks the same server side as the web dashboard, so the `polytropos` plugin must be enabled in the profile the app shows; otherwise it says `Polytropos not loaded` and gives the command that enables it. It follows the profile the app shows, and never sees a key.
+
+- **The route above the input.** While a turn runs on the router, a line right above the input draws its steps from left to right: the route, the models it passed over (dashed), failed tries (red) and the model that answers, green on this machine and in the app's accent colour in the cloud. A screen reader hears each step in words. Four seconds after the turn ends, the line folds to a summary such as `Polytropos: qwen3:8b · local · 2.4 s · 1.2k in · 300 out`, which stays until the next turn or until you close it. Each input follows its own chat, so a split view shows the route of each chat.
+- **The status bar.** On the right of the status bar, what the router does while a turn runs, such as `Polytropos: Trying qwen3:8b`, and otherwise the overall state with today's local share, such as `Polytropos ok · 80% local today`, or the worst problem by name, such as `FreeLLMAPI down`. Its menu has what the router does now, the health checks, today's split, the last route and the two free quota pools with the least left, and the items Open Polytropos, Open the routing log and Run Polytropos doctor. A right-click on the status bar hides it.
+- **The page.** The row Polytropos in the sidebar opens a page with five views. **Now** shows the turns of the last 10 minutes with their routes. **Overview** shows the health, what needs attention with a button for its fix or a command to copy, today's requests, the doctor's last run and the versions. **Routing log** shows the router's requests, 30 at a time, each with its route when you open it. **Models** shows where each of the router's models runs, the local models with their size, whether they are loaded and fit, their tool check and the routes that use them, and FreeLLMAPI's models. **FreeLLMAPI** shows its health with the fix, and its free quota pools, lowest first, with when each resets. The arrow keys, Home and End move between the views. Where the web dashboard has more, such as the log's filters or the editor for the routes, a button opens the same view there, at `http://127.0.0.1:9119/polytropos?view=<view>`. When the app cannot open it, the button says to start the dashboard with `hermes dashboard`.
+- **Settings.** Settings, Plugins, Polytropos has the router's main switches: the steps (`show_steps`), the routing log (`save_traces`), stored memories for cloud models (`memory_to_cloud`) and ponytail's rules for local models (`ponytail_local`). A switch saves at once through the same settings API as the web dashboard, see [Settings in the tab](#settings-in-the-tab), and applies from the next turn. The routes show read-only, with a button that opens them in the web dashboard. With Polymetis installed, the page also has its switches (a tip for strong models, smaller requests for local models, the log of its choices) and two numbers (the least match for a tip, skills per tip), which save when you leave the field or press Enter; its skill lists and its level per platform show read-only, with a button that opens them in the web dashboard. The memory guard and keep awake are under the same page as Agent settings, and the FreeLLMAPI key is on Settings, Providers, API keys.
+- **Commands.** The command palette has Open Polytropos, Run Polytropos doctor, Open Polytropos routing log and Open FreeLLMAPI in Polytropos.
+- **Notifications.** When FreeLLMAPI stops or moves to another port, a free quota pool runs low or the memory guard pauses local models, the app says so once. A FreeLLMAPI that is not installed is not a problem. In the app each is a message. While the app is in the background, one system notification names all of them and opens the page when you click it; in the first seconds after the app connects to Hermes it waits, since Hermes drops system notifications then. Each kind comes at most once per 10 minutes, and again only after its cause has gone and come back. The app's own setting for plugin notifications applies.
+- **The model menu.** In a chat on the router, the model pill reads `Polytropos ·` and the model that answered last, such as `Polytropos · qwen3:8b`. The app asks for the pill's words by the model's name only, so they show only while that name is surely the router's for every chat on screen; otherwise, for example next to a chat on another provider's model of the same name, the pill keeps the app's own words. The model menu marks each of the router's models with where its requests can run: `local`, `cloud`, `local + cloud` or `no model`.
+- **Keep on this machine.** In a chat on the router, the button **Keep on this machine** at the end of the line right above the input switches that chat to the router's model `local`, and back to `auto` when you press it again, as choosing the model in the model menu does for one chat. When no route holds a model on this machine, the button says so and does nothing. When Hermes asks to confirm the switch, the app's own confirm dialog asks you. When Hermes applies it from the next turn, the app says so.
+- **The chat list.** Each chat in the sidebar ends with where its requests ran: `local`, `cloud`, or the share that ran on this machine, such as `40%`. The share includes the sessions that a context compression continued the chat in. The marks come from the routing log, so a chat it does not know shows nothing, and with `save_traces: false` nothing shows.
+
+### The TUI widget
+
+A full `hermes polytropos install` puts a widget for Hermes's TUI in `$HERMES_HOME/tui-widgets/polytropos.mjs`, and `uninstall` removes it unless you changed the file. In `hermes`, `/polytropos-glance` opens a small card with what the router does now or the last route, today's local and cloud split with a bar, and the free quota pool with the least left. Run `/polytropos-glance` again to close it. The card reads the router's files on this machine and asks no server. The pools come from the last look at FreeLLMAPI's quota: a turn takes one at most every 5 minutes while the widget is installed, and Hermes Desktop once a minute while it runs. Until one did, the card says `lowest pool: not known yet`.
+
+### Routes for the app
+
+The app asks three routes beyond the web dashboard's, all `GET` under `/api/plugins/polytropos/`. `/desktop/models` says where each of the router's models runs. `/desktop/sessions?ids=<id>,<id>` gives the models of up to 100 chats, each with the sessions its compactions continued it in, which it reads from Hermes's `state.db` without writing to it. `/desktop/glance` gives today's counts and the three free quota pools with the least left, and leaves those pools, names and numbers only, in the folder `glance` of Polytropos's state folder for the TUI widget: `$XDG_STATE_HOME/polytropos`, else `~/.local/state/polytropos`, on Windows `%LOCALAPPDATA%\polytropos`. See [The Desktop half](dev/desktop.md).
+<!-- end p2-desktop -->
 
 ## Settings
 
@@ -868,387 +1263,3 @@ The job needs the repository setting "Allow GitHub Actions to create and approve
 
 CI (`.github/workflows/test.yml`) runs on `ubuntu-latest`, `macos-latest` and `windows-latest` with Python 3.11 and 3.13. It installs `openai>=2`, `pytest`, `pyyaml`, `fastapi` and `httpx`, runs `python scripts/sync_shared.py --check` and then `python -m pytest -q -m "not e2e"`. The router tests run against a fake OpenAI-compatible server on loopback, `tests/fake_openai.py`, and the `tmp_home` fixture points `HOME`, `HERMES_HOME` and the XDG folders at a temporary folder. The end-to-end tests in `tests/e2e` are marked `e2e` and run only on your own machine with `POLYTROPOS_E2E=1`. `python scripts/hermes_sandbox.py build-root .sandbox/e2e` builds their root, and `scripts/hermes_sandbox.py` makes the isolated Hermes homes inside it. The README's development section says how to run them.
 
-<!-- p2-parts -->
-## Parts, updates and the doctor in the tab
-
-The tab has a **Parts** view and a **Doctor** view, the Overview lists the companions, and Hermes's Plugins page gets a card **Polytropos parts** (slot `plugins:top`).
-
-**Parts** has a card for every part, grouped by kind. A card says what the part does, its state in a word, the installed version against the pin, its scope (this profile, every profile of this user, or the machine) and where it lives: Hermes's Plugins or MCP page, FreeLLMAPI's address, or the program's path. It has the part's actions and links to the views with its settings or data. The pack's plugins that this profile has, Polymetis, ponytail, superpowers, whatsapp-human-pace and rtk's plugin `rtk-rewrite`, can be turned on and off through Hermes's own switch, from Hermes 0.23.2 on; turning one off asks first. A running gateway keeps a plugin it loaded until it restarts. Polytropos, its router, Holographic and context7 are switched where Hermes manages them.
-
-**Updates.** Check for updates asks GitHub, npm and PyPI once, and its answer counts for a day. The card names each newer release with a link to its notes, and the Hermes release that runs the dashboard. Hermes updates the pack's plugins itself, on its Plugins page or with `hermes plugins update`, and each plugin's card says how that plugin moves; Polytropos's buttons move the programs and FreeLLMAPI to the versions it pins. When the router's trace lines show that the chats still run older router code than the files hold, the view says so with Restart gateway. That uses Hermes's own restart and its question, and on a Hermes without it the view shows `hermes gateway restart` to copy. A restart interrupts the chats that are running.
-
-**stack-canary.** The verdicts behind the router's choice of a model for a tool turn: stack-canary's own runs on the cloud models in the routes (Test the cloud models, which uses some of their free quota), and the published matrix for the local Ollama models, check by check, at the installed Ollama version, with the Ollama versions where a failing model passes. Download the newest verdicts fetches the matrix now, also within the hour after a failed download.
-
-**whatsapp-human-pace.** Holding replies on or off, the shortest and the longest delay in seconds (0 to 86400), and whether replies are made to read like a person's. A save writes the plugin's `settings.json` as `/pace` does, and the gateway reads it at the next message. The disclosure shows as `config.yaml` sets it. The waiting chats show as numbers only: the dashboard never shows the messages. Only the gateway holds the waiting chats, so to answer them now, send `/pace now` in a chat the gateway serves on another platform than WhatsApp. Texts held by a gateway that has stopped since show as such: the plugin sends each chat's texts along with that chat's next message, and `/pace now` does not release them.
-
-**The optional programs.** What install added to the profile, such as a skill or the context7 MCP entry; whether context7's entry has an API key, without showing it (without one, add `CONTEXT7_API_KEY` to the entry's env on Hermes's MCP page); how much disk qmd's models take, which qmd keeps loaded while it runs; and that OpenCode keeps its own copy of FreeLLMAPI's key, with the `setup-opencode` command that gives it the current key. When the router reaches FreeLLMAPI at an address with a user name, password or query, which can hold a key, the page leaves that address out and says how to run the command instead. Polytropos never reads OpenCode's auth file.
-
-**Doctor** shows every check of the last run, grouped by part, worst first, each fix as a button for an action Polytropos runs here or as a command to copy. Run the doctor runs every check. Check a part again runs only the checks that report on that part and puts their results in place of the old ones; the run keeps its time. It runs in the dashboard's process, so a check that reads an environment variable, such as ponytail's `PONYTAIL_DEFAULT_MODE`, reads the dashboard's; the full run reads the profile's. Run the doctor waits while a part is checked again. The run's output and exit code are in a folded block, which is open when the run stopped before it saved results.
-
-The routes are `parts/details`, `parts/pace` (`PUT`) and `parts/doctor`, and the actions `parts.enable`, `parts.disable`, `doctor.part` and `canary.refresh`; [dev/parts.md](dev/parts.md) has their fields.
-<!-- end p2-parts -->
-<!-- p2-freellmapi-ui -->
-## FreeLLMAPI in the dashboard
-
-The tab's **FreeLLMAPI** view, where Quota was, is the one place for FreeLLMAPI. A link or bookmark to `?view=quota` opens it. The browser never talks to FreeLLMAPI and never holds a key: the dashboard's server does the asking, with the routes in [dev/freellmapi.md](dev/freellmapi.md).
-
-- **Health.** One line on how FreeLLMAPI is, and one button for the thing to do. Connect fetches FreeLLMAPI's unified key through its own API and saves it as this profile's `FREELLMAPI_API_KEY`, without copy and paste; Connect again does the same after FreeLLMAPI refused the key; Use the unified key replaces a client key (`sk-cp-...`), with which turns work but quota and usage do not. Start FreeLLMAPI starts the service Polytropos runs or the desktop app, Restart restarts the service, Use port N follows a desktop app that moved, and on Windows Install from the Store opens the Store's own install, which asks you first. Where Polytropos cannot do it, the view shows the command to run. When no provider key works, Test the keys tests the failing ones at once and says what each test found. Below it, what else asks for something: FreeLLMAPI does not start when you sign in, its LAN access is on, its own Connect Hermes replaced the router as the default model, providers that log prompts are on, or an update waits.
-- **Getting started.** FreeLLMAPI's three steps, a provider key, a test request and Connect. As in FreeLLMAPI's own dashboard, they go for good once FreeLLMAPI has a key and has served a request, or when you dismiss them; each profile keeps its own.
-- **Providers.** How many providers have a key, the ones that do with their keys and an on and off switch, and a chip for each one without. A chip or a provider opens its key helper: where to sign up, the free tier and what trips people up, what the provider says it may do with your prompts (logs, trains, human review), the stored keys with a Test button each, the switch, and a field for a new key. The key goes to FreeLLMAPI through the dashboard's server, and FreeLLMAPI tests it at once. The field clears when you send it, and the page never shows the key again. Turning on a provider that logs or trains on prompts asks first, and the view never turns on Kilo, AI Horde or OVH by itself. FreeLLMAPI's offer of the providers that need no key can be accepted one by one, all at once, or dismissed.
-- **Quota outlook.** Each pool FreeLLMAPI counts, in requests, tokens, credits or Neurons, with what is left, how it resets (a fixed schedule, a rolling window, a steady refill, or the provider's own reset time) and when it may run out, in FreeLLMAPI's words. A balance FreeLLMAPI does not know shows as unknown, never as 0. As FreeLLMAPI does, a pool that refills within the hour is not rated, and an empty pool whose reset has passed needs a fresh reading rather than being exhausted. Above the pools, how many providers are healthy or rate limited, and how much of each provider's requests is left. Token, credit and Neuron pools need FreeLLMAPI's dashboard session, see below.
-- **This month.** Requests and tokens per provider since the first of the month, and the caps set on keys.
-- **Service.** How FreeLLMAPI runs here, its release and pin, the address, on Windows which app and whether it starts at sign-in, the dashboard account of a managed install, the last lines of its log and the command that shows more. The same card is on Hermes's Logs page, and on the Overview while FreeLLMAPI is down or unhealthy.
-
-The key helper and the extra pools need a session in FreeLLMAPI's dashboard. The desktop app hands one to Polytropos on this machine, and a managed install signs in with the account it created. Otherwise the view asks once for FreeLLMAPI's dashboard email and password; they go to FreeLLMAPI only, and the session stays in the dashboard's server for FreeLLMAPI's 30 days. FreeLLMAPI's own dashboard answers only on the machine that runs it, so from another device the view says so instead of linking to it.
-
-Hermes's Keys page gets a **FreeLLMAPI key** card: whether `FREELLMAPI_API_KEY` is set and accepted, Connect when it is missing or refused, and Check again, which checks FreeLLMAPI anew rather than repeating the last check. While FreeLLMAPI is down or refuses the key, a short banner above every page says that cloud turns fail, and when the memory guard has paused local turns as well, that nothing can answer now. Dismiss hides it for this outage and profile until the browser tab closes; a new outage shows again, and it never shows while all is well. When a provider's free quota runs low or may run out within the hour, a notice says so once, on whatever page is open, and stays quiet about that pool for six hours.
-<!-- end p2-freellmapi-ui -->
-<!-- p2-local-models -->
-## Local and cloud models
-
-The tab's **Models** view shows the models this machine runs and the free cloud models FreeLLMAPI offers, with what the router does with each. The server side is `plugins/polytropos/localmodels.py` and `plugins/polytropos/actions_local_models.py`; [dev/local-models.md](dev/local-models.md) is the contract with the page.
-
-### On this machine
-
-Two runtimes are listed. Ollama stays the default: each local upstream with `runtime: ollama`, or Ollama's usual address `http://127.0.0.1:11434` when the router has none. Next to it the llama.cpp server that Hermes starts for its own local model, found through Hermes's `hermes_cli.local_runtime`. For each runtime the view says whether it is installed and answers, its version and address, which upstream the router uses it as and with which window, and which models are loaded now. Under it is the one step that makes it useful.
-
-| State | What the view offers |
-|---|---|
-| Ollama is not installed | The install command to copy: `curl -fsSL https://ollama.com/install.sh \| sh` on Linux, `irm https://ollama.com/install.ps1 \| iex` on Windows, `hermes polytropos install --only ollama` on macOS |
-| Ollama is installed and does not answer | On macOS, when Polytropos installed it, **Start Ollama and keep it running** (`ollama.start`). Elsewhere the command `ollama serve` to copy |
-| Ollama answers and the router does not use it | **Use local Ollama models** (`ollama.add_local`), with a window of 8,192 to 131,072 tokens, 32,768 by default. An 8,192-token window serves short requests without tools only, and the view says so when you pick it |
-| Hermes's llama.cpp server runs and the router does not use it | **Use Hermes's own local model** (`llamacpp.add_local`), with the window Hermes gives that model: the one its server granted, or for a model it has not loaded yet the one Hermes plans for it. A smaller window can be asked for, a larger one never, since the server refuses a longer prompt. When Polytropos cannot tell that window, it asks you to load the model in Hermes first |
-
-Both add actions accept only an address on this machine. They write an upstream with `local: true`, its `runtime` and the window, and no `api_key_env`: the router hands Hermes's llama.cpp server the key Hermes keeps for it at request time, so `config.yaml` never holds that key. It hands that key only to an upstream at that server's own address; another llama.cpp server, on this machine or elsewhere, never gets it. A router section without `upstreams` gets FreeLLMAPI's upstream, its routes and its classifier written out too, because an `upstreams` section replaces the router's defaults. The model they pick goes first on the `simple` route: Hermes's loaded model, or the downloaded Ollama chat model with the best tool check that fits. They record their changes like setup does, so `uninstall` puts the settings back.
-
-Each model shows its size, the memory its context takes at the upstream's window, whether it fits (see [Fit check](#fit-check); when it does not, the largest window that would), whether it is loaded, its tool check and the routes that hold it. The tool check says where it comes from: **Test tool calling** on this machine, else the published stack-canary matrix for the Ollama version. A chat model that fits and is on no route has **Add to route**, which puts it first on the route you pick and keeps the other routes as saved. **Delete** (`ollama.delete`) removes an Ollama model that nothing uses, after a confirmation. A model stays while a route holds it, while the router's classifier runs on it, or while memory recall searches by meaning with it (`plugins.hermes-memory-store.embedding_model` with `embeddings` on); the row says which. When Ollama answers and holds no chat model, the view offers a small one, `llama3.2:3b`, as a one-click download, unless the public matrix says it fails the tool check on that Ollama version.
-
-A local upstream that a route uses with a `context_window` of 0 gets no requests: the router passes it over. The view says so above the list, with a button that sets a window of 32,768 tokens, and the router's section in Settings marks that field.
-
-### Downloads
-
-**Check the fit** reads the model from ollama.com's registry before anything downloads: its size from the manifest, and the numbers of its layers from the first 512 KiB of its weights file. From those it works out the memory the model's context takes at the window you pick, by default the one the router gives Ollama's models, and compares the model and its context with this machine's RAM. The verdict is one of these: it fits; it is tight, because it fits only once the loaded models are unloaded or with more free memory than now, or on Windows because it would take the RAM in use past the guard's limit; it will not fit, because it needs more than the RAM minus the 4.3 GB Polytropos keeps for the system; or it is unknown. When only its context is too large, the view names the largest window at which it fits and checks that window in one click. A model from another registry, such as `hf.co`, has no size before its download, so its fit is unknown; a weights file whose head does not give the layer numbers is judged on its size alone, and the text says its context adds to that. A model that will not fit gets no download button, only the command `ollama pull <model>` to run yourself. Otherwise **Download** (`ollama.pull`) asks first. The server checks the fit again at the same window and stops before the download when the model will not fit, then shows Ollama's progress lines, and at the end the fit from Ollama's own numbers. When that window is not the router's, the view and the download say so: Settings, Router changes the router's.
-
-### In the cloud
-
-The cloud part lists FreeLLMAPI's models that can answer now and those a route holds, and **Show all models** lists every one. Each model shows its provider, its window, marked when it is under 64,000 tokens, the least Hermes works with, whether it makes tool calls, FreeLLMAPI's status in words (ready, needs a key, exhausted, turned off), the routes that hold it and its last tool check, with **Test tool calling** for a ready one. A filter finds a model by name or provider. FreeLLMAPI's routers (`auto`, `auto:<chain>`, `fusion`) and its aliases (`claude-*-4-5`, its names for a free model, not Claude) are listed apart.
-
-### Tool checks
-
-**Test tool calling** runs the action `canary.run` with one model, which runs `hermes polytropos canary run --model <upstream>/<model>`. `--model` can be given more than once. It tests only those models, local ones too, whether a route holds them or not. Hermes's llama.cpp server gets the key Hermes keeps for it through the variable `POLYTROPOS_RUNTIME_KEY`, set for stack-canary alone, and only when the upstream's address is that server's. The results join the others in `openai-results.json`, and the router prefers a result from this machine to the published matrix.
-
-### Routes in Settings
-
-The route editor offers only models that can answer now: a local chat model that fits this machine, and a cloud model FreeLLMAPI calls ready. They come in groups: *On this machine*, *FreeLLMAPI's routers* and *Cloud models*, and last *Other upstreams*, with the models of an upstream neither list covers, such as one written into `config.yaml` by hand, offered as they are. With a `freellmapi` upstream the editor always offers `freellmapi/auto`, `freellmapi/auto:fast` (the fastest ready model, by FreeLLMAPI's measured speed) and `freellmapi/auto:smart` (the most capable), and explains them. A model that is on a route already and cannot answer stays there, marked with the reason. When the model lists cannot be read, the editor offers every model the router knows and says so. The up and down buttons keep the focus on the moved model and tell screen readers its new place. The row slides there unless the system asks for reduced motion.
-
-### This machine in Settings
-
-The section shows the RAM in use and the memory guard's verdict. Next to it is Hermes's own reading of memory pressure, from the gateway's heartbeat in Hermes 0.23 and later. It also shows the doctor's last sleep check, with its fix and a button that runs the doctor again. Hermes Desktop can keep the computer awake itself (Settings, Keep computer awake, While working); with that on, Polytropos's [Sleep hold](#sleep-hold) can stay off. Where the hold's tool is missing (`systemd-inhibit` on Linux, `caffeinate` on macOS), the section says that the switch does nothing there.
-
-On Windows the guard's two limits are settings. Each is a whole percent of RAM in use from 50 to 99, and the first must be below the second.
-
-| Key | Default | Meaning |
-|---|---|---|
-| `plugins.entries.polytropos.settings.guard_load_warning_pct` | `90` | From this share of RAM in use, local turns pause |
-| `plugins.entries.polytropos.settings.guard_load_critical_pct` | `95` | From this share, a running local turn stops |
-
-The settings refuse other values. A value written by hand that is out of range, or a pair out of order, counts as the defaults.
-
-### Sleep check on Windows and Linux
-
-The doctor's Sleep check also runs on Windows and Linux when the gateway runs in the background. On Windows that is Hermes's gateway script in `gateway-service`, or its Startup entry. The check reads `powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE`, in any language of Windows: it reads the values, not the labels. It gives a `warn` when the PC sleeps on power, with `powercfg /change standby-timeout-ac 0` as the fix, and only notes the timer on battery. On Linux that is a `hermes-gateway*.service` in `~/.config/systemd/user`. The check is `ok` when `sleep.target` and `suspend.target` are masked. It gives a `warn` when GNOME's idle action on power, or logind's `IdleAction`, suspends the machine, and names the command for you to run.
-
-### Hermes's Models page
-
-Hermes counts every request through the router as the model `auto`. The card on its Models page (slot `models:top`) says which models answered them, from the router's [daily tally](dev/tally.md), over 7, 30 or 90 days. It shows the local and cloud split, the five models that answered most, the requests no model took, and the model names Hermes asked for.
-
-### Uninstall
-
-`uninstall` puts back the router settings that the add actions wrote. On macOS it deletes the LaunchAgent `io.github.lil-clanky.polytropos.ollama.plist` that **Start Ollama** wrote, but it does not stop that Ollama, which runs until you log out or restart. Models downloaded with **Download** stay in Ollama: delete them first if you want them gone.
-<!-- end p2-local-models -->
-<!-- p2-live-ui -->
-## Live routing in the dashboard
-
-While a turn runs, the dashboard shows its route as it happens, and a finished turn replays the same way. The tab reads the router's live turns at `/api/plugins/polytropos/live` (see [Live routing](dev/live.md)), which the router writes only with `save_traces: true`. The page asks once a second while a turn runs and every 10 seconds otherwise, only while its browser tab is visible, and at once when it becomes visible again; one ask serves every part of the page.
-
-- **Now.** The Overview's first card after what needs attention: each turn that runs, with what it does now, such as `Thinking on cerebras/qwen-3-235b in the cloud`, its seconds, its chat and its route map. When nothing runs, the last turn in one line, with Show its route.
-- **The status dot.** While a turn runs, a ring beats around the dot in Hermes's sidebar, and its name and tooltip say what the newest turn does.
-- **Routing log.** Under All, one row per turn of Hermes, newest first. A turn of several requests, such as one round of tools each, is one row, with the number of requests under its time. A turn that runs is on top and fills in live. The filters Local, Cloud, Fell back and Errors list single requests instead, each with its own time, tokens and duration, since only some requests of a turn may match. Each row names its chat by the title Hermes gave it, else by its session id, with the platform it came from; the link opens the chat in Hermes (`/chat?resume=<id>`). Enter or a click on a row opens its route map. Show older requests still pages by requests, 50 at a time.
-- **Search the log.** The box above the log keeps the rows whose chat title, session id, platform, route, models (FreeLLMAPI's included) or reasons, such as `connection refused` or `UpstreamDown`, hold every word you type. It looks in the requests loaded so far; Show older requests loads more.
-- **The route map.** A turn's way through its route, left to right: the route and how the turn got it; each model tried, where a model the router passed over or that failed bends away below the line with its reason; FreeLLMAPI's own attempts behind its `auto`, and what answered there: a model, FreeLLMAPI's cache, its replay of an earlier answer or a fusion of several models; the model that answers, which lights up at its first word; how long it thought and answered; and how the request ended, with its time and tokens. The stop that runs now beats and the line into it flows. A turn of several requests shows one request at a time, with buttons for the earlier and later ones. With reduced motion the map shows its final state without movement.
-- **Hermes's Chat page.** A strip at the top with the chat's newest running turn: a small route map, what it does, its seconds and its chat. When nothing runs, the chat's last route in one line. A chat you resumed has its session in the address (`?resume=<id>`), so the strip shows that chat's turns; when Hermes goes on with it under a new session, as after it compressed the conversation, reload the page to follow it. A new chat has no such id, and Hermes does not tell a plugin which chat is on screen, so the strip shows this profile's newest turn of any chat, which with several chats at once can be another chat than the one you look at; it names its chat, and its tooltip says so.
-- **Hermes's Sessions page.** A strip with today's turns, the share a model on this machine answered, the failures and a link to the tab, since Hermes's own pages name only the model `auto`.
-
-The chats' titles come from `/api/plugins/polytropos/sessions/titles?ids=<id>,<id>`: up to 100 session ids of letters, digits and `. _ : -`, 128 characters each, read from the profile's `state.db`, which it opens read-only. It answers `{"titles": {"<id>": "<title>"}}`, leaves out chats without a title, cuts a title at 120 characters, and answers HTTP 400 with `{"error": "..."}` for other ids. The format of everything above, for anything that builds on it, is in [Live UI](dev/live-ui.md).
-<!-- end p2-live-ui -->
-<!-- p2-memory-ui -->
-## The Memory view
-
-The Memory view of the Polytropos tab shows what Holographic remembers and the notes folder together, and asks you what Holographic cannot settle alone. It stays behind the dashboard's login, and nothing on it shares or exports the text of a fact.
-
-- **Memory.** The provider, how many facts it holds and how many of them ended, the recall budget, whether cloud models get recalled memory, and search by meaning as it really is: off, on with a model that answers, on but failing (with the reason Holographic logged), or on with a model that is missing (with the `ollama pull` command to copy). Facts that look like a secret or an instruction are only counted, and Forget these deletes them after you confirm.
-- **Needs your answer.** Two facts that contradict each other, with the one recall puts first: say which no longer holds, and Holographic ends it. It leaves recall and stays in the fact's history. Then the nightly review's questions: two facts that look the same (Merge them), a fact against a `MEMORY.md` entry (remove the entry, or end the fact), an entry no chat mentioned for a while (remove it, or leave it), and writes that wait for your approval in Hermes (type `/memory pending` in a chat). Ending a fact, a merge and a removal ask first: the page cannot undo them.
-- **This week.** What Holographic stored, corrected, confirmed, ended, merged and forgot, day by day, and when the nightly review ran.
-- **Always in the prompt.** How much of its character limit `MEMORY.md` and `USER.md` each use, and their entries with Edit and Remove. An entry that looks like a secret shows masked, with its file and line, and Mask the secret replaces the secret in the file with Hermes's redaction. Every change asks first, because these files go to every model.
-- **Memory graph.** Facts, people, topics, notes, missing notes and tags in one graph. A fact links to the names in it, names that share facts link to each other, and a note links to the notes it names and to the name it is about. Contradictions, near repeats and open merge questions have lines of their own. A name in more than 40 links is a hub, which Holographic's graph recall never goes through. Filter by kind, ended facts, weak trust, this week and store; typing lights what matches, and Search all facts asks the store. Merged copies, off at first, are the facts Holographic merged into others: they show faded, with a line to the fact they became part of. Picking another store or loading more keeps your filters and your search. The List tab shows the same items as rows, for the keyboard and screen readers. Select an item for its details: a fact's whole text, trust, recalls, dates and history with Correct, Confirm it holds, Forget and its contradictions; a name's facts, the names it shares facts with and its notes, and when the graph did not load its facts, Load more and a search for its name; a note's links and its text.
-- **Notes folder.** How many notes there are, when qmd last indexed them, and Index the notes again, with qmd's own output, and its exit code when it fails. To use another folder, the card shows the command: it sets up the memory part again, so a recall budget you changed in Settings goes back to 500 tokens.
-
-The Memory section of the settings adds **Recall along shared names**, Holographic's `graph_expansion`. It counts once Hermes, and a running gateway, start again.
-
-Hermes Desktop shows the same graph in a **Memory graph** pane, folded at the right edge beside the chat until you open it. While it shows, it asks every 10 seconds, so a fact the agent stores appears within seconds, marked new. Correcting and forgetting stay in the web dashboard.
-<!-- end p2-memory-ui -->
-<!-- p2-onboarding -->
-## Setup and the welcome dialog
-
-The Polytropos tab's **Setup** view is the first-run checklist of the profile the dashboard shows. Each step checks the profile as it is now and offers the one action that completes it. The dashboard runs that action on its own server, as the Overview's fixes run. When the server does not offer the action, or may not run it on this machine, the step shows the command to run in a terminal instead. When an action ends, the checklist checks again.
-
-| Step | Done when | What completes it |
-|---|---|---|
-| FreeLLMAPI runs | FreeLLMAPI answers | Start FreeLLMAPI or install it; by hand `hermes polytropos service start` or `hermes polytropos install --only freellmapi` |
-| Connect FreeLLMAPI | the profile has FreeLLMAPI's key and providers answer | Connect, after signing in to FreeLLMAPI when it asks; by hand `hermes config set FREELLMAPI_API_KEY <key>` with the unified key from FreeLLMAPI's dashboard |
-| The router is the default model | `model.provider` is `polytropos-router` | Make it the default; by hand `hermes polytropos default`. Uninstall puts back the model you had |
-| A local model, optional | a route holds a model of a local upstream | Add Ollama, or use the llama.cpp server Hermes runs; by hand `hermes config edit` |
-| Memory, optional | a memory provider is set | Set up memory; by hand `hermes polytropos install --only memory`, then restart the gateway |
-| Token savers, optional | ponytail, rtk and graphify are in place | Their installs and ponytail's level; a code graph per project in Token savers, or `graphify update` in a project's folder |
-| Which providers may see prompts, optional | Kilo, AI Horde and OVH are off | Turn them off, or choose providers in FreeLLMAPI's dashboard |
-| Hermes Desktop, optional | Polytropos runs in Hermes Desktop, or you mark it done | In Hermes Desktop, Capabilities, Plugins, turn on Polytropos; a new half shows after Rescan, Reload desktop plugins or a restart |
-| FreeLLMAPI starts at login, optional, Windows only | FreeLLMAPI starts when you sign in | Start at login, or the switch in the tray icon's Compact Panel |
-| Done | you press Finish setup | |
-
-A step's state is Done, To do, Waits (an earlier step comes first), Skipped, Not checked (the check itself failed; `hermes polytropos doctor` says why) or Not for this machine. Skip marks an optional step as not wanted, and it counts as handled until you undo it. A skipped step that gets done later counts as done. Hermes Desktop keeps its plugin switches to itself, so its Polytropos half marks that step done while it runs; without it you mark the step yourself. When an action fails, the step shows the command as well, and the Connect step leads to FreeLLMAPI, where you can sign in. The Router step warns when FreeLLMAPI's own Connect Hermes has made one of its models the default model: turns then skip the router, and only the key that Connect Hermes saved helps Polytropos.
-
-Memory, rtk, ponytail and ponytail's level take effect when the gateway starts again. After those actions the step offers **Restart gateway**, which asks first, because running chats stop and connected channels reconnect, and then restarts the gateway the way Hermes's own System page does. On a Hermes without that, the step shows `hermes gateway restart`.
-
-ponytail adds about 700 tokens to each turn at every level but off; the router keeps its rules out of requests to local models unless `ponytail_local` is `keep`. ponytail's own benchmark finds no gain on small local models such as llama3.2. The level shown is the one the profile's gateway reads when it starts: `PONYTAIL_DEFAULT_MODE` in the profile's `.env`, else `defaultMode` in ponytail's `config.json`, else full. `hermes config set PONYTAIL_DEFAULT_MODE <level>` sets it in the profile's `.env`; restart the gateway after it. When ponytail is installed but turned off, the step says so, with `hermes plugins enable ponytail`. With rtk set up, the step shows how many tokens it saved so far, and whether that counts every agent on this machine or only this profile. graphify maps a codebase from its code alone, without a model and for free; the step says how many of the profile's projects have a map, and Token savers builds one per project.
-
-Once you press Finish setup, Setup shows a short summary: each step in a line, the steps that need a look now with their fix, and Show the checklist. The Overview shows a Setup card with the next step until then.
-
-The first time a profile opens Hermes's web dashboard, a welcome dialog opens over whichever page it shows. It says in three lines what Polytropos does and offers **Set up**, which opens the checklist, and **Later**. Escape and its close button count as Later. The answer is saved in the profile's `plugin-data/polytropos/onboarding.json` and never in the browser, so the welcome shows once per profile, in any browser; the Setup summary has Show the welcome again. When that file cannot be read, the welcome stays closed. Its animation, paths fanning out from a turn to the models, is off when the system asks for reduced motion.
-
-After Later, a line above Hermes's other pages says how many steps are done and which is next, with Open Setup, until every step is done. **Don't remind me** turns it off; it saves the same answer as Finish setup.
-
-In Hermes Desktop, the first time Polytropos runs for a profile it opens its Polytropos page once. While setup is not finished and the welcome was not answered or was answered with Later, a line above the chat's input says how many steps are done and which is next, with Open Polytropos and Don't remind me. The checklist itself is in the web dashboard's Setup view.
-<!-- end p2-onboarding -->
-<!-- p2-rtk-graphify -->
-## Token savers: rtk and graphify
-
-The dashboard's Token savers view (`?view=savers`) shows what rtk and graphify save, and has their switches. `docs/dev/rtk-graphify.md` has the routes and actions.
-
-rtk: the tokens it cut from the agent's command output in the last 7, 30 or 90 UTC days and in all the history it keeps, with their scope, how long those commands ran, and on request the same per project folder. The tokens are rtk's estimate, about four characters of output a token, not tokens a provider counts or bills. rtk counts every agent on the machine in one file; **Count this profile apart** sets `RTK_DB_PATH` in the profile's `.env`, so rtk counts the agent's commands in `<HERMES_HOME>/plugin-data/polytropos/rtk-history.db` from the gateway's next restart. A warning shows when the agent ran at least three commands in the last 24 hours that rtk rewrites and rtk recorded none on those days: its Hermes plugin then is not rewriting them, and the warning names the likely cause. Next to the numbers: rtk's Hermes plugin on or off in this profile (Hermes's own switch, or the `hermes -p <profile> plugins enable rtk-rewrite` command), the days of history rtk keeps, the commands it leaves alone, and whether its telemetry sends anything (rtk sends only when it is on and you agreed, and `RTK_TELEMETRY_DISABLED=1` stops it). Those settings live in rtk's `config.toml` and count for every agent and profile on the machine. rtk ignores that whole file while a `[tracking]`, `[display]`, `[filters]`, `[telemetry]` or `[limits]` table lacks a value; **Complete rtk's settings** adds rtk's own defaults.
-
-graphify: graphify's version against the one Polytropos pins, its skill in this profile and how often Hermes used it, and each project Hermes knows (its projects, the terminal's working folder, the repositories it found and the folders its sessions ran in) with its graph's size, how sure its links are, when it was built, how many commits it is behind and what building it cost. **Build the graph** runs `graphify update`, which reads the code only: no model, no cost. When documents changed, the view says that only the graphify skill's `--update` rebuilds them, with the agent's model. **Keep fresh on commit** installs graphify's git hooks in the repository, also for a project deep in one, after it asks; the off button removes them and keeps your own hook lines. **Add the hint for Hermes** adds a marked section that tells the agent to ask the graph first, to the instructions file Hermes reads in that project (`AGENTS.md`, or its `CLAUDE.md`, `.hermes.md` or `.cursorrules`). **Turn on the query log** sets `GRAPHIFY_QUERY_LOG` in the profile's `.env`, so graphify writes the agent's queries to a file in the profile; the view shows counts per kind only, never the questions. **Show the report** shows graphify's `GRAPH_REPORT.md` as text. **Show the graph** draws the project's 1,500 best connected nodes; choosing one shows what it links to.
-
-Hermes's Analytics page gets a second card, Tokens: rtk's estimate and the share of output it cut, the tokens of the router's requests on this machine and to cloud models, and how many queries graphify answered, in tokens, never in money. The status bar menu of Hermes Desktop gets an rtk line.
-
-Uninstall puts back every change these switches made to `.env` and `config.toml`, and takes the hint's section out of the instructions file, whatever else changed in it. The doctor's warning that rtk is not on PATH now comes with a command that adds `~/.local/bin` to the user's PATH once, and the full doctor run tells whether rtk rewrote the agent's commands lately.
-<!-- end p2-rtk-graphify -->
-<!-- p2-achievements -->
-## Achievements
-
-The tab's **Achievements** view, `/polytropos?view=achievements`, shows badges and a level for the profile the dashboard shows. They are counted only from what was recorded for that profile: the router's daily tally, its routing log (the trace lines that name this profile, so those of router 0.4.0 and later), rtk's ledger and the graphify graphs of the profile's projects. Nothing is estimated. Tokens count only when a model counted them itself, `auto` is a choice and not a model, and a request through FreeLLMAPI counts toward a provider only when FreeLLMAPI named it. The router counts only in a profile where it is installed. With `save_traces: false` the router records nothing, so nothing new counts; the view says so and the unlocks so far stay.
-
-The routing log is shared by all profiles and keeps about 10 MB before it rotates. Open Weights Pilgrim, Free Lunch and Fallback Survivor count its lines when the dashboard or Hermes Desktop looks, so a request whose line rotated out before any look never counts for them.
-
-### Badges
-
-Each badge has Hermes's five tiers, Copper, Silver, Gold, Diamond and Olympian, each at a larger count. A badge's card shows its highest tier, the count that unlocks the next one, how far it is, and under **What counts** every tier with the day it was unlocked.
-
-| Badge | Category | Counts | Copper, Silver, Gold, Diamond, Olympian |
-|---|---|---|---|
-| Open Weights Pilgrim | Model Lore | chats in which a model on this machine answered | 1, 3, 10, 30, 100 |
-| Five-Model Flight | Model Lore | different models that answered | 5, 10, 20, 40, 80 |
-| Multi-Model Mage | Model Lore | different models that answered | 10, 20, 40, 80, 160 |
-| Provider Polyglot | Model Lore | providers whose models answered | 2, 3, 5, 8, 12 |
-| Quota Saver | On This Machine | requests a model on this machine answered | 1, 100, 1,000, 10,000, 100,000 |
-| Home-Grown Tokens | On This Machine | tokens that models on this machine counted | 10 thousand to 100 million, times 10 per tier |
-| Unbroken Hearth | On This Machine | the longest run of requests in a row that models on this machine answered | 10, 50, 250, 1,000, 5,000 |
-| Home Majority | On This Machine | the longest run of days in a row on which models on this machine answered at least half of the requests | 2, 7, 30, 90, 365 |
-| Free Lunch | Routing | tokens that FreeLLMAPI's providers counted | 10 thousand to 100 million, times 10 per tier |
-| Many Ways | Routing | requests for the model `local`, `cloud` or a route's name instead of `auto` | 1, 25, 250, 2,500, 25,000 |
-| Fallback Survivor | Routing | requests that another model answered after one failed, when the router or FreeLLMAPI went on to the next; a first answer the router kept because no other model answered does not count | 1, 25, 250, 2,500, 25,000 |
-| Long Voyage | Routing | days on which the router answered a request | 1, 7, 30, 100, 365 |
-| Steady Course | Routing | the longest run of days in a row on which the router answered a request | 3, 7, 30, 90, 365 |
-| Privacy Keeper | Privacy and Thrift | requests to a cloud model that left stored memories out | 1, 50, 500, 5,000, 50,000 |
-| Lean Ponytail | Privacy and Thrift | requests to a local model that left ponytail's rules out | 1, 100, 1,000, 10,000, 100,000 |
-| Output Trimmer | Privacy and Thrift | tokens that rtk's ledger says it saved | 10 thousand to 100 million, times 10 per tier |
-| Mapmaker | Privacy and Thrift | projects whose graphify graph Polytropos saw built at the project's latest commit | 1, 2, 4, 8, 16 |
-
-The four Model Lore badges are Hermes's own, with its names and tiers. Hermes's Achievements page reads its session records, where every turn the router answers runs on the model `auto`, so it keeps them locked. Polytropos counts them from the models that really answered. Output Trimmer reads the profile's own rtk ledger when its `.env` names `RTK_DB_PATH`, which **Count this profile apart** in the **Token savers** view sets, and otherwise rtk's ledger for the whole machine, where every program that runs its commands through rtk counts; its card says which. Mapmaker reads the projects of the **Token savers** view at most every 10 minutes: a project counts once its graph is at its latest commit, and stays counted when the graph falls behind later.
-
-### Levels
-
-Requests earn XP: 3 for each request a model on this machine answered, 1 for each request a cloud model answered, and 1 for each request to a cloud model that left stored memories out. Each level needs more XP than the one before: level 2 starts at 50 XP, level 5 at 1,600, level 10 at 12,150 and level 20 at 78,678. Each level has a rank, from Deckhand at level 1 to Polytropos at level 20. The view shows the level, the rank, the XP to the next level, and how XP is earned.
-
-Beside the level, the view shows the streak, the days in a row up to today on which the router answered a request (today counts once it has one, and does not end the streak before it is over), the longest streak, and the active days among the last 84, as ponytail's board counts them.
-
-### Unlocks
-
-An unlock is a badge's tier or a level. Polytropos keeps them with their time in `$HERMES_HOME/plugin-data/polytropos/achievements.json`, with the counts so far: each tally day goes into the file once it is two days old, and every count keeps the highest value it showed. So no unlock, level or count goes back when the tally drops old days, the routing log rotates, or a new machine starts without the tally; a card never shows a count below a tier it unlocked. A tier reached before the file was started over shows no date. The file holds no message text and no keys; it keeps a chat only as a short hash of its session id, to count each chat once. Uninstall leaves the file, `hermes polytropos purge` deletes it, and `hermes backup` takes it along. A file that cannot be read is moved aside as `achievements.json.broken-<time>`, and counting starts over from what the tally and the routing log still hold.
-
-Nothing counts in the background: the dashboard asks once a minute while its browser tab is visible, and Hermes Desktop at most once a minute while its window is visible. The first look takes in the past quietly. After that, each new unlock shows once:
-
-- In the web dashboard, on any page: a toast such as "Unlocked: Quota Saver, Silver" or "Level 4 reached: Rigger", and the badge rising at the top right for a moment. When the system asks for reduced motion, the toast shows without the badge.
-- In Hermes Desktop: a notice, "Polytropos: achievement unlocked" or "Polytropos: level up".
-
-When several unlocks arrive together, one toast names the newest and how many more came with it. An unlock that one of them showed is not shown again by the other, or by another browser tab, unless both looked within the same 20 seconds.
-
-### Share cards
-
-Each unlocked badge in the view has a **Share** button. It draws the badge as an image of 1200 by 630 pixels, the size of Hermes's own share cards and the one social sites show whole, in the dashboard's colours: the badge's icon in its tier's colour, its name, tier, count and description, and the level. **Download PNG** saves it, and **Copy image** puts it on the clipboard where the browser allows that (on `https` or `localhost`). The image is drawn in the browser and goes nowhere else; there is no share link.
-
-### On Hermes's Achievements page
-
-Hermes's own Achievements page gets a **Polytropos** section above its list, with the four Model Lore badges as Polytropos counts them, the level and a link to the view. It is not shown in a profile without the router where nothing was unlocked.
-
-The routes are `GET /api/plugins/polytropos/achievements` and `POST /api/plugins/polytropos/achievements/seen`, which takes `{"n": <the number of the newest unlock shown>}`. [docs/dev/achievements.md](dev/achievements.md) lists every field.
-<!-- end p2-achievements -->
-<!-- p2-polymetis-ui -->
-## The Polymetis view
-
-The tab's Polymetis view, which was called Skills, shows what Polymetis does in this profile and changes it. It reads
-Polymetis's own code and files, so its numbers are those of `hermes polymetis report`. Its text is English; numbers
-and dates follow the dashboard's language.
-
-**On and off.** The top says whether Hermes loads Polymetis in this profile, with a button that runs Hermes's own
-`hermes plugins enable polymetis` or `disable`. Either one loads or unloads it in the running gateway at once; a chat
-open in a terminal (CLI or TUI) keeps its state until it starts again. Its settings and its log stay.
-
-**The modes.** Each mode says what it changes, for which models and from when:
-
-| Mode | What it changes | From |
-|---|---|---|
-| Watch | Nothing a model gets: Polymetis ranks the skills, gives each session a level and logs it | the next turn |
-| Tips | A hint in the user's message naming up to `max_tips` skills that score at least `min_score`. Every model gets it; a local request that smaller local requests shape drops it | the next turn |
-| Smaller local requests | A request the Polytropos router sends to a local model keeps only `local_tools`, `skill_view` and the session's own skills (lean), or no skill index (none). Cloud models get Hermes's request as it is. It needs the router as the profile's model; the view says when it is not | the next turn; a running session keeps its level |
-| Experiment | A share of new sessions runs without skills, for every model | the gateway's next load of the plugin |
-
-The facts below say which Polymetis the gateway runs and since when, whether the log is on, the open sessions, and
-the skill index. Problems with the settings, as Polymetis reads them and as the running processes found them, come
-with their fix: a button, a command to copy, or the way to Settings. An end date of the experiment without quotes
-makes every new session fail; the view's fix saves it as a string.
-
-**The experiment.** Set a share of new sessions (1 to 100 percent) and a last day, or none to run until you stop it,
-and press Start the experiment. A running gateway starts it at its next load of the plugin: Start now asks Hermes to
-load the gateway's plugins again. Running sessions keep going without a group; a chat open in a terminal starts it at
-its next start. Stop ends it from the next turn. The view shows the sessions open in each group and the report's
-comparison: tool errors, corrections, repeats, failed turns and tokens per turn, for both groups. After a stop, the
-gateway still copies each request until it loads Polymetis again; a restart ends that. When Polymetis refuses the
-experiment's values, such as a share above 100 percent, the view says so and why: none runs until you save a share
-and a last day again, or stop it.
-
-**Decisions.** Each turn as Polymetis decided it, newest first, with the turns that run now; filter them by days,
-platform, level, tip, loaded skills, outcome and group, and page back with Show older decisions. Open one to read why
-the session has its level, how each candidate scored against `min_score` and why it is or is not in the tip, what the
-local request kept, the models that answered, the turn's tokens, tools and outcome, the settings it ran with, and its
-requests in the routing log with their route. A request among the routing log's newest 50 opens there.
-
-**Skills.** Every skill Hermes has in this profile, and each name pinned or blocked, with how often it was a
-candidate, tipped, would have been tipped and loaded, its last scores and when a turn last loaded it. Pin and Block
-save at once. Turn off in Hermes and Turn on in Hermes change the skill for this profile, as Hermes's Skills page
-does; Hermes keeps its essential skills on, and the table says so. Show SKILL.md shows the skill's file. A pin of a
-skill Hermes has off or lacks, or of a blocked skill, has no effect, and the table says so.
-
-**Try a message.** Type a message to see the skills ranked as at a turn, the level a new session would get, the tip,
-and the scale of the scores, with the saved `min_score` and `max_tips` or values to try. The message goes only to the
-dashboard's server, which ranks it with Polymetis's code and keeps nothing.
-
-**The report.** The numbers of `hermes polymetis report` for 7, 30 or 90 days: chats and turns, the tips sent and the
-tips not sent apart, levels per chat and why, platforms, the skills loaded most, local requests, tokens per turn by
-level, outcomes, turns per day, and each turn's best score against `min_score`. The skills no turn loaded (once the
-log covers 14 days) each get Turn off in Hermes, which takes the skill out of the index Hermes sends to every model,
-with Undo, and Block in Polymetis, which only stops Polymetis ranking and tipping it. Hermes keeps its essential skills
-on.
-
-**Polymetis's files.** Where Polymetis keeps its log, status and skill index, their sizes, and Clear the decision log,
-which asks first and cannot be undone.
-
-Not installed, the view offers Install Polymetis, which runs `hermes plugins install Lil-Clanky/polymetis --enable`.
-
-### Settings, Polymetis
-
-Settings, Polymetis holds the same settings with what each changes and from when. A level per platform lists the
-platforms Hermes knows, with its labels, and changes requests only while smaller local requests are on. `local_tools`
-cannot be empty: without a tool, a local model at lean or none can only answer in text. When each setting counts:
-
-| Setting | Counts from |
-|---|---|
-| `apply`, `log`, `max_tips`, `block`, `local_tools` | the next turn |
-| `min_score` | tips from the next turn, levels from the next session |
-| `pin` | ranking from the next turn, the lean local request from the next session |
-| `platform_levels` | the next session |
-| `ablation` | the next load of the plugin; its end from the next turn |
-
-### Elsewhere
-
-The Overview has a Polymetis card: on or off, the mode, the last decision, the experiment and the problems. On
-Hermes's Skills page, the card at the top turns Polymetis on and off and sets its modes and levels per platform at
-once, and a card at the bottom (`skills:bottom`) lists the skills no turn loaded. `hermes polytropos status` has a
-line on Polymetis, and the doctor checks that it is on, that its settings and log folder are fine, that smaller local
-requests can work, and whether an experiment waits for a load of the plugin.
-<!-- end p2-polymetis-ui -->
-<!-- p2-desktop -->
-## Hermes Desktop
-
-Hermes's desktop app does not show the web dashboard's tabs. Polytropos brings a part of its own for it, `plugins/polytropos/desktop/plugin.js`, which the app copies from the installed plugin. It stays off until you turn it on under Capabilities, Plugins. A new or updated version shows after a restart of the app, Rescan on that page, or Reload desktop plugins in the command palette. It asks the same server side as the web dashboard, so the `polytropos` plugin must be enabled in the profile the app shows; otherwise it says `Polytropos not loaded` and gives the command that enables it. It follows the profile the app shows, and never sees a key.
-
-- **The route above the input.** While a turn runs on the router, a line right above the input draws its steps from left to right: the route, the models it passed over (dashed), failed tries (red) and the model that answers, green on this machine and in the app's accent colour in the cloud. A screen reader hears each step in words. Four seconds after the turn ends, the line folds to a summary such as `Polytropos: qwen3:8b · local · 2.4 s · 1.2k in · 300 out`, which stays until the next turn or until you close it. Each input follows its own chat, so a split view shows the route of each chat.
-- **The status bar.** On the right of the status bar, what the router does while a turn runs, such as `Polytropos: Trying qwen3:8b`, and otherwise the overall state with today's local share, such as `Polytropos ok · 80% local today`, or the worst problem by name, such as `FreeLLMAPI down`. Its menu has what the router does now, the health checks, today's split, the last route and the two free quota pools with the least left, and the items Open Polytropos, Open the routing log and Run Polytropos doctor. A right-click on the status bar hides it.
-- **The page.** The row Polytropos in the sidebar opens a page with five views. **Now** shows the turns of the last 10 minutes with their routes. **Overview** shows the health, what needs attention with a button for its fix or a command to copy, today's requests, the doctor's last run and the versions. **Routing log** shows the router's requests, 30 at a time, each with its route when you open it. **Models** shows where each of the router's models runs, the local models with their size, whether they are loaded and fit, their tool check and the routes that use them, and FreeLLMAPI's models. **FreeLLMAPI** shows its health with the fix, and its free quota pools, lowest first, with when each resets. The arrow keys, Home and End move between the views. Where the web dashboard has more, such as the log's filters or the editor for the routes, a button opens the same view there, at `http://127.0.0.1:9119/polytropos?view=<view>`. When the app cannot open it, the button says to start the dashboard with `hermes dashboard`.
-- **Settings.** Settings, Plugins, Polytropos has the router's main switches: the steps (`show_steps`), the routing log (`save_traces`), stored memories for cloud models (`memory_to_cloud`) and ponytail's rules for local models (`ponytail_local`). A switch saves at once through the same settings API as the web dashboard, see [Settings in the tab](#settings-in-the-tab), and applies from the next turn. The routes show read-only, with a button that opens them in the web dashboard. With Polymetis installed, the page also has its switches (a tip for strong models, smaller requests for local models, the log of its choices) and two numbers (the least match for a tip, skills per tip), which save when you leave the field or press Enter; its skill lists and its level per platform show read-only, with a button that opens them in the web dashboard. The memory guard and keep awake are under the same page as Agent settings, and the FreeLLMAPI key is on Settings, Providers, API keys.
-- **Commands.** The command palette has Open Polytropos, Run Polytropos doctor, Open Polytropos routing log and Open FreeLLMAPI in Polytropos.
-- **Notifications.** When FreeLLMAPI stops or moves to another port, a free quota pool runs low or the memory guard pauses local models, the app says so once. A FreeLLMAPI that is not installed is not a problem. In the app each is a message. While the app is in the background, one system notification names all of them and opens the page when you click it; in the first seconds after the app connects to Hermes it waits, since Hermes drops system notifications then. Each kind comes at most once per 10 minutes, and again only after its cause has gone and come back. The app's own setting for plugin notifications applies.
-- **The model menu.** In a chat on the router, the model pill reads `Polytropos ·` and the model that answered last, such as `Polytropos · qwen3:8b`. The app asks for the pill's words by the model's name only, so they show only while that name is surely the router's for every chat on screen; otherwise, for example next to a chat on another provider's model of the same name, the pill keeps the app's own words. The model menu marks each of the router's models with where its requests can run: `local`, `cloud`, `local + cloud` or `no model`.
-- **Keep on this machine.** In a chat on the router, the button **Keep on this machine** at the end of the line right above the input switches that chat to the router's model `local`, and back to `auto` when you press it again, as choosing the model in the model menu does for one chat. When no route holds a model on this machine, the button says so and does nothing. When Hermes asks to confirm the switch, the app's own confirm dialog asks you. When Hermes applies it from the next turn, the app says so.
-- **The chat list.** Each chat in the sidebar ends with where its requests ran: `local`, `cloud`, or the share that ran on this machine, such as `40%`. The share includes the sessions that a context compression continued the chat in. The marks come from the routing log, so a chat it does not know shows nothing, and with `save_traces: false` nothing shows.
-
-### The TUI widget
-
-A full `hermes polytropos install` puts a widget for Hermes's TUI in `$HERMES_HOME/tui-widgets/polytropos.mjs`, and `uninstall` removes it unless you changed the file. In `hermes`, `/polytropos-glance` opens a small card with what the router does now or the last route, today's local and cloud split with a bar, and the free quota pool with the least left. Run `/polytropos-glance` again to close it. The card reads the router's files on this machine and asks no server. The pools come from the last look at FreeLLMAPI's quota: a turn takes one at most every 5 minutes while the widget is installed, and Hermes Desktop once a minute while it runs. Until one did, the card says `lowest pool: not known yet`.
-
-### Routes for the app
-
-The app asks three routes beyond the web dashboard's, all `GET` under `/api/plugins/polytropos/`. `/desktop/models` says where each of the router's models runs. `/desktop/sessions?ids=<id>,<id>` gives the models of up to 100 chats, each with the sessions its compactions continued it in, which it reads from Hermes's `state.db` without writing to it. `/desktop/glance` gives today's counts and the three free quota pools with the least left, and leaves those pools, names and numbers only, in the folder `glance` of Polytropos's state folder for the TUI widget: `$XDG_STATE_HOME/polytropos`, else `~/.local/state/polytropos`, on Windows `%LOCALAPPDATA%\polytropos`. See [The Desktop half](dev/desktop.md).
-<!-- end p2-desktop -->
-<!-- p2-ponytail -->
-## The Ponytail view
-
-The dashboard tab has a view **Ponytail** (`/polytropos?view=ponytail`), laid out like the board of [ponytail](https://github.com/DietrichGebert/ponytail)'s band in Claude Code, for the profile the dashboard shows. It reads Hermes's session store, `state.db` in the profile, read-only for each request, as Hermes's own dashboard pages do. [dev/ponytail.md](dev/ponytail.md) is the contract.
-
-### The board
-
-| Part | What it shows |
-|---|---|
-| Period and project | 7 days, 30 days, 90 days or a year, and all projects or one. A project is the working folder of a chat, its git root when Hermes knows it. The six with the most busy time have a colour; the rest are other projects. |
-| Chats, busy time, cost, tokens | Each with its line per day and the change against the same number of days before. A chat is a Hermes session with the sessions that carry it on: the one after a context compression, and the sessions of its subagents and tools. Busy time is the agent's time from your message to its last reply before your next one, at most two hours a turn. |
-| Per day | A bar per day, split by project, for the measure you pick. **Show as a table** lists the same numbers per active day, newest first. |
-| Chats list | The chats of the period with their busy time, cost, tokens in and out, turns, ponytail's level, the tests after the last change, the callers left open, and reuse. Search filters by title, project, model and platform. |
-| Activity | Busy time per day over the last 12 weeks as a honeycomb, the active days and the streak of active days in a row up to today (or yesterday while today has none yet), and the busiest day, the longest chat and the averages. **Show as a table** lists the active days with their busy time. |
-| Level per chat | ponytail's level per chat (off, lite, full or ultra), read from the marker ponytail writes into the messages it changes. A chat without a marker is "no marker". |
-| Claude Code | Only when ponytail's band in Claude Code has written its files to `~/.config/ponytail/band/` (`$XDG_CONFIG_HOME/ponytail/band/` when that is set; also `~/.config` on Windows). Read only, labelled as Claude Code, and never mixed into Hermes's numbers. A file that cannot be read as a band file is counted, and the lane says its sessions are missing. |
-
-Cost is $0 for turns that FreeLLMAPI or Ollama answered and for turns a plan includes. Otherwise it is the cost Hermes recorded, marked "about" when Hermes estimated it; a total with an estimate in it is "about" too, and the cost number says how many sessions are estimated. A turn without a recorded price has no price, and the board says how many there are; it never makes one up. Tokens and cost count on the day their session started, because Hermes keeps them per session. A message that a rewind, an edit or a regenerate replaced does not count, as in Hermes.
-
-**Share card.** **Share card** opens an image of the project and period on screen, as ponytail's board makes one: busy time, cost, tokens, chats and busy time per day, in the theme's colours. **Save PNG** and **Save SVG** download it. It names the project and no chat.
-
-**Tests and reuse.** The polytropos plugin's `post_tool_call` hook counts what ponytail's band counts in Claude Code, with ponytail's own rules: a terminal command that runs tests, with its exit status and its passed and failed counts, and each `write_file` or `patch` of a code file in a git project. Tests shows the last run after the last change: passed, failed, stale (code changed after it) or not run. A test command that was denied, waits for approval or that the terminal refused is no run. Reuse is the share of the functions a chat's changes used that the project already had, against the ones it defined; it needs at least three names. **Callers open** counts, as ponytail's band does, the lines that still call a function the chat removed or renamed and that nothing defines again; it goes back to 0 once the chat fixes them. The hook writes `plugin-data/polytropos/ponytail-ledger.jsonl` in the profile: times, session ids, exit status, counts, and 12-character hashes of function names. It never stores command output, file content or file paths. The file moves to `.1` past 1 MB, so the two stay under about 2 MB. Git runs on a thread of its own, so a tool call never waits for it.
-
-### The ponytail card
-
-- **Installed.** ponytail's version and commit against the pin in `versions.lock`, and who installed it: Polytropos (recorded, so `uninstall` removes it), Hermes's installer, or neither. When it is missing, the doctor's fix installs it.
-- **On or off.** Whether Hermes loads ponytail in this profile: Hermes loads a plugin only when `plugins.enabled` in `config.yaml` lists it. When the dashboard runs this profile, **Turn on** or **Turn off** uses Hermes's own plugin switch; restart Hermes so running chats follow. Hermes's switch changes the profile the dashboard was started with, so for another profile the card gives the command instead, such as `hermes -p work plugins enable ponytail`.
-- **Default level.** The level for new turns, with a switch for off, lite, full and ultra. The switch runs the action `ponytail.set_level`, which writes `defaultMode` into ponytail's `config.json` (`$XDG_CONFIG_HOME/ponytail/`, `%APPDATA%\ponytail\` on Windows, or `~/.config/ponytail/`), keeps the file's other keys, and records the change, so `hermes polytropos uninstall` puts the old value back. The file is per user of the computer: the level also changes for ponytail in Claude Code, in Codex and in every Hermes profile. Chats pick it up from their next turn without a restart; a Hermes process where someone typed `/ponytail <level>` keeps that level for all its chats until it restarts. When `PONYTAIL_DEFAULT_MODE` is set, in the profile's `.env` or in the environment Hermes runs in, it wins over the file: the card says "Overridden by environment" with where it is set, and the switch is off. When the server does not offer the action, the switch gives the command to type in a chat instead.
-- **Added to each turn.** What ponytail adds to every turn at each level, measured on its installed rules, in characters and about tokens.
-- **Local models.** "Left out on N local turns today": the turns whose request to a local model went without ponytail's rules, with the router's setting `ponytail_local` (`strip`, the default, or `keep`) to change it. The router counts these turns only while its routing log is on (`save_traces`). See [Ponytail and local models](#ponytail-and-local-models).
-- **Platforms.** Per platform (CLI, Telegram, WhatsApp and the others) the chats of the last 30 days, and how many got ponytail's rules.
-- **Commands.** ponytail's commands in Hermes with what they do.
-- **Benchmark.** ponytail's published benchmark, Claude Code + Opus 5.5, labelled as a benchmark with a link to its numbers. The board shows no saving per repository, because nothing measures one.
-- **Doctor.** The doctor's ponytail findings, each with its fix: an action the server runs, or a command to copy. A ponytail folder that neither Hermes nor Polytropos recorded, and a ponytail that Hermes recorded at another commit than the pin, get `hermes plugins remove ponytail` and then `hermes polytropos install --only ponytail`. The doctor's info line names the level, where it comes from and about 700 tokens a turn.
-
-### Shortcut debt and reviews
-
-For this profile's projects in Hermes (the projects of its Desktop sidebar, from `projects.db` in the profile, not the archived ones) and the git projects that its chats worked in over the last 90 days, the eight with the most chats, the view lists the comments that mark a deliberate shortcut, as ponytail's `/ponytail-debt` does: `git grep --no-index --exclude-standard -nE '(#|//|/[*]) ?(shortcut|ponytail):'`, so ignored and binary files are skipped. A project in Hermes shows under its name. No model reads the code, and only the text after the marker reaches the page. Each row is a prompt to copy into a chat in that project, `Fix the shortcut at <file>:<line>`, with the limit and the upgrade path of the convention `shortcut: <the limit>, <when to upgrade>`, and "no trigger" when the comment says neither when nor to what. The count per project and day is kept 90 days in `plugin-data/polytropos/ponytail-debt.json` for the trend. A scan is kept five minutes; Scan again scans now. The marker word can be one of your own (letters, digits, `_` or `-`), kept in `plugin-data/polytropos/ponytail.json`. Below each project are the last `/ponytail-review` and `/ponytail-audit` of the last year in a chat in that project, with their verdict line and counts, read from the answer as well as its form allows, a link that opens that chat, and the command to run it again. The dashboard's chat is a terminal, so the command is copied, not sent; for a project without one, pick its folder as the chat's workspace first.
-
-### The band in Hermes Desktop
-
-Above the chat input, Hermes Desktop shows a ponytail band for that chat: buttons for the four levels with the chat's level pressed (or the default, marked so), the tokens in and out of the profile's chats active today, the chat's last test run and the callers it left open, and Review and Audit. A button sends `/ponytail <level>`, `/ponytail-review` or `/ponytail-audit` to that chat as if you typed it. A level picked so applies to every chat of that Hermes process until it restarts, as `/ponytail <level>` typed by hand does. While ponytail is installed but turned off in the profile, the band says so in one line, with how to turn it on. The band shows nothing while ponytail is not installed or the Polytropos API is not loaded.
-<!-- end p2-ponytail -->
