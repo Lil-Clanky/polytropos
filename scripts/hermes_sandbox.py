@@ -83,8 +83,11 @@ def stop_gateway(home: Path, timeout_s: float = 30) -> bool:
         pid, argv = int(info["pid"]), info["argv"]
     except (OSError, ValueError, KeyError, TypeError):
         return False
-    command = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)],
-                             capture_output=True, text=True).stdout.strip()
+    try:
+        command = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)],
+                                 capture_output=True, text=True).stdout.strip()
+    except OSError:  # no ps to check the command line with (a macOS sandbox forbids the setuid ps): leave it be
+        return False
     # Arguments after the program only: Hermes's launcher runs main.py from inline source, so argv[0] is not shown.
     if (Path(info.get("hermes_home") or "").resolve() != home.resolve() or not isinstance(argv, list) or len(argv) < 2
             or not command.endswith(" " + " ".join(map(str, argv[1:])))):

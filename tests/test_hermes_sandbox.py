@@ -119,6 +119,22 @@ def test_stop_gateway_leaves_other_processes_alone(tmp_path):
     assert hermes_sandbox.stop_gateway(tmp_path / "missing") is False
 
 
+def test_stop_gateway_leaves_the_daemon_when_ps_cannot_run(tmp_path, monkeypatch):
+    home = tmp_path / "hermes"
+    gateway = subprocess.Popen(SLEEP + ["gateway", "run", "--quiet", "--idle-exit"])
+    try:
+        _pid_file(home, gateway.pid, home)
+
+        def no_ps(*args, **kwargs):
+            raise PermissionError(1, "Operation not permitted", "ps")
+        monkeypatch.setattr(hermes_sandbox.subprocess, "run", no_ps)
+        assert hermes_sandbox.stop_gateway(home) is False
+        assert gateway.poll() is None
+    finally:
+        gateway.kill()
+        gateway.wait()
+
+
 @posix
 def test_stop_gateway_kills_a_daemon_that_ignores_sigterm(tmp_path):
     home = tmp_path / "hermes"
