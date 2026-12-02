@@ -29,6 +29,8 @@ REPO = "Lil-Clanky/polymetis"
 INSTALL = f"hermes plugins install {REPO} --enable"
 ENABLE = "hermes plugins enable polymetis"
 DISABLE = "hermes plugins disable polymetis"
+UPDATE = "hermes plugins update polymetis"
+PACK_UPDATE = "hermes plugins pack install --force polytropos/hermes-pack.yaml"  # the README's pack install
 DAY = 86400.0
 MESSAGE_MAX = 4000  # characters of a message to try
 LOG_PAGE = 50  # the routing log's first page: 51-view-log.js asks /traces?limit=50
@@ -680,7 +682,7 @@ def explain(home: Path, message: str, platform: str = "", overrides: dict | None
         raise Unavailable("Polymetis is not installed in this profile, or its code cannot be read")
     feats = features(mods)
     if not feats["explain"] and not feats["rank"]:
-        raise Unavailable("This Polymetis cannot rank a message for a panel. Update it: hermes plugins update polymetis")
+        raise Unavailable(f"This Polymetis cannot rank a message for a panel. Update it: {update_command(home)}")
     data = data_dir(home)
     by_platform = index(data)
     rows = by_platform.get(platform) if platform else None
@@ -721,6 +723,20 @@ def _explain_by_hand(mods: dict, message: str, rows: list[dict], found: Any, pla
 
 
 # --- the whole state, for the view's top, the cards and the doctor
+
+def update_command(home: Path) -> str:
+    """How Polymetis moves to newer code. Hermes's update refuses a pinned plugin, and the pack install pins each one,
+    so a pinned Polymetis moves with the pack file of this Polytropos release."""
+    from .doctor import install_records  # doctor imports this module
+    try:
+        record = next((r for name, r in install_records(home).values() if name == PLUGIN), None)
+    except (OSError, ValueError):
+        record = None
+    # as parts._followed: Hermes's update moves a catalog install or one without a pin
+    pinned = (record is not None and record.get("pinned") is True
+              and not (record.get("catalog") or record.get("catalog_name")))
+    return PACK_UPDATE if pinned else UPDATE
+
 
 def is_enabled(cfg: dict) -> bool:
     """Hermes loads Polymetis when plugins.enabled lists it and plugins.disabled does not."""
@@ -820,7 +836,8 @@ def state(home: Path, now: float | None = None) -> dict:
     stat = _stat(log_path) if log_path else (None,)
     files = index(data)
     version = board.plugin_version(root)
-    return {**base, "enabled": enabled, "version": version, "importable": mods is not None, "features": features(mods),
+    return {**base, "enabled": enabled, "version": version, "importable": mods is not None, "update": update_command(home),
+            "features": features(mods),
             "settings": _plain(shown), "effective": effective, "mode": mode(enabled, apply),
             "problems": _problems(problems, entries, gateway, values or {}),
             "ablation": _ablation(values or {}, effective, problems, gateway, bool(pids), now),
@@ -921,7 +938,7 @@ def check_polymetis(ctx) -> list:
     if not s["importable"]:
         out.append(CheckResult("warn", "Polymetis's code cannot be read by Polytropos",
                                "The Polymetis view cannot check its settings or try a message. Reinstall it",
-                               "hermes plugins update polymetis", id="code"))
+                               s["update"], id="code"))
     for p in s["problems"]:
         if p["key"] == "ablation.until" and "quotes" in p["message"]:
             out.append(CheckResult("fail", "Polymetis's experiment end date is not in quotes",

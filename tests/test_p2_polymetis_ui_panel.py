@@ -178,6 +178,17 @@ def test_state_reads_the_settings_the_gateway_and_the_experiment(home):
     assert panel.state(home)["ablation"]["state"] == "off"
 
 
+def test_state_gives_the_update_that_moves_a_pinned_polymetis(home):
+    profile(home)
+    assert panel.state(home)["update"] == "hermes plugins update polymetis"
+    (home / "plugins" / ".install-metadata.json").write_text(json.dumps({"polymetis": {
+        "source": "https://github.com/Lil-Clanky/polymetis", "revision": "b" * 40, "pinned": True}}))
+    assert panel.state(home)["update"] == panel.PACK_UPDATE
+    profile(home, code=OLD)  # no rank: Try says how to move it
+    with pytest.raises(panel.Unavailable, match="pack install --force"):
+        panel.explain(home, "plan a git commit", "cli")
+
+
 def test_a_share_polymetis_refuses_runs_no_experiment_and_says_why(home):
     profile(home, settings={"ablation": {"share": 1.5, "until": day(7)}}, gateway={"ablation": "running"})
     s = panel.state(home)

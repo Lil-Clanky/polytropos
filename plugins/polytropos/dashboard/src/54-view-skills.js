@@ -51,6 +51,8 @@ function PmSize(n) {
 /** A list or a mapping the server sent, or an empty one. */
 function PmList(value) { return Array.isArray(value) ? value : []; }
 function PmMapping(value) { return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
+/** The command that moves Polymetis to newer code, as GET /polymetis/state gives it: the pack install for a pinned one. */
+function PmUpdate(s) { return (s && s.update) || "hermes plugins update polymetis"; }
 
 /** Names in a sentence: a, b and c. */
 function PmWords(names) {
@@ -287,7 +289,7 @@ function PmNotes(props) {
   if (s.importable === false) {
     notes.push(h("div", { key: "code", className: "poly-note" },
       h("p", null, "Polytropos cannot read Polymetis's code in this profile, so the check of its settings, Try a message and the report's own numbers are missing. Reinstall it."),
-      h(CopyCommand, { command: "hermes plugins update polymetis" })));
+      h(CopyCommand, { command: PmUpdate(s) })));
   }
   const errors = PmList(s.errors);
   return h(React.Fragment, null,

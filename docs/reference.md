@@ -1241,7 +1241,7 @@ A release takes two commits, because the pack file can only pin a commit that al
 3. Commit the pack file, tag this second commit and publish a GitHub release for the tag.
 4. For the Hermes plugin catalog, open a pull request on `NousResearch/hermes-agent` that sets `sha` and `version` in `plugin-catalog/polytropos.yaml` and in `plugin-catalog/polytropos-router.yaml` to the code commit from step 1. A maintainer reviews the commits between the old and the new pin before the catalog moves.
 
-The pack pins Polymetis to a commit of its own repository, `Lil-Clanky/polymetis`. Move that pin with `python scripts/release.py --repo Lil-Clanky/polymetis --sha <commit>` before step 3.
+The pack pins Polymetis to a commit of its own repository, `Lil-Clanky/polymetis`. Move that pin with `python scripts/release.py --repo Lil-Clanky/polymetis --sha <commit>` before step 3. The Polymetis view of this release needs Polymetis's panel contract (Lil-Clanky/polymetis#2, 0095e26 or later); with an older pin it shows no live decisions, turn ids, groups or explain.
 
 ### Pins
 
