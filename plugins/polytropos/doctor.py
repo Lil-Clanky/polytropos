@@ -54,7 +54,7 @@ class DoctorContext:
     run: Callable
     http_get: Callable  # (url, headers) -> (status, body); 0 refused, -1 not HTTP
     hermes_version: str | None
-    tested_hermes: tuple[str, ...] = ("0.23.2",)
+    tested_hermes: tuple[str, ...] = ()  # empty: the versions under [hermes] tested in versions.lock
     machine: str = field(default_factory=_platform.machine)
     which: Callable[[str], str | None] = shutil.which
 
@@ -77,11 +77,12 @@ def check_hermes(ctx: DoctorContext) -> list[CheckResult]:
     if not v:
         return [CheckResult("fail", "Hermes was not found",
                             "hermes --version printed no version. Install Hermes Agent, then run the doctor again")]
-    if v in ctx.tested_hermes:
+    tested = ctx.tested_hermes or tuple(ctx.lock.get("hermes", {}).get("tested", ()))
+    if v in tested:
         return [CheckResult("ok", f"Hermes v{v} (tested)")]
-    newest = max(ctx.tested_hermes, key=_version_tuple)
+    newest = max(tested, key=_version_tuple, default="0")
     kind = "newer than" if _version_tuple(v) > _version_tuple(newest) else "older than"
-    return [CheckResult("warn", f"Hermes v{v} is {kind} the tested versions ({', '.join(ctx.tested_hermes)})")]
+    return [CheckResult("warn", f"Hermes v{v} is {kind} the tested versions ({', '.join(tested)})")]
 
 
 _GITHUB_HTTPS = re.compile(r"^https://github\.com/(?P<owner>[^/\s]+)/(?P<repo>[^/\s#]+?)(?:\.git)?$")
@@ -458,12 +459,6 @@ def check_ponytail(ctx: DoctorContext) -> list[CheckResult]:
     return [CheckResult("info", label, detail)]
 
 
-def check_superpowers(ctx: DoctorContext) -> list[CheckResult]:
-    if not (ctx.hermes_home / "plugins" / "superpowers").is_dir():
-        return []
-    return [CheckResult("info", "superpowers: its bootstrap after compaction is not verified on this Hermes version")]
-
-
 def check_sleep(ctx: DoctorContext) -> list[CheckResult]:
     if ctx.platform != "darwin" or not list((ctx.home / "Library" / "LaunchAgents").glob("ai.hermes.gateway*.plist")):
         return []
@@ -568,15 +563,14 @@ def check_gateway_code(ctx: DoctorContext) -> list[CheckResult]:
 
 CHECKS = (check_hermes, check_plugins, check_freellmapi, check_node, check_router, check_old_router_section,
           check_gateway_code, check_programs, check_rtk, check_canary, check_fit, check_key_files, check_profiles,
-          check_ponytail, check_superpowers, check_sleep, check_memory)
+          check_ponytail, check_sleep, check_memory)
 # No network beyond this machine and well under a second together, so the dashboard can poll them. The router and
 # memory checks may ask a cloud endpoint, and the programs checks start a process per program.
 QUICK = (check_hermes, check_plugins, check_freellmapi, check_old_router_section, check_gateway_code, check_rtk,
          check_key_files)
 PARTS = {"freellmapi": "freellmapi", "node": "freellmapi", "router": "polytropos-router",
          "old_router_section": "polytropos-router", "gateway_code": "polytropos-router", "rtk": "rtk",
-         "canary": "stack-canary", "fit": "ollama", "ponytail": "ponytail", "superpowers": "superpowers",
-         "memory": "holographic"}
+         "canary": "stack-canary", "fit": "ollama", "ponytail": "ponytail", "memory": "holographic"}
 
 
 def check_name(check: Callable) -> str:

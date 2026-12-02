@@ -68,6 +68,8 @@ def only(results):
 
 def test_hermes_tested_newer_missing(ctx):
     assert d.check_hermes(ctx)[0].status == "ok"
+    ctx.hermes_version = "0.23.3"  # [39]: versions.lock names it, so no permanent warning
+    assert only(d.check_hermes(ctx)).label == "Hermes v0.23.3 (tested)"
     ctx.hermes_version = "0.24.0"
     r = only(d.check_hermes(ctx))
     assert r.status == "warn" and "newer" in r.label
@@ -379,15 +381,15 @@ def test_profiles(ctx):
     assert len(d.check_profiles(ctx)) == 2
 
 
-def test_ponytail_and_superpowers_only_when_installed(ctx, monkeypatch):
+def test_ponytail_only_when_installed_and_no_line_for_superpowers(ctx, monkeypatch):
     for name in ("PONYTAIL_DEFAULT_MODE", "XDG_CONFIG_HOME"):  # the level from the test's own home only
         monkeypatch.delenv(name, raising=False)
-    assert d.check_ponytail(ctx) == [] and d.check_superpowers(ctx) == []
+    assert d.check_ponytail(ctx) == []
     (ctx.hermes_home / "plugins" / "ponytail").mkdir()
     (ctx.hermes_home / "plugins" / "superpowers").mkdir()
     r = only(d.check_ponytail(ctx))
     assert "about 700 tokens" in r.label and "PONYTAIL_DEFAULT_MODE" in r.detail and "config.json" in r.detail
-    assert "not verified" in only(d.check_superpowers(ctx)).label
+    assert not hasattr(d, "check_superpowers") and "superpowers" not in d.PARTS  # [147]: no line nobody can act on
 
 
 def test_sleep(ctx):

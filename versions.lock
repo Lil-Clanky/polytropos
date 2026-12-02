@@ -113,3 +113,9 @@ commit = "7801d061243d7b753bad0e0b3c057cd250b11755"
 repo = "https://github.com/obra/superpowers"
 tag = "v7.0.2"
 commit = "22f0b463e7a5e579904dd6211a520321035526f7"
+
+# --- cli work package: the Hermes Agent releases Polytropos is tested on. The doctor warns on any other.
+# v0.23.3 was checked against its source where Polytropos calls into Hermes (the plugin context, managed
+# installs, backup and redaction), which reads as in v0.23.2.
+[hermes]
+tested = ["0.23.2", "0.23.3"]
