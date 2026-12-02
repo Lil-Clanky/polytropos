@@ -182,6 +182,7 @@ module.exports = {
     }
     async function open(options) {
       const env = H.load(Object.assign({ url: "/polytropos?view=memory" }, options));
+      if (options.lang) env.window.document.documentElement.lang = options.lang;  // Hermes's language, not the browser's
       const root = env.root(), roots = [env.h(env.registered.page)];
       const tree = await root.settle(roots);
       return { env: env, root: root, roots: roots, tree: tree };
@@ -216,6 +217,15 @@ module.exports = {
     assert(rows(tree).indexOf("Ana lives in Portostrong trust") >= 0, "a strong fact says so in its row");
     assert(!rows(tree).some(function (r) { return r.indexOf("normal trust") >= 0; }), "the usual trust goes unsaid in the rows");
     H.ok("memory: status, questions, week, MEMORY.md with a secret, the graph as a list, the notes folder");
+
+    // dates and trust follow Hermes's language (<html lang>), as every other view does
+    const german = await open({ components: true, lang: "de", routes: memoryRoutes() });
+    const weekDe = H.textOf(H.findOne(german.tree, H.hasClass("poly-mem-week"), "the week"));
+    assert(/Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag/.test(weekDe), "the week names its days in German");
+    assert(!/Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday/.test(weekDe), "and not in the browser's language");
+    says(await press(german, function (n) { return H.hasClass("poly-mem-row")(n) && H.textOf(n).indexOf("Ana leads Project Lisbon") === 0; },
+      "the row of fact #2"), "a fact in German", ["0,50"]);
+    H.ok("memory: dates and trust in Hermes's language");
 
     // a fact: its card, its contradictions, then Forget with its warning
     tree = await press(page, function (n) { return H.hasClass("poly-mem-row")(n) && H.textOf(n).indexOf("Ana leads Project Lisbon") === 0; }, "the row of fact #2");
@@ -448,12 +458,16 @@ module.exports = {
     H.ok("memory: a name says why it lists no facts, and offers Load more and Search");
 
     // --- the honest states
-    const states = [
-      ["no provider", { "GET /memory": { provider: null, holographic: null, embeddings: false, embedding_model: null, budget: 0,
+    const bare = { "GET /memory": { provider: null, holographic: null, embeddings: false, embedding_model: null, budget: 0,
         meaning: { on: false, model: null, where: null, answers: null, has_model: null, last_error: null },
         builtin: builtinOf().map(function (f) { return Object.assign({}, f, { items: [], entries: [], chars: 0 }); }), vault: null, stores: [], facts: [], total: 0, hidden: 0 },
-        "GET /memory/graph": { store: null, stores: [], problem: null, nodes: [], edges: [], limits: {}, hub_degree: 40, hidden: 0, notes: null } },
-        ["None. Hermes keeps only MEMORY.md and USER.md", "hermes polytropos install --only memory"], ["Needs your answer", "Memory graph"]],
+      "GET /memory/graph": { store: null, stores: [], problem: null, nodes: [], edges: [], limits: {}, hub_degree: 40, hidden: 0, notes: null } };
+    const setUp = { id: "install.memory", label: "Set up memory", part: "holographic", confirm: "This makes Holographic this profile's memory provider.", available: true, why: null };
+    const states = [
+      ["no provider", bare, ["None. Hermes keeps only MEMORY.md and USER.md", "hermes polytropos install --only memory", "This server does not offer this action."],
+        ["Needs your answer", "Memory graph", "Set up memory"]],
+      ["no provider, with Set up memory", Object.assign({}, bare, { "GET /actions": { actions: H.fixtures()["GET /actions"].actions.concat(ACTIONS, [setUp]) } }),
+        ["None. Hermes keeps only MEMORY.md and USER.md", "Set up memory"], ["hermes polytropos install --only memory", "Memory graph"]],
       ["an empty store", { "GET /memory": Object.assign(memoryOf(NOW), { total: 0, facts: [], conflicts: [], questions: [], week: [], hidden: 0, counts: {},
           meaning: { on: true, model: "nomic-embed-text", where: "http://127.0.0.1:11434", answers: true, has_model: false, last_error: null } }),
         "GET /memory/graph": { store: STORE, stores: [STORE], problem: null, nodes: [], edges: [], limits: { facts: { shown: 0, total: 0 } }, hub_degree: 40, hidden: 0, notes: null } },

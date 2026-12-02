@@ -83,7 +83,9 @@ copy. The older `POST /memory/reindex` route stays for older pages; this page no
   (the router's `memory_mode` from `/status`), search by meaning as `meaning` reports it (off, failing with the logged
   reason, nothing answers, model missing with `ollama pull <model>` to copy, on locally, or on at an address off this
   machine with a warning), and the hidden facts with "Forget these" (`POST /memory/forget-hidden`, after a destructive
-  confirmation).
+  confirmation). Without a provider, `install.memory` from `GET /actions` as a button (Set up memory, with its
+  confirmation), else `hermes polytropos install --only memory` to copy. Dates (`MemDay`) and trust (`MemTrust`) follow
+  Hermes's language (`locale()`), as every view does.
 - **Needs your answer** (`61`): `conflicts` with which side recall puts first (`relies.on`, `relies.why`) and an end
   button per side, confirmed; `questions` by kind: `merge` (Merge them, confirmed, `POST /memory/merge`), `memory_conflict`
   (remove the entry, confirmed, `POST /memory/builtin`; or end the fact, confirmed), `relevant` (remove the entry, confirmed),

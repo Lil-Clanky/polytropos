@@ -43,7 +43,7 @@ function MemView(props) {
       ? h(ErrorState, { title: "Could not read the memory of " + shown, error: mem.error, onRetry: mem.reload })
       : h(Skeleton, { lines: 4, label: "Loading the memory of " + shown })));
   } else {
-    cards.push(h(MemStatusCard, { key: "status", data: d, status: props.status, store: shown, onChanged: reload }));
+    cards.push(h(MemStatusCard, { key: "status", data: d, status: props.status, store: shown, actions: actions, onChanged: reload }));
     if (holo) cards.push(h(MemQuestionsCard, { key: "asks", data: d, store: shown, onShow: select, onChanged: reload }));
     if (holo) cards.push(h(MemWeekCard, { key: "week", data: d, onShow: select }));
     cards.push(h(MemBuiltinCard, { key: "builtin", data: d, onChanged: reload }));
@@ -79,27 +79,29 @@ function MemUseChange() {
   return { busy: state.busy, error: state.error, run: run };
 }
 
-/** A day of the export (YYYY-MM-DD) in the dashboard's locale. */
+/** A day of the export (YYYY-MM-DD) in Hermes's language. */
 function MemDay(day, long) {
   const t = typeof day === "string" ? Date.parse(day.slice(0, 10) + "T00:00:00Z") : NaN;
   if (!isFinite(t)) return day ? String(day) : "unknown";
-  return new Date(t).toLocaleDateString(undefined, long ? { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }
+  return new Date(t).toLocaleDateString(locale(), long ? { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }
     : { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
-/** A trust score as two decimals in the dashboard's locale. */
+/** A trust score as two decimals in Hermes's language. */
 function MemTrust(t) {
-  return typeof t === "number" ? t.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "unknown";
+  return typeof t === "number" ? t.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "unknown";
 }
 
 const MemTrustTone = { weak: "warn", normal: "plain", strong: "ok" };
 const MemOrigins = { said: "your own words", confirmed: "confirmed by you", inferred: "inferred by the model", unknown: "origin unknown" };
 const MemHiddenWhy = { credential: "a secret", instruction: "an instruction", markup: "markup" };
 
-/** The provider, its facts, the recall budget, cloud models and search by meaning as they really are. */
+/** The provider, its facts, the recall budget, cloud models and search by meaning as they really are. Without a provider,
+    Set up memory (install.memory) when the server offers it. */
 function MemStatusCard(props) {
   const d = props.data, router = (props.status && props.status.router) || {}, holo = d.provider === "holographic";
   const counts = d.counts || {};
+  const setup = ((props.actions && props.actions.data && props.actions.data.actions) || []).filter(function (a) { return a.id === "install.memory"; })[0];
   const items = [
     ["Provider", d.provider ? (holo ? "Holographic" + (d.holographic ? " " + d.holographic : "") : d.provider)
       : "None. Hermes keeps only MEMORY.md and USER.md"],
@@ -112,7 +114,8 @@ function MemStatusCard(props) {
     d.problem ? h(Problem, { text: d.problem }) : null,
     h(KeyValue, { items: items }),
     holo && d.hidden ? h(MemHidden, { data: d, store: props.store, onChanged: props.onChanged }) : null,
-    d.provider ? null : h(EmptyState, { action: h(CopyCommand, { command: "hermes polytropos install --only memory" }) },
+    d.provider ? null : h(EmptyState, { action: setup ? h(ActionButton, { action: setup, onDone: props.onChanged })
+      : h(CopyCommand, { command: "hermes polytropos install --only memory", note: props.actions ? noEntry(props.actions) : null }) },
       "Holographic keeps facts from your chats, so the agent remembers them. This sets it up:"));
 }
 
