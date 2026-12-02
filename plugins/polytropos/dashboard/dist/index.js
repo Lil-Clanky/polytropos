@@ -3362,7 +3362,15 @@ function PmSize(n) {
 function PmList(value) { return Array.isArray(value) ? value : []; }
 function PmMapping(value) { return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
 /** The command that moves Polymetis to newer code, as GET /polymetis/state gives it: the pack install for a pinned one. */
-function PmUpdate(s) { return (s && s.update) || "hermes plugins update polymetis"; }
+/** How to get a newer Polymetis: the command the server took from Hermes's install record (a pack install pins it),
+    and why when it is the pack's. */
+function PmUpdate(props) {
+  const u = PmMapping(PmMapping(PmMapping(props.state).install).update);
+  return h(CopyCommand, { command: u.command || "hermes plugins update polymetis", note: u.note || null });
+}
+
+/** The command that installs the same Polymetis again, for code that cannot be read. */
+function PmReinstall(state) { return PmMapping(PmMapping(state).install).reinstall || "hermes plugins install Lil-Clanky/polymetis --force"; }
 
 /** Names in a sentence: a, b and c. */
 function PmWords(names) {
@@ -3599,7 +3607,7 @@ function PmNotes(props) {
   if (s.importable === false) {
     notes.push(h("div", { key: "code", className: "poly-note" },
       h("p", null, "Polytropos cannot read Polymetis's code in this profile, so the check of its settings, Try a message and the report's own numbers are missing. Reinstall it."),
-      h(CopyCommand, { command: PmUpdate(s) })));
+      h(CopyCommand, { command: PmReinstall(s) })));
   }
   const errors = PmList(s.errors);
   return h(React.Fragment, null,
@@ -5145,7 +5153,7 @@ function PmArms(props) {
   const now = ["normal", "ablation"].filter(function (k) { return open[k]; }).map(function (k) { return PmNum(open[k], 0) + " " + PM_ARM_WORD[k]; });
   let body;
   if (!rep.data) body = rep.error ? h(ErrorState, { error: rep.error, title: "Could not read the report", onRetry: rep.reload }) : h(Skeleton, { lines: 2, label: "Reading the report" });
-  else if (rep.data.source === "polytropos") body = h("p", { className: "poly-muted" }, "This Polymetis is older and keeps no groups, so there is nothing to compare. Update it: " + PmUpdate(s));
+  else if (rep.data.source === "polytropos") body = h(React.Fragment, null, h("p", { className: "poly-muted" }, "This Polymetis is older and keeps no groups, so there is nothing to compare. Update it:"), h(PmUpdate, { state: s }));
   else if (!cmp) body = h("p", { className: "poly-muted" }, "No experiment ran in the last " + PmCount(props.days, "day") + ", so there is nothing to compare yet.");
   else {
     const sub = cmp.subagents;
@@ -7931,7 +7939,7 @@ function PmDecisions(props) {
               h("td", null, PmNames(r.used_skills).join(", ") || "none"),
               h("td", { className: "poly-mono" }, PmAnswered(r) || (r.live ? "not yet" : "unknown")),
               h("td", null, r.live ? h("span", { className: "poly-pm-running" }, h(StatusDot, { state: "ok" }), (r.route && PM_PHASE[r.route.phase]) || "running") : PmWord(r.outcome))),
-            on ? h("tr", { className: "poly-row-map poly-pm-detail-row" }, h("td", { colSpan: 7, id: id }, h(PmDecisionDetail, { row: r, openRow: props.openRow, state: s }))) : null);
+            on ? h("tr", { className: "poly-row-map poly-pm-detail-row" }, h("td", { colSpan: 7, id: id }, h(PmDecisionDetail, { row: r, state: s, openRow: props.openRow }))) : null);
         })),
       h("div", { className: "poly-more poly-pm-more" },
         h("span", { className: "poly-muted", role: "status" }, "Showing " + PmNum(shown.rows.length, 0) + " of " + PmCount(shown.total, "decision") +
@@ -7978,16 +7986,16 @@ function PmDecisionDetail(props) {
       ["Settings then", "apply " + (PmNames(r.apply).join(" and ") || "nothing (Watch)") + (r.min_score != null ? ", min_score " + PmNum(r.min_score) : "") +
         (r.max_tips != null ? ", max_tips " + PmNum(r.max_tips, 0) : "") + (pins.length ? ", pins " + pins.join(", ") : "")],
     ] }),
-    h(Section, { title: "Requests in the routing log" }, h(PmRequests, { row: r, openRow: props.openRow, state: props.state })));
+    h(Section, { title: "Requests in the routing log" }, h(PmRequests, { row: r, state: props.state, openRow: props.openRow })));
 }
 
 function PmRequests(props) {
   const reqs = props.row.requests;
   if (reqs == null) {
     const f = (props.state && props.state.features) || {};
-    return h("p", { className: "poly-muted" }, f.turn_id
-      ? "This turn was logged before Polymetis wrote turn ids, so it cannot be matched to the routing log."
-      : "This Polymetis writes no turn id, so its turns cannot be matched to the routing log. Update it: " + PmUpdate(props.state));
+    return f.turn_id
+      ? h("p", { className: "poly-muted" }, "This turn was logged before Polymetis wrote turn ids, so it cannot be matched to the routing log.")
+      : h(React.Fragment, null, h("p", { className: "poly-muted" }, "This Polymetis writes no turn id, so its turns cannot be matched to the routing log. Update it:"), h(PmUpdate, { state: props.state }));
   }
   if (!reqs.length) {
     return h("p", { className: "poly-muted" }, props.row.live ? "No request of this turn in the routing log yet."
@@ -9178,7 +9186,7 @@ function PmTry(props) {
   return h(Card, { title: "Try a message", className: "poly-pm-try" },
     h("p", { className: "poly-muted" }, "Polymetis ranks the skills for a message as it would at a turn: the scores, the level a new session would get, and the tip. " +
       "The message goes to this dashboard's server only, which ranks it with Polymetis's code and keeps nothing; no model sees it."),
-    !can ? h(EmptyState, null, "Polytropos cannot read Polymetis's code in this profile, so it cannot rank a message. Reinstall it: " + PmUpdate(s)) : h(React.Fragment, null,
+    !can ? h(EmptyState, { action: h(CopyCommand, { command: PmReinstall(s) }) }, "Polytropos cannot read Polymetis's code in this profile, so it cannot rank a message. Reinstall it:") : h(React.Fragment, null,
       h("div", { className: "poly-form" },
         h(Field, { id: "poly-pm-try-text", label: "Message", help: "As a user would write it, up to 4000 characters." },
           h("textarea", { id: "poly-pm-try-text", className: "poly-input poly-pm-textarea", rows: 3, maxLength: 4000, value: text,
@@ -9282,8 +9290,8 @@ function PmReport(props) {
       h(Section, { title: "Skills no turn loaded" }, h(PmUnused, { unused: sm.unused, days: d.days, state: props.state })))
     : h(React.Fragment, null,
       rep.error ? h(Problem, { text: "Could not read the report again (" + rep.error + "). This shows the last answer." }) : null,
-      d.source === "polytropos" ? h("p", { className: "poly-notes poly-notes-calm" }, "This Polymetis has no report of its own, so Polytropos counted these numbers from its log by the same rules. " +
-        "A newer Polymetis adds the comparison of the experiment and its proposal: " + PmUpdate(props.state)) : null,
+      d.source === "polytropos" ? h("div", { className: "poly-notes poly-notes-calm" }, h("p", null, "This Polymetis has no report of its own, so Polytropos counted these numbers from its log by the same rules. " +
+        "A newer Polymetis adds the comparison of the experiment and its proposal:"), h(PmUpdate, { state: props.state })) : null,
       h("div", { className: "poly-stats" },
         h(Stat, { value: sm.sessions, label: "chats" }), h(Stat, { value: sm.turns, label: "turns" }),
         h(Stat, { value: tips.sent, label: "turns with a tip sent" }), h(Stat, { value: loaded.turns, label: "turns that loaded a skill" })),

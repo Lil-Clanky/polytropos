@@ -469,6 +469,30 @@ def test_update_moves_ponytail_programs_and_freellmapi_to_the_installed_pins(tmp
     assert cli.PLUGIN_UPDATES in capsys.readouterr().out
 
 
+def test_update_all_installs_or_refreshes_the_tui_widget_and_leaves_a_deleted_one(tmp_home, monkeypatch, capsys):
+    from polytropos import desktop_view
+    installed_lock(monkeypatch, tmp_home, new_lock_text())
+    home = tmp_home / ".hermes"
+    versions = {"rtk": LOCK["rtk"]["version"], "graphify": LOCK["graphify"]["version"],
+                "ast-grep": LOCK["ast-grep"]["version"], "canary": ""}
+    widget = desktop_view.widget_file(home)
+
+    def update(component="all"):
+        ask = lambda q: "n" if q.startswith("ponytail is not installed") else "y"  # noqa: E731 - no clone here
+        return cli.handle(parse("update", component), cli.Effects(run=FakeRun(versions=versions), ask=ask))
+
+    assert update() == 0 and widget.read_text(encoding="utf-8") == desktop_view.widget_source()  # from 0.3.x
+    [record] = load_state().profiles[str(home)]["file_changes"]
+    assert record["path"] == str(widget.absolute()) and "old" not in record  # uninstall removes it
+    widget.write_text("// the widget of an older plugin", encoding="utf-8")
+    assert update("programs") == 0 and widget.read_text(encoding="utf-8").startswith("// the widget of an older")
+    assert update() == 0 and widget.read_text(encoding="utf-8") == desktop_view.widget_source()
+    widget.unlink()
+    capsys.readouterr()
+    assert update() == 0 and not widget.exists() and "TUI widget" not in capsys.readouterr().out.replace(
+        cli.PLUGIN_UPDATES, "")
+
+
 def test_update_never_adds_an_integration_the_profile_lacks(tmp_home):
     home = tmp_home / ".hermes"
     (home / "skills" / "software-development" / "ast-grep").mkdir(parents=True)  # the user removed the other two
@@ -631,6 +655,25 @@ def test_uninstall_keeps_data_without_purge_data(tmp_home, capsys):
     assert after.shared == {} and config_changes(after, profile) == []
     out = capsys.readouterr().out
     assert "hermes plugins remove polytropos" in out and f"{root} stays, with data. To delete it" in out
+
+
+def test_uninstall_names_the_data_it_leaves_and_purge_before_the_plugin_goes(tmp_home, monkeypatch, capsys):
+    home = tmp_home / ".hermes"
+    (home / "plugins" / "polytropos").mkdir(parents=True)
+    (home / "plugin-data" / "polytropos").mkdir(parents=True)
+    (tmp_home / ".ollama" / "models").mkdir(parents=True)
+    monkeypatch.setenv("FREELLMAPI_API_KEY", "sk-test-uninstall-key")
+    assert cli.handle(parse("uninstall"), cli.Effects(run=FakeRun(), ask=no_questions)) == 0
+    out = capsys.readouterr().out
+    assert out.index("run hermes polytropos purge before") < out.index("hermes plugins remove polytropos")
+    assert f"FREELLMAPI_API_KEY stays in {home / '.env'}." in out and "sk-test-uninstall-key" not in out
+    assert "ollama rm <model>" in out
+    monkeypatch.delenv("FREELLMAPI_API_KEY")
+    (home / "plugin-data" / "polytropos").rmdir()
+    (tmp_home / ".ollama" / "models").rmdir()
+    assert cli.handle(parse("uninstall"), cli.Effects(run=FakeRun(), ask=no_questions)) == 0
+    out = capsys.readouterr().out
+    assert "hermes polytropos purge" not in out and "FREELLMAPI_API_KEY" not in out and "ollama rm" not in out
 
 
 def test_purge_data_waits_for_the_last_profile_and_a_typed_yes(tmp_home, monkeypatch, capsys):

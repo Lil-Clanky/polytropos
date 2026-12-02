@@ -292,8 +292,8 @@ def fill(path: Path, values: dict) -> bool:
 
 def add_section(state: State, profile: str, path: Path, start: str, end: str, body: str) -> bool:
     """Append `body`, which runs from the `start` mark through the `end` mark and a line end, to a text file after a
-    blank line, and record it for the profile's uninstall. False, with nothing written, when the file already holds
-    `start`. ValueError for a file that is no UTF-8 text, OSError from the file."""
+    blank line, in the file's own line ends, and record it for the profile's uninstall. False, with nothing written,
+    when the file already holds `start`. ValueError for a file that is no UTF-8 text, OSError from the file."""
     if not (body.startswith(start) and body.rstrip("\r\n").endswith(end)):
         raise ValueError("a section runs from its start mark through its end mark")
     path = Path(path).absolute()
@@ -301,7 +301,9 @@ def add_section(state: State, profile: str, path: Path, start: str, end: str, bo
     text = before or ""
     if start in text:
         return False
-    gap = "" if not text or text.endswith("\n\n") else "\n" if text.endswith("\n") else "\n\n"
+    nl = "\r\n" if "\r\n" in text else "\n"  # the section takes the file's own line ends, as Windows editors save them
+    body = body.replace("\r\n", "\n").replace("\n", nl)
+    gap = "" if not text or text.endswith(("\n\n", "\r\n\r\n")) else nl if text.endswith("\n") else nl * 2
     _write(path, text + gap + body)
     record = {"path": str(path), "key": None, "section": [start, end], "new": body, "gap": gap}
     if before is None:

@@ -1,6 +1,6 @@
 """`hermes polytropos purge` [187]: delete what Polytropos keeps about this profile's use, and keep what uninstall
-needs. The profile's plugin-data/polytropos goes whole; the trace file and the live files are shared by every profile,
-so only this profile's lines and files go from them."""
+needs. The profile's plugin-data/polytropos goes, except the settings in KEEP; the trace file and the live files are
+shared by every profile, so only this profile's lines and files go from them."""
 
 import hashlib
 import json
@@ -8,8 +8,11 @@ import os
 import shutil
 from pathlib import Path
 
-from ._shared import tallyfile
+from ._shared import livefiles, tallyfile
 from .board import TRACES
+
+
+KEEP = ("ponytail.json", "onboarding.json")  # settings, not use: ponytail's marker word and the welcome's answers
 
 
 def folder(home: Path) -> Path:
@@ -70,9 +73,23 @@ def tally(profile: str, state: Path) -> bool:
     return bool(found)
 
 
+def glance(profile: str, state: Path) -> bool:
+    """Delete this profile's quota glance for the TUI widget (desktop_view.glance_file); False when there was none."""
+    path = state / "glance" / f"{livefiles.prefix(profile)}.json"
+    found = path.exists()
+    path.unlink(missing_ok=True)
+    return found
+
+
 def data(home: Path) -> bool:
-    """Delete the profile's plugin-data/polytropos; False when there was none."""
+    """Delete what the profile's plugin-data/polytropos holds about its use, everything but KEEP; False when there was
+    nothing."""
     if not folder(home).is_dir():
         return False
-    shutil.rmtree(folder(home))
-    return True
+    found = [path for path in folder(home).iterdir() if path.name not in KEEP]
+    for path in found:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+    return bool(found)

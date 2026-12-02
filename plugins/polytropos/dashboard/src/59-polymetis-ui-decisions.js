@@ -153,7 +153,7 @@ function PmDecisions(props) {
               h("td", null, PmNames(r.used_skills).join(", ") || "none"),
               h("td", { className: "poly-mono" }, PmAnswered(r) || (r.live ? "not yet" : "unknown")),
               h("td", null, r.live ? h("span", { className: "poly-pm-running" }, h(StatusDot, { state: "ok" }), (r.route && PM_PHASE[r.route.phase]) || "running") : PmWord(r.outcome))),
-            on ? h("tr", { className: "poly-row-map poly-pm-detail-row" }, h("td", { colSpan: 7, id: id }, h(PmDecisionDetail, { row: r, openRow: props.openRow, state: s }))) : null);
+            on ? h("tr", { className: "poly-row-map poly-pm-detail-row" }, h("td", { colSpan: 7, id: id }, h(PmDecisionDetail, { row: r, state: s, openRow: props.openRow }))) : null);
         })),
       h("div", { className: "poly-more poly-pm-more" },
         h("span", { className: "poly-muted", role: "status" }, "Showing " + PmNum(shown.rows.length, 0) + " of " + PmCount(shown.total, "decision") +
@@ -200,16 +200,16 @@ function PmDecisionDetail(props) {
       ["Settings then", "apply " + (PmNames(r.apply).join(" and ") || "nothing (Watch)") + (r.min_score != null ? ", min_score " + PmNum(r.min_score) : "") +
         (r.max_tips != null ? ", max_tips " + PmNum(r.max_tips, 0) : "") + (pins.length ? ", pins " + pins.join(", ") : "")],
     ] }),
-    h(Section, { title: "Requests in the routing log" }, h(PmRequests, { row: r, openRow: props.openRow, state: props.state })));
+    h(Section, { title: "Requests in the routing log" }, h(PmRequests, { row: r, state: props.state, openRow: props.openRow })));
 }
 
 function PmRequests(props) {
   const reqs = props.row.requests;
   if (reqs == null) {
     const f = (props.state && props.state.features) || {};
-    return h("p", { className: "poly-muted" }, f.turn_id
-      ? "This turn was logged before Polymetis wrote turn ids, so it cannot be matched to the routing log."
-      : "This Polymetis writes no turn id, so its turns cannot be matched to the routing log. Update it: " + PmUpdate(props.state));
+    return f.turn_id
+      ? h("p", { className: "poly-muted" }, "This turn was logged before Polymetis wrote turn ids, so it cannot be matched to the routing log.")
+      : h(React.Fragment, null, h("p", { className: "poly-muted" }, "This Polymetis writes no turn id, so its turns cannot be matched to the routing log. Update it:"), h(PmUpdate, { state: props.state }));
   }
   if (!reqs.length) {
     return h("p", { className: "poly-muted" }, props.row.live ? "No request of this turn in the routing log yet."

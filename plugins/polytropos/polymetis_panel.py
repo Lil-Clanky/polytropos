@@ -27,9 +27,12 @@ from .settings import NAME, POLYMETIS, POLYMETIS_DEFAULTS
 PLUGIN = "polymetis"
 REPO = "Lil-Clanky/polymetis"
 INSTALL = f"hermes plugins install {REPO} --enable"
+UPDATE = "hermes plugins update polymetis"
+PACK_NOTE = ("The pack install pins Polymetis, and Hermes's update leaves a pinned plugin as it is. Run the pack install "
+             "again with the hermes-pack.yaml of this Polytropos release.")
+REINSTALL = f"hermes plugins install {REPO} --force"  # Hermes keeps a pack pin on it, and re-clones an unpinned install
 ENABLE = "hermes plugins enable polymetis"
 DISABLE = "hermes plugins disable polymetis"
-UPDATE = "hermes plugins update polymetis"
 PACK_UPDATE = "hermes plugins pack install --force polytropos/hermes-pack.yaml"  # the README's pack install
 DAY = 86400.0
 MESSAGE_MAX = 4000  # characters of a message to try
@@ -682,7 +685,8 @@ def explain(home: Path, message: str, platform: str = "", overrides: dict | None
         raise Unavailable("Polymetis is not installed in this profile, or its code cannot be read")
     feats = features(mods)
     if not feats["explain"] and not feats["rank"]:
-        raise Unavailable(f"This Polymetis cannot rank a message for a panel. Update it: {update_command(home)}")
+        raise Unavailable("This Polymetis cannot rank a message for a panel. Update it: "
+                          + update_command(home)["command"])
     data = data_dir(home)
     by_platform = index(data)
     rows = by_platform.get(platform) if platform else None
@@ -723,20 +727,6 @@ def _explain_by_hand(mods: dict, message: str, rows: list[dict], found: Any, pla
 
 
 # --- the whole state, for the view's top, the cards and the doctor
-
-def update_command(home: Path) -> str:
-    """How Polymetis moves to newer code. Hermes's update refuses a pinned plugin, and the pack install pins each one,
-    so a pinned Polymetis moves with the pack file of this Polytropos release."""
-    from .doctor import install_records  # doctor imports this module
-    try:
-        record = next((r for name, r in install_records(home).values() if name == PLUGIN), None)
-    except (OSError, ValueError):
-        record = None
-    # as parts._followed: Hermes's update moves a catalog install or one without a pin
-    pinned = (record is not None and record.get("pinned") is True
-              and not (record.get("catalog") or record.get("catalog_name")))
-    return PACK_UPDATE if pinned else UPDATE
-
 
 def is_enabled(cfg: dict) -> bool:
     """Hermes loads Polymetis when plugins.enabled lists it and plugins.disabled does not."""
@@ -810,6 +800,20 @@ def _problems(found: list[str], entries: list[dict], gateway: dict | None, value
     return out
 
 
+def update_command(home: Path) -> dict:
+    """How Polymetis moves to a newer commit, from Hermes's install record: a pinned pack install moves only with the
+    pack of a newer release, as parts._followed says."""
+    from . import doctor  # doctor imports this module
+    try:
+        rec = doctor.install_records(home).get((REPO, None))
+    except (OSError, ValueError):
+        rec = None
+    record = rec[1] if rec else {}
+    if record.get("pinned") is True and not (record.get("catalog") or record.get("catalog_name")):
+        return {"command": PACK_UPDATE, "note": PACK_NOTE}
+    return {"command": UPDATE, "note": ""}
+
+
 def state(home: Path, now: float | None = None) -> dict:
     """Everything the top of the view, the Overview card, the Skills page card and the doctor show."""
     now = time.time() if now is None else now
@@ -818,7 +822,8 @@ def state(home: Path, now: float | None = None) -> dict:
     values = saved(home, cfg)
     shown = {**POLYMETIS_DEFAULTS, **(values or {})}
     base = {"time": now, "installed": root is not None, "install": {"command": INSTALL, "enable": ENABLE,
-                                                                     "disable": DISABLE},
+                                                                     "disable": DISABLE, "reinstall": REINSTALL,
+                                                                     "update": update_command(home)},
             "platforms": platforms(home, data), "levels": list(LEVELS), "defaults": _plain(POLYMETIS_DEFAULTS)}
     if root is None:
         return {**base, "enabled": False, "mode": "off"}
@@ -836,7 +841,7 @@ def state(home: Path, now: float | None = None) -> dict:
     stat = _stat(log_path) if log_path else (None,)
     files = index(data)
     version = board.plugin_version(root)
-    return {**base, "enabled": enabled, "version": version, "importable": mods is not None, "update": update_command(home),
+    return {**base, "enabled": enabled, "version": version, "importable": mods is not None,
             "features": features(mods),
             "settings": _plain(shown), "effective": effective, "mode": mode(enabled, apply),
             "problems": _problems(problems, entries, gateway, values or {}),
@@ -938,7 +943,7 @@ def check_polymetis(ctx) -> list:
     if not s["importable"]:
         out.append(CheckResult("warn", "Polymetis's code cannot be read by Polytropos",
                                "The Polymetis view cannot check its settings or try a message. Reinstall it",
-                               s["update"], id="code"))
+                               REINSTALL, id="code"))
     for p in s["problems"]:
         if p["key"] == "ablation.until" and "quotes" in p["message"]:
             out.append(CheckResult("fail", "Polymetis's experiment end date is not in quotes",

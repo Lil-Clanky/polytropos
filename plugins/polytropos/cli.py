@@ -44,7 +44,8 @@ BUSY = ("Another hermes polytropos command is installing, updating or changing s
         "dashboard. Run this one again when it ends.")
 PLUGIN_UPDATES = ("Hermes updates the Polytropos plugins themselves. After an install from the plugin catalog, run "
                   "hermes plugins update. After a pack install, run hermes plugins pack install --force with the "
-                  "hermes-pack.yaml of the newer release.")
+                  "hermes-pack.yaml of the newer release. Then run hermes polytropos update again, so the TUI widget "
+                  "matches the new plugin.")
 # FreeLLMAPI's README: the Store app is signed and updates itself; the Releases .exe is the same app, unsigned.
 # desktop/src/tray-platform.ts: on Windows a click on the tray icon opens the dashboard. freellmapi work package [64] [80]
 WINDOWS_FREELLMAPI = (
@@ -280,6 +281,8 @@ def _setup(args, fx: Effects) -> int:
     print("The router settings are written.")
     if not any(key.startswith(ROUTER_KEY + "routes.") for key, _ in changes):
         print("The router's routes were set already, so setup left them and the classifier as they are.")
+    if not _offer_local_ollama(home, state, fx):
+        return 1
     if _get(_read_config(home), "model.provider") != "polytropos-router":
         print("To make the Polytropos router the default model, run: hermes polytropos default")
     _point_to_tab(fx)
@@ -564,6 +567,8 @@ def _install(args, fx: Effects) -> int:
             _ollama_next(p, fx)
         elif chosen and not _install_program(p, state, profile, fx):
             failed += 1
+        elif chosen and p.name == "ollama":
+            _ollama_next(p, fx)  # [37] macOS: how to keep it running and give it to the router
     # memory only when named or answered: never with --all-optional, it changes how the agent remembers, and it pulls
     # an embedding model
     if ("memory" in only if only else _yes(fx, "Set up memory (Holographic, local embeddings, a notes folder)?",
@@ -605,14 +610,20 @@ def _start_release(fl: FreeLLM, tag: str) -> bool:
 
 
 def _ollama_next(p: programs.Program, fx: Effects) -> None:
-    """Ollama on Linux and Windows: its install script has no checksum to pin and asks for sudo, so the user runs it.
-    That is no failure of install [135]. Once Ollama is there, the next step is a local model in the routes."""
+    """Ollama's next step. On Linux and Windows its install script has no checksum to pin and asks for sudo, so the
+    user runs it, and that is no failure of install [135]. On macOS, where Polytropos installs it, how to keep it
+    running [37]. Once Ollama is there, the next step is a local model in the routes."""
     found = programs.installed_version(p, fx.run)
     if found is None:
-        print("Polytropos installs Ollama on macOS only. Install it "
-              + (f"in PowerShell with: {programs.WINDOWS_OLLAMA}" if sys.platform == "win32"
-                 else f"with: {programs.LINUX_OLLAMA}"))
+        if not p.asset_url:  # on macOS, where Polytropos installs it, the install said what went wrong
+            print("Polytropos installs Ollama on macOS only. Install it "
+                  + (f"in PowerShell with: {programs.WINDOWS_OLLAMA}" if sys.platform == "win32"
+                     else f"with: {programs.LINUX_OLLAMA}"))
         return
+    if p.asset_url and _ollama_here() is None:  # macOS
+        print("Ollama does not answer yet. Open the Ollama app, or for the Ollama that Polytropos installed click "
+              "Start Ollama and keep it running under Models in the Polytropos tab, which also starts it at every "
+              "login.")
     # p2-local-models [124]: the Models view adds Ollama and downloads a model in a click
     print(f"Ollama {found} is installed. To give the router a local model, open Models in the Polytropos tab and "
           "click Use local Ollama models; it offers a small model to download when Ollama has none. By hand: pull "
@@ -651,6 +662,50 @@ def _router_strips_memories(home: Path) -> bool:
     return bool(version) and doctor._version_tuple(version) >= (0, 4, 0)
 
 
+OLLAMA_HERE = "http://127.0.0.1:11434"  # Ollama's own default address
+
+
+def _ollama_here() -> str | None:
+    """The version of the Ollama that answers at its default address on this machine, else None."""
+    reply = _ollama(OLLAMA_HERE, "/api/version", timeout=2.0)
+    return str(reply.get("version") or "?") if isinstance(reply, dict) else None
+
+
+def _offer_local_ollama(home: Path, state: State, fx: Effects) -> bool:
+    """[124]: give the router the Ollama that runs here, as Use local Ollama models in the tab does. False only when a
+    write failed. lm.save_router would take the state lock that the CLI holds already, so _write_config writes."""
+    from . import localmodels as lm  # here only, like desktop_view
+    cfg = board.router_config(home)
+    if board._ollama_upstreams(cfg) or (version := _ollama_here()) is None:
+        return True
+    if not _yes(fx, f"Ollama {version} runs on this machine. Add it to the router, with its best downloaded model "
+                    "first on the simple route?",
+                needs="the button Use local Ollama models under Models in the Polytropos tab"):
+        if not fx.yes:
+            print("To add it later, open Models in the Polytropos tab and click Use local Ollama models.")
+        return True
+    _, rows = lm.ollama("ollama", OLLAMA_HERE, lm.WINDOW, get=board.http_get, post=board.http_post,
+                        total=lm.ram()["total"], places={}, matrix=lm.cached_matrix(),
+                        results=canary.load_local_results())
+    pick = lm.best(rows)
+    entry = {"base_url": f"{OLLAMA_HERE}/v1", "local": True, "runtime": "ollama", "context_window": lm.WINDOW}
+    try:
+        section = lm.plan(_get(_read_config(home), ROUTER_KEY.rstrip(".")), name="ollama", entry=entry,
+                          slot=pick["slot"] if pick else None, freellmapi=board.freellmapi_url(cfg))
+        lm.check(section)
+    except lm.Refused as refused:
+        print(f"Ollama was not added to the router: {refused}")
+        return True
+    changes = [(ROUTER_KEY + "upstreams.ollama", section["upstreams"]["ollama"])]  # the upstream before its route
+    if pick:
+        changes.append((ROUTER_KEY + "routes.simple", section["routes"]["simple"]))
+    if not _write_config(home, state, changes, fx):
+        return False
+    print(f"The router uses Ollama at {OLLAMA_HERE}" + (f", with {pick['slot']} first on the simple route." if pick else
+          f". It has no chat model yet: run ollama pull {lm.SMALL}, then add it to a route under Models in the tab."))
+    return True
+
+
 def _install_memory(args, home: Path, state: State, fx: Effects, lock: dict) -> bool:
     """The memory part: Holographic as the profile's memory provider, its embeddings from the local Ollama, and with
     --vault a folder of notes that the agent can search. Never part of --all-optional: it changes how the agent
@@ -677,10 +732,11 @@ def _install_memory(args, home: Path, state: State, fx: Effects, lock: dict) -> 
     cfg = board.router_config(home)
     ollama = next((up for up in (cfg.upstreams.values() if cfg else []) if up.local and up.runtime == "ollama"), None)
     model = (lock.get("memory") or {}).get("embedding_model")
-    if ollama is None or not model:
-        print("The router has no local Ollama, so Holographic finds facts by their words only.")
+    root = guard.ollama_root(ollama.base_url) if ollama else (OLLAMA_HERE if _ollama_here() else None)
+    if root is None or not model:
+        print("No Ollama answers on this machine, so Holographic finds facts by their words only. Start Ollama, or "
+              "add it under Models in the Polytropos tab, then run hermes polytropos install --only memory again.")
     else:
-        root = guard.ollama_root(ollama.base_url)
         had = _ollama_has(root, model)
         if not had:
             print(f"Pulling the embedding model {model} into Ollama at {root} (about 274 MB)…")
@@ -863,6 +919,24 @@ def _update_freellmapi(lock: dict, state: State, profile: str, fx: Effects) -> i
     return 0 if result.ok else 1
 
 
+def _update_widget(state: State, profile: str, home: Path) -> bool:
+    """[180]: the TUI widget as the installed plugin has it. A profile from 0.3.x has neither the file nor its record and
+    gets it; one the user deleted after an install has a record and stays deleted, as removed integrations do."""
+    from . import desktop_view
+    widget = desktop_view.widget_file(home)
+    recorded = any(c.get("path") == str(widget.absolute())
+                   for c in state.profiles.get(profile, {}).get("file_changes", []))
+    if recorded and not widget.is_file():
+        return True
+    try:
+        print(desktop_view.install_widget(state, profile, home))
+        save_state(state)
+    except (OSError, ValueError) as err:
+        print(f"The TUI widget was not updated: {err}")
+        return False
+    return True
+
+
 def _update(args, fx: Effects) -> int:
     """Moves the programs and FreeLLMAPI to the pins in the installed plugin's versions.lock, and checks ponytail as
     install does. It never updates the Polytropos plugins themselves: Hermes does that, so every new plugin commit is
@@ -895,6 +969,8 @@ def _update(args, fx: Effects) -> int:
         failed += _update_programs(lock, state, profile, fx)
     if args.component in ("freellmapi", "all"):
         failed += _update_freellmapi(lock, state, profile, fx)
+    if everything and not _update_widget(state, profile, home):
+        failed += 1
     if everything:
         print(PLUGIN_UPDATES)
     return 1 if failed else 0
@@ -1117,12 +1193,29 @@ def _uninstall(args, fx: Effects) -> int:
     if sys.platform == "win32" and link.is_file():  # the tab's Start at login made it; the desktop app stays as well
         print(f"The shortcut {link} stays, so FreeLLMAPI still starts when you sign in. Delete it yourself if you do "
               "not want that.")
+    _say_what_stays(home)
     names = [n for n in PACK_PLUGINS if (home / "plugins" / n).is_dir()]
     if names:
         print("Remove the pack plugins with these commands, then restart the gateway with hermes gateway restart:")
         for name in names:
             print(f"  hermes plugins remove {name}")
     return 1 if failed else 0
+
+
+def _say_what_stays(home: Path) -> None:
+    """[187]: the data that uninstall leaves, and purge, which goes with the polytropos plugin."""
+    state = paths.state_dir()
+    if purge.folder(home).is_dir() or (state / board.TRACES).exists():
+        print(f"This profile's data stays: {purge.folder(home)}, with the doctor's results, job logs, achievements and "
+              f"the views' own settings, and its lines in the routing log, running turns and tally in {state}. To "
+              "delete them, run hermes polytropos purge before you remove the polytropos plugin, which takes that "
+              "command with it.")
+    if doctor.api_key():  # whether it is set only, never its value
+        print(f"FREELLMAPI_API_KEY stays in {home / '.env'}. Delete that line if this profile no longer uses "
+              "FreeLLMAPI.")
+    if (Path.home() / ".ollama" / "models").is_dir():
+        print("Models downloaded into Ollama stay in ~/.ollama/models. While Ollama is installed, ollama list shows "
+              "them and ollama rm <model> deletes one.")
 
 
 # --- status and canary ---
@@ -1221,24 +1314,30 @@ def _purge(args, fx: Effects) -> int:
     that deleting this data takes, so --yes answers for it."""
     home, state = hermes_home(), paths.state_dir()
     data, profile = purge.folder(home), str(home)
-    print(f"This deletes {data}, with the doctor's last results and the dashboard's job logs, and this profile's lines "
-          f"in the routing log {state / board.TRACES}, its running turns in {state / 'live'} and its daily tally in "
-          f"{state / 'tally'}.")
+    print(f"This deletes what {data} holds about this profile's use: the doctor's last results, the dashboard's job "
+          "logs, the achievements, ponytail's ledger and debt trend, rtk's ledger for this profile, graphify's query log "
+          "and the Memory view's notes cache. It also deletes this profile's lines in the routing log "
+          f"{state / board.TRACES}, its running turns in {state / 'live'}, its quota glance for the TUI widget in "
+          f"{state / 'glance'} and its daily tally in {state / 'tally'}, so badges and levels do not come back.")
     if fx.yes:
         print("Type yes to delete them: yes (--yes)")
     elif _answer(fx, "Type yes to delete them: ") != "yes":
         print("Nothing was deleted.")
         return 0
     try:
-        print(f"Deleted {data}." if purge.data(home) else f"{data} was not there.")
+        print(f"Deleted the use data in {data}." if purge.data(home) else f"Nothing to delete in {data}.")
         print(f"Lines deleted from the routing log: {purge.traces(profile, state)}. Running turns deleted: "
               f"{purge.live(profile, state)}.")
         print(f"Deleted the daily tally {tallyfile.path(profile, state)}." if purge.tally(profile, state)
               else "There was no daily tally.")
+        if purge.glance(profile, state):
+            print("Deleted the quota glance of the TUI widget.")
     except OSError as err:
         print(f"Purge stopped: {type(err).__name__}: {err}. Run hermes polytropos purge again for the rest.")
         return 1
     print(f"These stay: {state / 'state.json'}, which uninstall needs to put back what Polytropos changed; "
+          f"ponytail's marker word and the welcome's answers in {data / 'ponytail.json'} and "
+          f"{data / 'onboarding.json'}; "
           "FreeLLMAPI's database and keys; the lines and turns of other profiles; and the canary results and caches "
           f"in {paths.data_dir() / 'canary'} and {paths.cache_dir()}, which every profile shares. Backups that hermes "
           f"backup made earlier still hold {data}.")
@@ -1308,8 +1407,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                    help="also delete FreeLLMAPI's database and keys after you type yes, or with --yes")
     p.add_argument("--remove-embedding-model", action="store_true",
                    help="also delete the embedding model that the memory part pulled into Ollama, without asking")
-    sub.add_parser("purge", help="delete this profile's routing log, daily tally, job logs and doctor results, after "
-                                 "you type yes")
+    sub.add_parser("purge", help="delete this profile's routing log, daily tally, achievements, ledgers, job logs and "
+                                 "doctor results, after you type yes")
     p = sub.add_parser("vault", help="let the agent search a folder of Markdown notes, such as an Obsidian vault")
     p.add_argument("folder", metavar="FOLDER")
     for p in sub.choices.values():  # every command takes it, so the dashboard can run any of them

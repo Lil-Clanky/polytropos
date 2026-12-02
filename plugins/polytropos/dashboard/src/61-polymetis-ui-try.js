@@ -28,7 +28,7 @@ function PmTry(props) {
   return h(Card, { title: "Try a message", className: "poly-pm-try" },
     h("p", { className: "poly-muted" }, "Polymetis ranks the skills for a message as it would at a turn: the scores, the level a new session would get, and the tip. " +
       "The message goes to this dashboard's server only, which ranks it with Polymetis's code and keeps nothing; no model sees it."),
-    !can ? h(EmptyState, null, "Polytropos cannot read Polymetis's code in this profile, so it cannot rank a message. Reinstall it: " + PmUpdate(s)) : h(React.Fragment, null,
+    !can ? h(EmptyState, { action: h(CopyCommand, { command: PmReinstall(s) }) }, "Polytropos cannot read Polymetis's code in this profile, so it cannot rank a message. Reinstall it:") : h(React.Fragment, null,
       h("div", { className: "poly-form" },
         h(Field, { id: "poly-pm-try-text", label: "Message", help: "As a user would write it, up to 4000 characters." },
           h("textarea", { id: "poly-pm-try-text", className: "poly-input poly-pm-textarea", rows: 3, maxLength: 4000, value: text,

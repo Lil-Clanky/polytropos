@@ -28,6 +28,10 @@ def data(tmp_home):
     home, state = tmp_home / ".hermes", paths.state_dir()
     (purge.folder(home) / "jobs").mkdir(parents=True)
     (purge.folder(home) / "doctor-last.json").write_text("{}")
+    (purge.folder(home) / "achievements.json").write_text("{}")
+    (purge.folder(home) / "rtk-history.db").write_bytes(b"")
+    for name in purge.KEEP:
+        (purge.folder(home) / name).write_text('{"marker": "later"}')
     state.mkdir(parents=True, exist_ok=True)
     for name, profiles in (("router-traces.jsonl", [str(home), OTHER, None]), ("router-traces.jsonl.1", [str(home)])):
         lines = [json.dumps({"profile": p, "time": i} if p else {"time": i}) for i, p in enumerate(profiles)]
@@ -38,6 +42,8 @@ def data(tmp_home):
         tally = tallyfile.path(profile, state)
         tally.parent.mkdir(exist_ok=True)
         tally.write_text(json.dumps({"v": 1, "profile": profile, "streak": 0, "days": {"2026-12-01": {"requests": 2}}}))
+        (state / "glance").mkdir(exist_ok=True)
+        (state / "glance" / f"{hashlib.sha256(profile.encode()).hexdigest()[:12]}.json").write_text("{}")
     mine = tallyfile.path(str(home), state)
     mine.with_suffix(".lock").write_text("")
     mine.with_name(mine.name + ".broken-1").write_text("{")
@@ -51,13 +57,16 @@ def test_purge_deletes_this_profiles_data_after_a_typed_yes(tmp_home, capsys):
     home, state = data(tmp_home)
     assert cli.handle(parse("purge"), cli.Effects(ask=answers("yes"))) == 0
     out = capsys.readouterr().out
-    assert not purge.folder(home).exists() and f"Deleted {purge.folder(home)}." in out
+    assert sorted(p.name for p in purge.folder(home).iterdir()) == sorted(purge.KEEP)
+    assert f"Deleted the use data in {purge.folder(home)}." in out and "the achievements" in out
+    assert [p.stem for p in (state / "glance").iterdir()] == [hashlib.sha256(OTHER.encode()).hexdigest()[:12]]
+    assert "Deleted the quota glance of the TUI widget." in out and "the welcome's answers in" in out
     assert "Lines deleted from the routing log: 3. Running turns deleted: 1." in out
     assert (state / "router-traces.jsonl").read_text() == json.dumps({"profile": OTHER, "time": 1}) + "\n{cut off\n"
     assert (state / "router-traces.jsonl.1").read_text() == "{cut off\n"
     assert [p.name.split("-")[0] for p in (state / "live").iterdir()] == [hashlib.sha256(OTHER.encode()).hexdigest()[:12]]
     mine, other = tallyfile.path(str(home), state), tallyfile.path(OTHER, state)
-    assert f"its daily tally in {state / 'tally'}." in out and f"Deleted the daily tally {mine}." in out
+    assert f"its daily tally in {state / 'tally'}, so badges" in out and f"Deleted the daily tally {mine}." in out
     # the empty lock file stays, so a router that still holds it keeps writers apart
     assert sorted(p.name for p in mine.parent.iterdir()) == sorted([other.name, f"{mine.stem}.lock"])
     assert load_state().profiles[str(home)]["config_changes"]  # uninstall still puts the model back
@@ -71,10 +80,12 @@ def test_purge_deletes_nothing_without_the_typed_yes_and_needs_no_question_with_
     assert cli.handle(parse("purge"), cli.Effects(ask=answers("y"))) == 0
     assert "Nothing was deleted." in capsys.readouterr().out and purge.folder(home).is_dir()
     assert cli.handle(parse("purge", "--yes"), cli.Effects(ask=no_questions)) == 0
-    assert "Type yes to delete them: yes (--yes)" in capsys.readouterr().out and not purge.folder(home).exists()
+    assert "Type yes to delete them: yes (--yes)" in capsys.readouterr().out
+    assert sorted(p.name for p in purge.folder(home).iterdir()) == sorted(purge.KEEP)
     assert cli.handle(parse("purge", "--yes"), cli.Effects(ask=no_questions)) == 0  # again: nothing left, no failure
     out = capsys.readouterr().out
-    assert "was not there" in out and "There was no daily tally." in out
+    assert f"Nothing to delete in {purge.folder(home)}." in out and "There was no daily tally." in out
+    assert "quota glance" not in out.split("yes (--yes)")[-1]
 
 
 def test_a_purge_that_cannot_rewrite_the_log_says_so(tmp_home, monkeypatch, capsys):

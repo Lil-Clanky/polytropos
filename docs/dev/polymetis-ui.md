@@ -93,10 +93,13 @@ Experiment card, since Settings never holds the experiment), or `{view: "setting
 
 The fix "Make the router the default model" calls `router.make_default`, the router's own action.
 
-`polymetis.install` installs without `--ref`, on purpose. Hermes marks a `--ref` install as pinned, and
-`hermes plugins update polymetis` refuses a pinned plugin. A pack install pins Polymetis too, so `state.update` gives
-the pack install for a pinned record and `hermes plugins update polymetis` otherwise; the view, Try and the doctor use
-it. The pin in `hermes-pack.yaml` is not readable at run time either: a pack install copies only the plugin
+`polymetis.install` still installs without `--ref`, on purpose: Hermes marks a `--ref` install as pinned, and
+`hermes plugins update polymetis` refuses a pinned plugin. A pack install pins Polymetis, though, so the view and the
+doctor take the update command from Hermes's install record (`state().install.update`, `{command, note}` from
+`update_command`, the rule of `parts._followed`): `hermes plugins pack install --force polytropos/hermes-pack.yaml` with a note for
+a pinned record outside the catalog, else `hermes plugins update polymetis`. Code that cannot be read gets
+`install.reinstall`, `hermes plugins install Lil-Clanky/polymetis --force`, which keeps a pack pin and re-clones an
+unpinned install. The pin in `hermes-pack.yaml` is not readable at run time: a pack install copies only the plugin
 folders. And `doctor.check_plugins` weighs only Polytropos's own plugins and those `versions.lock` names (ponytail,
 superpowers), not Polymetis, so no warning follows from an unpinned install.
 

@@ -100,7 +100,7 @@ A `fix` is `null`, `{"action": "<id>", "label": "..."}` or `{"command": "..."}`,
 
 ## Rules
 
-- `doctor.stale_router` no longer reports older router code when `gateway.pid` is newer than the newest trace line: a gateway that started after that line loaded the files as they are.
+- `doctor.stale_router` no longer reports older router code when `gateway.pid` is newer than the newest trace line: a gateway that started after that line loaded the files as they are. It compares the line's `build` with `paths.build_id` of the installed router folder, and the version only for a line without one; for two builds of one version it returns `("0.4.0 (build <old>)", "0.4.0 (build <new>)")`, so its callers show them as they are.
 - `actions.py` imports every `actions_*.py` at its end, and `parts.py` imports `actions`, so `actions_parts.py` can load while `parts.py` is half loaded. It reads `parts.PARTS` only when it checks an argument, and `TOGGLES` lives in `actions_parts.py`, not in `parts_details.py`. A test imports each of these modules first in a process of its own.
 - "Answer the waiting chats now" is not in the dashboard: only the gateway process holds the chats and their adapters. The pace card says to send `/pace now` from a chat the gateway serves on another platform than WhatsApp. When `waiting.next_due` is more than a minute past, a gateway that stopped held those texts: the plugin sends each chat's texts along with its next message, `/pace now` does not release them, and the card says so instead.
 - A plugin's switch on its card is keyed by its action id, so after the swap the other action is a new button without the first one's Done and log.

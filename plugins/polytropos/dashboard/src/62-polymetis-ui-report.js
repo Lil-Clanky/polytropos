@@ -55,8 +55,8 @@ function PmReport(props) {
       h(Section, { title: "Skills no turn loaded" }, h(PmUnused, { unused: sm.unused, days: d.days, state: props.state })))
     : h(React.Fragment, null,
       rep.error ? h(Problem, { text: "Could not read the report again (" + rep.error + "). This shows the last answer." }) : null,
-      d.source === "polytropos" ? h("p", { className: "poly-notes poly-notes-calm" }, "This Polymetis has no report of its own, so Polytropos counted these numbers from its log by the same rules. " +
-        "A newer Polymetis adds the comparison of the experiment and its proposal: " + PmUpdate(props.state)) : null,
+      d.source === "polytropos" ? h("div", { className: "poly-notes poly-notes-calm" }, h("p", null, "This Polymetis has no report of its own, so Polytropos counted these numbers from its log by the same rules. " +
+        "A newer Polymetis adds the comparison of the experiment and its proposal:"), h(PmUpdate, { state: props.state })) : null,
       h("div", { className: "poly-stats" },
         h(Stat, { value: sm.sessions, label: "chats" }), h(Stat, { value: sm.turns, label: "turns" }),
         h(Stat, { value: tips.sent, label: "turns with a tip sent" }), h(Stat, { value: loaded.turns, label: "turns that loaded a skill" })),

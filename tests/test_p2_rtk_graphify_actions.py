@@ -245,19 +245,21 @@ def test_fill_sets_only_what_the_file_lacks(tmp_path):
         filechanges.fill(tmp_path / "notes.md", {"a": 1})
 
 
-@pytest.mark.parametrize("before, gap", [(None, ""), ("", ""), ("Mine.", "\n\n"), ("Mine.\n", "\n"), ("Mine.\n\n", "")])
+@pytest.mark.parametrize("before, gap", [(None, ""), ("", ""), ("Mine.", "\n\n"), ("Mine.\n", "\n"), ("Mine.\n\n", ""),
+                                         ("Mine.\r\n", "\r\n"), ("Mine.\r\n\r\n", "")])
 def test_a_section_and_its_undo_give_the_file_back(tmp_path, before, gap):
     path, state = tmp_path / "AGENTS.md", st.State()
     if before is not None:
-        path.write_text(before)
+        path.write_bytes(before.encode())  # bytes: every OS checks the same line ends
     body = "<!-- s -->\nhint\n<!-- e -->\n"
     assert filechanges.add_section(state, "p", path, "<!-- s -->", "<!-- e -->", body)
-    assert path.read_text() == (before or "") + gap + body
+    nl = "\r\n" if "\r\n" in (before or "") else "\n"  # a CRLF file gets a CRLF section
+    assert path.read_bytes().decode() == (before or "") + gap + body.replace("\n", nl)
     assert not filechanges.add_section(state, "p", path, "<!-- s -->", "<!-- e -->", body)  # once
     [record] = state.profiles["p"]["file_changes"]
     assert record["gap"] == gap and record.get("created", False) == (before is None)
     assert filechanges.undo(record) is None and filechanges.where(record) == str(path)
-    assert (path.read_text() if path.exists() else None) == (before or None)  # an empty file is never left
+    assert (path.read_bytes().decode() if path.exists() else None) == (before or None)  # an empty file is never left
     assert filechanges.undo(record) is None  # already out
     with pytest.raises(ValueError):
         filechanges.add_section(state, "p", path, "<!-- s -->", "<!-- e -->", "hint\n")

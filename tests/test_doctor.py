@@ -466,3 +466,13 @@ def test_format_report_layout():
                    "  warn  2 files: a, b\n"
                    "        do this\n"
                    "  info  RAM")
+
+
+def test_a_secret_in_the_built_in_memory_is_no_holographic_result(ctx, monkeypatch):
+    write_config(ctx, "memory:\n  provider: builtin\n")
+    (ctx.hermes_home / "memories").mkdir()
+    (ctx.hermes_home / "memories" / "MEMORY.md").write_text("my key is sk-live-1234567890")
+    monkeypatch.setattr(d, "_redact", lambda: lambda text: text.replace("sk-live-1234567890", "[REDACTED]"))
+    warn, info = d.run_checks(ctx, (d.check_memory,))
+    assert (warn.label.startswith("MEMORY.md may hold a secret"), warn.part) == (True, "polytropos")
+    assert (info.label, info.part) == ("memory provider: builtin", "holographic")

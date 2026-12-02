@@ -1,5 +1,6 @@
 """Directories used by Polytropos, and the port of FreeLLMAPI. Each call reads the environment."""
 
+import hashlib
 import json
 import os
 import sys
@@ -7,6 +8,27 @@ from pathlib import Path
 
 FREELLMAPI_DESKTOP_PORT = 31415  # FreeLLMAPI's desktop app, desktop/src/main.ts DEFAULT_PORT
 _CONFIG = "FreeLLMAPI/config.json"  # the desktop app's settings under %APPDATA%, desktop/src/config.ts
+
+
+def build_id(folder: Path) -> tuple[str, float]:
+    """A plugin's code as it is on disk: the first 12 hex digits of a SHA-256 over its *.py files and plugin.yaml, by
+    relative path, and the newest modification time among them. A file that cannot be read is left out: it never
+    raises. The router stamps its traces with it, and the doctor compares, because a version stays the same between
+    builds of one release."""
+    folder = Path(folder)
+    try:
+        files = [p for p in folder.rglob("*.py") if "__pycache__" not in p.parts] + [folder / "plugin.yaml"]
+    except OSError:
+        files = [folder / "plugin.yaml"]
+    digest, newest = hashlib.sha256(), 0.0
+    for path in sorted(files, key=lambda p: p.relative_to(folder).as_posix()):
+        try:
+            data, mtime = path.read_bytes(), path.stat().st_mtime
+        except OSError:
+            continue
+        digest.update(path.relative_to(folder).as_posix().encode() + b"\0" + data)
+        newest = max(newest, mtime)
+    return digest.hexdigest()[:12], newest
 
 
 def _local_appdata() -> Path:

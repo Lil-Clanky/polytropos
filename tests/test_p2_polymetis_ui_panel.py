@@ -220,10 +220,10 @@ def test_an_older_polymetis_is_read_and_explained_by_hand(home):
 
 def test_state_gives_the_update_that_moves_a_pinned_polymetis(home):
     profile(home)
-    assert panel.state(home)["update"] == "hermes plugins update polymetis"
+    assert panel.state(home)["install"]["update"]["command"] == "hermes plugins update polymetis"
     (home / "plugins" / ".install-metadata.json").write_text(json.dumps({"polymetis": {
         "source": "https://github.com/Lil-Clanky/polymetis", "revision": "b" * 40, "pinned": True}}))
-    assert panel.state(home)["update"] == panel.PACK_UPDATE
+    assert panel.state(home)["install"]["update"]["command"] == panel.PACK_UPDATE
     profile(home, code=OLD)  # no rank: Try says how to move it
     with pytest.raises(panel.Unavailable, match="pack install --force"):
         panel.explain(home, "plan a git commit", "cli")
@@ -261,6 +261,19 @@ def test_not_installed_and_off(home):
     assert panel.status_line(home) == "Polymetis: not installed in this profile"
     profile(home, enabled=False)
     assert panel.state(home)["mode"] == "off" and "off in this profile" in panel.status_line(home)
+
+
+@pytest.mark.parametrize("pinned, command", [(True, panel.PACK_UPDATE), (False, panel.UPDATE), (None, panel.UPDATE)])
+def test_the_update_command_follows_hermess_install_record(home, pinned, command):
+    """A pack install pins Polymetis, and hermes plugins update refuses a pinned plugin."""
+    home.mkdir(parents=True)
+    if pinned is not None:
+        (home / "plugins").mkdir()
+        (home / "plugins" / ".install-metadata.json").write_text(json.dumps({"polymetis": {
+            "pinned": pinned, "revision": "a" * 40, "source": "https://github.com/Lil-Clanky/polymetis.git"}}))
+    update = panel.state(home)["install"]["update"]
+    assert update["command"] == command and bool(update["note"]) == (command == panel.PACK_UPDATE)
+    assert panel.state(home)["install"]["reinstall"] == "hermes plugins install Lil-Clanky/polymetis --force"
 
 
 def test_decisions_join_running_turns_and_the_routers_requests(home):
