@@ -47,7 +47,7 @@ The release comes from the managed tag (`current` link), or from `GET /api/setti
   "mode": "desktop",
   "url": "http://127.0.0.1:31415",
   "links": {"dashboard": "http://127.0.0.1:31415", "keys": "http://127.0.0.1:31415/keys", "loopback_only": true},
-  "port": {"configured": 31415, "expected": 31415},
+  "port": {"configured": 31415, "expected": 31415, "explicit": false},
   "lan_access": false,
   "login_start": {"kind": "store", "enabled": false, "fix": "freellmapi.login_start"},
   "router_replaced": null,
@@ -65,9 +65,9 @@ The release comes from the managed tag (`current` link), or from `GET /api/setti
 | `ready_upstreams` | `/readyz`'s count of providers that can serve now |
 | `unified_key` | `true`: the profile's key is the unified key. `false`: a client-profile key (`sk-cp-...`), which works for turns only. `null`: unknown |
 | `mode` | `managed` (Polytropos runs it as a service), `desktop` (FreeLLMAPI's desktop app), `external` (one Polytropos found running) or `null` (none here) |
-| `url` | FreeLLMAPI's root as the router uses it |
+| `url` | FreeLLMAPI's root as health checked it: the address the profile's `config.yaml` sets, else the port FreeLLMAPI uses now |
 | `links` | Links into FreeLLMAPI's own dashboard, or `null` for a URL that is not http(s). See [Links from another device](#links-from-another-device) |
-| `port` | `configured`: the port in the router's address. `expected`: the port FreeLLMAPI uses now (the desktop app's saved port, else 3001) |
+| `port` | `configured`: the port of `url`. `expected`: the port FreeLLMAPI uses now (the desktop app's saved port, else 3001). `explicit`: whether `config.yaml` sets `upstreams.freellmapi.base_url`. Without it the router takes FreeLLMAPI's port when its process starts, so new sessions follow a moved desktop app at once and the gateway after a restart; there is no `port_moved` state and no repoint then |
 | `lan_access` | The desktop app's `lanAccess` setting, `null` without the app |
 | `login_start` | Windows only, else `null`. `{"kind": "store", "enabled", "fix"}` for the Store app (`fix` is `freellmapi.login_start` until the Startup shortcut exists), `{"kind": "exe", "enabled", "fix": null, "how"}` for the `.exe`, where `enabled` can be `null` when the registry could not be read |
 | `router_replaced` | `{"model", "base_url"}` when FreeLLMAPI's own Connect Hermes made a custom provider at FreeLLMAPI the default model, so turns skip the router [75]; else `null` |
@@ -81,7 +81,7 @@ Health checks from the outside in and reports the first problem it finds, in the
 
 | `state` | `level` | When | `fix` |
 |---|---|---|---|
-| `port_moved` | fail | Nothing answers at the router's address, but FreeLLMAPI answers at the port it uses now (the desktop app's saved port, else 3001) | action `freellmapi.repoint`, label `Use port <n>` |
+| `port_moved` | fail | `config.yaml` sets FreeLLMAPI's address on this machine, nothing answers there, but FreeLLMAPI answers at the port it uses now (the desktop app's saved port, else 3001) | action `freellmapi.repoint`, label `Use port <n>` |
 | `not_installed` | fail | Nothing answers and this machine has no FreeLLMAPI | Windows: action `freellmapi.install_store`. Elsewhere: command `hermes polytropos install --only freellmapi` |
 | `not_running` | fail | Nothing answers | action `freellmapi.start` for the service, and for the desktop app on Windows and macOS; else `null` |
 | `unhealthy` | fail | Another program answers; `/livez` fails (its `checks` are named); the stored keys cannot be decrypted; `/v1/models` answers another error; `/readyz` says `db_unreachable` | action `freellmapi.restart` for the service when its health check, model list or database fails; else `null` |
@@ -93,7 +93,7 @@ Health checks from the outside in and reports the first problem it finds, in the
 | `client_profile_key` | info | The key works for turns, but `/v1/providers` refuses it: a client-profile key | action `freellmapi.connect`, label `Use the unified key` |
 | `healthy` | ok | None of the above | `null` |
 
-`freellmapi_api.health()` is a pure function of FreeLLMAPI's answers, and `add_to_status()` adds the machine facts. Both take a `call` argument for tests.
+`freellmapi_api.health()` is a pure function of FreeLLMAPI's answers, and `add_to_status()` adds the machine facts. Both take a `call` argument for tests. When the managed service answers `/livez` as FreeLLMAPI, `add_to_status()` also settles its declarative config (see [Managed install](#managed-install)).
 
 ## Attention items
 
@@ -125,8 +125,8 @@ Health checks from the outside in and reports the first problem it finds, in the
 | `freellmapi.connect` | | | `message` | 401 or 503 with `session` (see [the session](#the-dashboard-session)); 502 when FreeLLMAPI hands out no key; 409 when Hermes refuses to write the key (a managed scope locks it) |
 | `freellmapi.repoint` | | | `changed`, `message` | 409: the profile sets no FreeLLMAPI address of its own, or one not on this machine |
 | `freellmapi.start` | | | `message` | 409 with `fix: "freellmapi.install_store"` when the Windows app is missing; 409 when Polytropos cannot start this kind; 500 |
-| `freellmapi.stop` | yes | | `message` | 409 unless it is the Polytropos service; 500 |
-| `freellmapi.restart` | | | `message` | as stop |
+| `freellmapi.stop` | yes | | `message` | 409 unless it is the Polytropos service; 500 when FreeLLMAPI still answers on its port 30 seconds later (launchctl and systemctl can fail without a word), with the command that stops it by hand |
+| `freellmapi.restart` | | | `message` | 409 unless it is the Polytropos service; 500 when launchctl or systemctl refuses |
 | `freellmapi.install_store` | yes | yes | `message`, `output` (the last 12 lines of winget, masked) | 409 off Windows, or without winget (with `url`); 502 with `output` and `url`; 504 after 15 minutes |
 | `freellmapi.login_start` | yes | | `message` | 409 for the `.exe` (its own switch) or without the app; 500 when Windows made no shortcut |
 | `freellmapi.privacy_default` | yes | | `turned_off` (platform ids), `message` | 502 with `turned_off` when FreeLLMAPI refused one |
@@ -154,7 +154,7 @@ Cached 10 seconds. Needs the unified key.
                  "requests_remaining_pct": null}],
   "pools": [{"platform": "groq", "name": "Groq", "pool": "groq::account", "metric": "requests",
              "source": "forecast", "window": "fixed_calendar", "used": 10, "remaining": 990, "limit": 1000,
-             "remaining_pct": 0.99, "balance": "known", "reset_at": "2026-12-03T00:00:00.000Z",
+             "remaining_pct": 99, "balance": "known", "reset_at": "2026-12-03T00:00:00.000Z",
              "seconds_until_reset": 43200, "low_balance": false, "rate_per_min": 2,
              "estimated_exhaustion_at": null, "minutes_left": null, "runs_out_soon": false}],
   "more_pools": "ok"
@@ -162,6 +162,7 @@ Cached 10 seconds. Needs the unified key.
 ```
 
 - `threshold` and `counts` pass through from FreeLLMAPI.
+- Units differ, as FreeLLMAPI sends them: a pool's `remaining_pct` and a provider's `requests_remaining_pct` are whole percents from 0 to 100 (`99` is 99%), while `threshold.pct` is a fraction (`0.1` is 10%). A pool is low when FreeLLMAPI says so in `low_balance`; the view needs no threshold sums.
 - A pool's `metric` is its unit: `requests`, `tokens`, `credits` or `neurons`. `window` is FreeLLMAPI's reset strategy: `fixed_calendar`, `rolling_window`, `token_bucket`, `provider_reported`, `unknown`, or `null` when FreeLLMAPI reported none.
 - An unknown balance is `"balance": "unknown"` with `remaining: null`, never 0.
 - A `reset_at` or `estimated_exhaustion_at` in the past is `null`: FreeLLMAPI resets the pool on its next request.
@@ -222,7 +223,7 @@ Errors: 400 (validation, or FreeLLMAPI refused the key: its message with the key
 
 ### POST /freellmapi/keys/{key_id}/test
 
-FreeLLMAPI's own key test. `{"ok": true, "id": 1, "status": "healthy"}`. 404 for an unknown id.
+FreeLLMAPI's own key test. `{"ok": true, "id": 1, "status": "healthy"}`; a key that fails its test is `"status": "error"` (or `invalid`, `rate_limited`). FreeLLMAPI also answers `status: "error"` for an id it does not have, so then Polytropos looks in the key list and answers 404 when the key is gone, for example after it was deleted in FreeLLMAPI's own dashboard.
 
 ### POST /freellmapi/providers/{platform}
 
@@ -262,6 +263,10 @@ The Service part, cached 10 seconds.
 
 The managed service's last 200 log lines, with key shapes masked. A password reset code stays readable [79]. `{"available": true, "where": "...", "lines": ["..."]}`, or `{"available": false, "reason": "<sentence>", "lines": []}` (with `where` when the place is known).
 
+### The terminal: hermes polytropos service
+
+`hermes polytropos service start|stop|restart|logs` [136] runs the same functions as the tab (`freellmapi_service.start`, `stop`, `restart`, `logs`), for a machine without a browser. It prints the message, or the log lines, and exits with status 1 when the function refused, printing why. `start` also opens the desktop app on Windows and macOS. `stop` asks nothing: typing it is the consent.
+
 ### GET /freellmapi/actions and POST /freellmapi/actions/{id}
 
 `GET` returns `{"actions": describe_actions(home)}`. `POST` runs one action with the JSON body as its params, such as `{"confirm": true}`, and returns its result or its error: 404 for an unknown id, 400 with `confirm` (the question) when it needs one. A generic `/actions` route may serve the same registry; this route runs long actions in the request.
@@ -276,8 +281,8 @@ The key helper, Connect, the release and the extra pools need FreeLLMAPI's dashb
 
 1. The session it holds: in this process, else in `dashboard-session.json` in Polytropos's data folder (`~/.local/share/polytropos/freellmapi/` on Linux; mode 0600, `{"base", "token"}`), for the same FreeLLMAPI URL. FreeLLMAPI is one per machine, so its session sits next to the managed install rather than in a profile.
 2. `POST /api/auth/desktop-session`: FreeLLMAPI's desktop app gives a session to a caller on this machine. Each call adds a row to FreeLLMAPI's sessions table, which is why the session is kept.
-3. `POST /api/auth/login` with the account a managed install created (`dashboard-admin.json`), only for a FreeLLMAPI on this machine.
-4. Otherwise the route answers 401 with `session: "sign_in_needed"` (the view asks for the dashboard email and password and calls `/freellmapi/sign-in`), 401 with `session: "setup_needed"` (FreeLLMAPI has no account yet: create it in FreeLLMAPI's own dashboard first; Polytropos never claims the setup page), or 503 with `session: "not_running"`.
+3. `POST /api/auth/login` with the account a managed install created (`dashboard-admin.json`), only for a FreeLLMAPI on this machine, and only until FreeLLMAPI refuses it. FreeLLMAPI deletes every session when the password is reset or changed, and after 5 wrong passwords it locks the email for 15 minutes, the user's own sign-in included. So after a 401 Polytropos does not send that file's password again until the file changes (its modification time or size), and after a 429 it sends none for 15 minutes. Both are kept in this process and in `dashboard-admin-refused.json` next to the session (mode 0600, `{"stamp": [mtime_ns, size]}` and `{"until": <Unix time>}`, never the password). Requests that come together try the password once.
+4. Otherwise the route answers 401 with `session: "sign_in_needed"` (the view asks for the dashboard email and password and calls `/freellmapi/sign-in`; the message says when the saved install password no longer works, or that FreeLLMAPI locked sign-in for 15 minutes), 401 with `session: "setup_needed"` (FreeLLMAPI has no account yet: create it in FreeLLMAPI's own dashboard first; Polytropos never claims the setup page), or 503 with `session: "not_running"`.
 
 A session FreeLLMAPI refuses (401) is dropped and replaced once. Polytropos keeps no password the user typed.
 
@@ -291,7 +296,7 @@ A new managed install (no database yet) writes `declarative-config.json` (mode 0
           {"platform": "ovh", "enabled": false}]}
 ```
 
-- FreeLLMAPI applies it at every boot, before it listens, and does not boot with a missing or invalid file. After the first boot that answered, the file becomes `{}`, so a later boot cannot turn a provider off again. Start on the tab puts a missing file back: `{}` for an existing database. The bump workflow boots each new tag with this file.
+- FreeLLMAPI applies it at every boot, before it listens, and does not boot with a missing or invalid file. Once the service answers as FreeLLMAPI, the file becomes `{}`, so a later boot cannot turn a provider off again. Install, update and rollback do that when their wait for the service ends, and `/status` does it whenever the managed service answers `/livez`, so an install whose 60-second wait ran out is settled at the next look at the tab. Start on the tab puts a missing file back: `{}` for an existing database. The bump workflow boots each new tag with this file.
 - The account keeps another program from claiming FreeLLMAPI's setup page, and lets the key helper sign in. Its password is in `dashboard-admin.json` (mode 0600). Install prints where it is, and that a password reset code appears in FreeLLMAPI's log (`Password-reset code: XXXXXXXXXX`): the user journal on Linux, `~/.local/state/polytropos/freellmapi.log` on macOS [79].
 - The email ends in `.invalid`, a domain that never exists, and passes FreeLLMAPI's zod email check.
 - An existing database (an earlier install, or `adopt`) gets `{}` and keeps its accounts and providers.
@@ -299,6 +304,7 @@ A new managed install (no database yet) writes `declarative-config.json` (mode 0
 ## The desktop app
 
 - **macOS and Linux** [72]. The app's `config.json` is in `~/Library/Application Support/FreeLLMAPI` or `$XDG_CONFIG_HOME/FreeLLMAPI` (`~/.config`). With the app and no Polytropos service, install records external mode and builds nothing, also while the app is closed, and Polytropos uses the port the app saved. A Polytropos service keeps port 3001 even when the app is installed too. Start opens the app on macOS (`open -a FreeLLMAPI`); Polytropos does not start it on Linux.
+- **WSL** [72]. Hermes in WSL finds no `config.json` of FreeLLMAPI's Windows app, and WSL reaches the app's `127.0.0.1` only with mirrored networking. Before it builds, install asks `http://127.0.0.1:31415/v1/models`: when FreeLLMAPI answers there (200 or 401 with JSON), it records external mode, builds nothing and says to give setup `http://127.0.0.1:31415` as FreeLLMAPI's URL. Without mirrored networking nothing answers there, and install builds the managed FreeLLMAPI in WSL as before.
 - **Windows** [8], [64], [80]. The Store app is found as `%LOCALAPPDATA%\Packages\TashAhmed.FreeLLMAPI_<id>` (its AUMID is `TashAhmed.FreeLLMAPI_<id>!FreeLLMAPI`) and started with `explorer.exe shell:AppsFolder\<AUMID>`. Its settings are in the package's `LocalCache\Roaming\FreeLLMAPI\config.json`, which wins over a `%APPDATA%\FreeLLMAPI\config.json` an earlier `.exe` left. The `.exe` is found as `%LOCALAPPDATA%\Programs\*\FreeLLMAPI.exe` and started directly. `freellmapi.install_store` runs `winget install --id 9PBN6G8K2B7F --source msstore --exact --accept-package-agreements --accept-source-agreements --disable-interactivity` after the user agreed. The `.exe` is unsigned, so Smart App Control blocks it; the install text recommends the Store app and skips the `.zip`.
 - **Start at login.** The `.exe` uses its own switch (Show Compact Panel in the tray menu, Start at login), which Polytropos reads from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. The Store build's switch does not work for packaged apps (electron/electron#42016), so `freellmapi.login_start` puts a shortcut to `shell:AppsFolder\<AUMID>` in the user's Startup folder, made with PowerShell's `WScript.Shell`.
 - Every Windows call is guarded, so the modules load and their tests run on every system; the tests mock them.
@@ -363,6 +369,6 @@ Polytropos works with both; nothing it calls changed shape.
 
 ## Not built here
 
-- Detecting the Windows app from WSL, and starting the desktop app on Linux.
-- CLI subcommands for start, stop and logs; the tab's actions cover them.
-- The views, the router's defaults and fallback headers, setup, and the generic `/attention` and `/actions` wiring.
+- Reading the Windows app's files from WSL (`/mnt/c/Users/...`): which Windows user, and where Windows is mounted, are guesses, and without mirrored networking the app cannot serve WSL anyway. Install's probe of port 31415 covers the case that works.
+- Starting the desktop app on Linux: its AppImage, deb and rpm builds have no one place to start them from.
+- The views, the router's defaults and fallback headers, setup (it still offers `127.0.0.1:3001` as the default URL in WSL), and the generic `/attention` and `/actions` wiring.
