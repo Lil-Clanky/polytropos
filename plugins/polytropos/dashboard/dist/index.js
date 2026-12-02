@@ -4641,7 +4641,8 @@ function FlService(props) {
   const release = m ? (m.tag || "unknown") + (m.pinned ? ", pinned " + m.pinned : "") + (m.update ? ". Update it under Health." : "")
     : props.version || "unknown";
   const rows = [
-    ["Runs as", FlModes[d.kind] || "No FreeLLMAPI on this machine"],
+    // no mode recorded: a FreeLLMAPI that answers (api_version) or moved is still one, just not set up by Polytropos
+    ["Runs as", FlModes[d.kind] || (hl.state === "port_moved" || !down && hl.api_version ? "One Polytropos did not set up" : "No FreeLLMAPI on this machine")],
     ["Release", release],
     ["Address", hl.url || null],
     w ? ["Windows app", FlApps[w.app] || "Not installed"] : null,

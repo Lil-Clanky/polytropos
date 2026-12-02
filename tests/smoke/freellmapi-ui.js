@@ -244,6 +244,18 @@ module.exports = {
     findOne(v.tree, named("Copy the command hermes config set FREELLMAPI_API_KEY <key>"), "Connect by hand without actions");
     H.ok("freellmapi: every health state with its one fix, Test the keys, a command fix, the manual way without actions");
 
+    // Runs as, with no mode recorded: a FreeLLMAPI that answers is one Polytropos did not set up; with none there, none
+    v = await page({ "GET /freellmapi/service": SERVICE.none, "GET /status": status(function (s) { s.freellmapi.health = health("healthy", { mode: null }); }) });
+    H.clean(v.root, v.tree, "freellmapi: healthy, no mode");
+    assert(has(v.tree, "One Polytropos did not set up") && !has(v.tree, "No FreeLLMAPI on this machine"), "healthy: not 'No FreeLLMAPI on this machine'");
+    v = await page({ "GET /freellmapi/service": SERVICE.none, "GET /status": status(function (s) {
+      s.freellmapi.running = false; s.freellmapi.health = health("not_installed", { mode: null, api_version: null }); }) });
+    assert(has(v.tree, "No FreeLLMAPI on this machine") && !has(v.tree, "One Polytropos did not set up"), "not installed: none on this machine");
+    // Hermes's DialogContent pads only its header and footer, so the key helper's body pads itself there
+    const css = require("fs").readFileSync(require("path").join(__dirname, "..", "..", "plugins", "polytropos", "dashboard", "dist", "style.css"), "utf8");
+    assert(/\.poly-fl-dialog \.poly-fl-dialog-body \{ padding: 0 16px; \}/.test(css), "the key helper's body is inset in the dialog");
+    H.ok("freellmapi: Runs as follows whether a FreeLLMAPI answers; the key helper's body is inset");
+
     // the Overview's FreeLLMAPI tile follows the server's verdict: a profile without a key is not healthy
     v = await page({ "GET /status": status(function (s) { s.freellmapi.key = false; s.freellmapi.health = health("no_key"); }) }, { url: "/polytropos" });
     H.clean(v.root, v.tree, "overview, no key");
