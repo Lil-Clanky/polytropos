@@ -115,21 +115,11 @@ def memory(response: Response, store: str = Query("", max_length=500), q: str = 
 @router.post("/memory/forget")
 def forget(body: dict = Body(...)):
     """Holographic forgets one fact for good. It stops coming back in recall; copies in old sessions stay."""
-    import sqlite3
     store, fact = body.get("store"), body.get("id")
     if not isinstance(store, str) or isinstance(fact, bool) or not isinstance(fact, int):
         raise HTTPException(status_code=400, detail="store must be a store's name and id a number")
     home = _home()
-    try:
-        result = recall.forget(home, board.config(home), store, fact)
-    except LookupError as error:
-        raise HTTPException(status_code=404, detail=str(error))
-    except ValueError as error:  # Holographic's own settings do not read, so it opens no store either
-        raise HTTPException(status_code=409, detail=str(error))
-    except ImportError:
-        raise HTTPException(status_code=409, detail="Holographic is not installed in this profile")
-    except sqlite3.OperationalError:
-        raise HTTPException(status_code=409, detail="Holographic's database is busy. Try again in a moment.")
+    result = _memory_call(lambda: recall.forget(home, board.config(home), store, fact))
     board.forget(("status", str(home)))  # the fact count changed
     return result
 
@@ -157,7 +147,7 @@ def reindex():
 # --- memory work package: the graph, a fact's card, corrections, hidden facts, MEMORY.md entries and a note's text.
 # Shapes and examples: docs/dev/memory.md. Personal data: never cached by the browser, no share or export of it.
 def _memory_call(call):
-    """Run a memory action, with its errors as JSON a person can act on."""
+    """Run a memory action, with its errors as JSON a person can act on, never a traceback."""
     import sqlite3
     try:
         return call()
@@ -169,6 +159,17 @@ def _memory_call(call):
         raise HTTPException(status_code=409, detail="Holographic is not installed in this profile")
     except sqlite3.OperationalError:
         raise HTTPException(status_code=409, detail=recall.BUSY)
+    except sqlite3.DatabaseError as error:  # a damaged store, such as "file is not a database"
+        raise HTTPException(status_code=409, detail=f"Holographic's database could not be read "
+                                                    f"({type(error).__name__}). Run hermes polytropos doctor.")
+    except RuntimeError as error:  # such as Holographic's HistoryTooNew: a newer release wrote the store
+        raise HTTPException(status_code=409, detail=f"The change was refused ({type(error).__name__}). Run hermes "
+                                                    "polytropos doctor to see why.")
+    except OSError as error:  # such as MEMORY.md while another program holds it on Windows
+        raise HTTPException(status_code=409, detail=f"A file is in use or cannot be written ({type(error).__name__})."
+                                                    " Try again in a moment.")
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=f"The memory action failed ({type(error).__name__}).")
 
 
 def _number(value) -> bool:
@@ -206,6 +207,16 @@ def memory_correct(body: dict = Body(...)):
                                                     "2,000 characters")
     home = _home()
     return _memory_call(lambda: recall.correct(home, board.config(home), store, fact, text))
+
+
+@router.post("/memory/confirm")
+def memory_confirm(body: dict = Body(...)):
+    """The person confirms a current fact: Holographic counts it as confirmed and trusts it a little more."""
+    store, fact = body.get("store"), body.get("id")
+    if not isinstance(store, str) or not _number(fact):
+        raise HTTPException(status_code=400, detail="store must be a store's name and id a number")
+    home = _home()
+    return _memory_call(lambda: recall.confirm(home, board.config(home), store, fact))
 
 
 @router.post("/memory/forget-hidden")

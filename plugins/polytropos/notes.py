@@ -11,6 +11,7 @@ import os
 import posixpath
 import re
 import threading
+import time
 import unicodedata
 import urllib.parse
 from collections import Counter
@@ -108,7 +109,7 @@ def _inside(path: str, root: str) -> bool:
 
 
 def _walk(root: Path):
-    """(relative path, path to read, size, mtime_ns) of each .md file in the folder, never leaving it. Dot folders
+    """(relative path, path to read, its stat) of each .md file in the folder, never leaving it. Dot folders
     (.obsidian, .trash, .git) are skipped."""
     real = os.path.normcase(str(root))
     stack = [(str(root), "")]
@@ -127,15 +128,13 @@ def _walk(root: Path):
                 if entry.is_symlink():
                     target = os.path.realpath(entry.path)
                     if entry.name.lower().endswith(".md") and _inside(target, real) and os.path.isfile(target):
-                        stat = os.stat(target)
-                        yield sub, target, stat.st_size, stat.st_mtime_ns
+                        yield sub, target, os.stat(target)
                 elif entry.is_dir():
                     # a Windows junction is no symlink to Python before 3.12: its real path gives it away
                     if os.path.normcase(os.path.realpath(entry.path)) == os.path.normcase(entry.path):
                         stack.append((entry.path, sub))
                 elif entry.name.lower().endswith(".md") and entry.is_file():
-                    stat = entry.stat()
-                    yield sub, entry.path, stat.st_size, stat.st_mtime_ns
+                    yield sub, entry.path, entry.stat()
             except OSError:
                 continue
 
@@ -153,12 +152,19 @@ def stats(folder) -> dict:
     root = _root(folder)
     if root is None:
         return {"exists": False, "count": 0, "newest": None, "truncated": False}
-    count, newest = 0, 0
-    for _, _, _, mtime in _walk(root):
+    count, newest, now = 0, 0, time.time_ns()
+    for _, _, stat in _walk(root):
         if count >= MAX_NOTES:
             return {"exists": True, "count": count, "newest": newest / 1e9 or None, "truncated": True}
-        count, newest = count + 1, max(newest, mtime)
+        count, newest = count + 1, max(newest, _changed(stat, now))
     return {"exists": True, "count": count, "newest": newest / 1e9 or None, "truncated": False}
+
+
+def _changed(stat, now: int) -> int:
+    """When a note last changed, as far as this machine can tell: its modification time, or for a note dated in the
+    future (a zip made in a time zone ahead, a device whose clock runs ahead) its ctime, when it arrived here. A date
+    in the future would leave the index stale whatever qmd does."""
+    return next((t for t in (stat.st_mtime_ns, stat.st_ctime_ns) if t <= now), 0)
 
 
 def read(home: Path, folder) -> dict:
@@ -169,13 +175,13 @@ def read(home: Path, folder) -> dict:
         return {"exists": False, "notes": {}, "count": 0, "newest": None, "truncated": False}
     with _lock:
         cached = _load(home, root)
-        notes, newest, truncated = {}, 0, False
-        for rel, path, size, mtime in _walk(root):
+        notes, newest, truncated, now = {}, 0, False, time.time_ns()
+        for rel, path, stat in _walk(root):
             if len(notes) >= MAX_NOTES:
                 truncated = True
                 break
-            newest = max(newest, mtime)
-            hit = cached.get(rel)
+            newest = max(newest, _changed(stat, now))
+            hit, size, mtime = cached.get(rel), stat.st_size, stat.st_mtime_ns
             notes[rel] = hit if hit and hit.get("size") == size and hit.get("mtime") == mtime else _read(path, size,
                                                                                                          mtime)
         if notes != cached:
@@ -276,14 +282,21 @@ def _md_path(raw: str, here: str) -> str | None:
     target = urllib.parse.unquote(raw.split("#", 1)[0]).replace("\\", "/")
     if not target.lower().endswith(".md") or _ABSOLUTE.search(target):
         return None
+    path = _join(here, target)
+    return path and path[:-3]
+
+
+def _join(here: str, target: str) -> str | None:
+    """*target* read from the folder *here*, as a path in the notes folder; None when it leaves the folder."""
     path = posixpath.normpath(posixpath.join(here, target))
-    return None if path == ".." or path.startswith("../") else path[:-3]
+    return None if path in (".", "..") or path.startswith("../") else path
 
 
 def links(notes: dict) -> tuple[Counter, dict]:
     """(how often each note links to each target, the names of the targets no note has). A target is "n:<path>" for
     a note and "g:<name, folded>" for a name no note has (a ghost). A [[name]] resolves by file name as Obsidian does:
-    a note in the linking note's folder first, then the one with the shortest path."""
+    a note in the linking note's folder first, then the one with the shortest path; a [[./name]] or [[../name]], as
+    Obsidian writes links with "relative path to file", from the linking note's folder."""
     by_name, by_path = {}, {}
     for rel in notes:
         bare = rel[:-3]
@@ -294,10 +307,13 @@ def links(notes: dict) -> tuple[Counter, dict]:
         here = posixpath.dirname(rel)
         for kind, raw in note.get("links") or []:
             name = _wiki_name(raw) if kind == "wiki" else _md_path(raw, here)
+            exact = kind == "md"
+            if kind == "wiki" and name and name.startswith(("./", "../")):
+                name, exact = _join(here, name), True
             if not name or _ABSOLUTE.search(name) or _UP.search(name):  # a name, never a way out of the folder
                 continue
             key = name.casefold()
-            if kind == "md":
+            if exact:
                 hits = [by_path[key]] if key in by_path else []
             elif "/" in key:
                 hits = [by_path[key]] if key in by_path else [p for k, p in by_path.items() if k.endswith("/" + key)]

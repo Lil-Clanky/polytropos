@@ -14,10 +14,24 @@ from types import SimpleNamespace
 
 import pytest
 
-from polytropos import recall, settings, vault
+from polytropos import notes, recall, settings, vault
 from test_memory_graph import SNAP, home_with_store
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def client_for(home, monkeypatch, name):
+    """The tab's API for the profile *home*, as Hermes mounts it."""
+    fastapi = pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+    monkeypatch.setitem(sys.modules, "hermes_constants", type(sys)("hermes_constants"))
+    sys.modules["hermes_constants"].get_hermes_home = lambda: home
+    spec = importlib.util.spec_from_file_location(name, ROOT / "plugins" / "polytropos" / "dashboard" / "plugin_api.py")
+    api = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(api)
+    app = fastapi.FastAPI()
+    app.include_router(api.router, prefix="/api/plugins/polytropos")
+    return api, TestClient(app)
 
 
 def holo(monkeypatch, module, snap=SNAP):
@@ -52,6 +66,13 @@ def holo(monkeypatch, module, snap=SNAP):
         def forget_fact(self, fact_id):
             state.done.append(("forget", fact_id))
             return {"forgotten": True, "scrub": None}
+
+        def record_confirmation(self, fact_id, source):
+            if fact_id == 5:  # ended: Holographic keeps no current row for it
+                raise NotFound(f"fact_id {fact_id} not found")
+            state.done.append(("confirm", fact_id, source))
+            return {"fact_id": fact_id, "confirmed": True, "confirmations": 1, "trust_score": 0.55,
+                    "origin": "confirmed"}
 
         def close(self):
             state.done.append(("close",))
@@ -208,6 +229,60 @@ def test_a_secret_in_memory_md_is_masked_located_and_never_sent(tmp_path, monkey
         recall.change_builtin(home, "MEMORY.md", keys[0], "edit", "two\n§\nentries")
 
 
+def test_a_memory_md_entry_a_question_quotes_is_masked_as_the_entry_is(tmp_path, monkeypatch):
+    home, config = home_with_store(tmp_path)
+    (home / "memories").mkdir()
+    (home / "memories" / "MEMORY.md").write_text("Call Ana on +31612345678\n§\nLikes tea", encoding="utf-8")
+    snap = copy.deepcopy(SNAP)
+    snap["PENDING"] += [  # dream's report, as Holographic's screen let it through
+        {"kind": "memory_conflict", "id": "M-1", "fact": 2, "entry": "Call Ana on +31612345678 ",
+         "memory_numbers": ["+31612345678"], "fact_numbers": ["2"], "asked": "2026-12-02", "status": "open"},
+        {"kind": "relevant", "id": "R-0", "text": "Call Ana on +31612345678", "last_mention_days": 40,
+         "asked": "2026-12-02", "status": "open"},
+        {"kind": "relevant", "id": "R-2", "text": "Old number +31687654321", "last_mention_days": 90,
+         "asked": "2026-12-02", "status": "open"}]
+    holo(monkeypatch, recall, snap)
+    monkeypatch.setattr(recall, "_redactor", lambda: lambda text: re.sub(r"\+\d{8,}", "[phone]", text))
+    view = recall.view(home, config)
+    assert "31612345678" not in json.dumps(view) and "31687654321" not in json.dumps(view)
+    entry = view["builtin"][0]["items"][0]
+    asked = {q["id"]: q for q in view["questions"]}
+    assert asked["M-1"]["entry"] == entry["text"] == "Call Ana on [phone]" and asked["M-1"]["key"] == entry["key"]
+    assert asked["M-1"]["memory_numbers"] == ["[phone]"] and asked["M-1"]["fact"]["id"] == 2
+    assert asked["R-0"]["text"] == "Call Ana on [phone]" and asked["R-0"]["key"] == entry["key"]
+    assert asked["R-2"]["key"] is None  # no longer in MEMORY.md: nothing there to act on
+
+
+def test_a_memory_file_saved_with_a_bom_keeps_its_first_entry(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / "memories").mkdir(parents=True)
+    (home / "memories" / "MEMORY.md").write_bytes("﻿Likes tea\n§\nWorks at home".encode())  # as Notepad saves it
+    monkeypatch.setattr(recall, "_redactor", lambda: lambda text: text)
+    memory = recall.builtin(home, {})[0]
+    assert memory["entries"] == ["Likes tea", "Works at home"] and memory["chars"] == len("Likes tea\n§\nWorks at home")
+    removed = []
+    tool = type(sys)("tools.memory_tool")
+    tool.load_on_disk_store = lambda: SimpleNamespace(
+        remove=lambda target, old, matched_entry=None: removed.append(matched_entry) or {"success": True})
+    monkeypatch.setitem(sys.modules, "tools", type(sys)("tools"))
+    monkeypatch.setitem(sys.modules, "tools.memory_tool", tool)
+    recall.change_builtin(home, "MEMORY.md", memory["items"][0]["key"], "remove")
+    assert removed == ["Likes tea"]  # Hermes reads the file without the BOM too, so its entry matches
+
+
+def test_a_fact_is_confirmed_through_holographics_own_confirmation(tmp_path, monkeypatch):
+    home, config = home_with_store(tmp_path)
+    state = holo(monkeypatch, recall)
+    recall.view(home, config)
+    assert recall.confirm(home, config, "memory_store.db", 2) == {"confirmed": True, "confirmations": 1,
+                                                                  "trust": 0.55, "origin": "confirmed"}
+    assert state.done[-2:] == [("confirm", 2, {"via": "dashboard", "origin": "said"}), ("close",)]
+    recall.view(home, config)
+    assert len(state.exports) == 2  # the trust changed: the view exports the store again
+    with pytest.raises(LookupError, match="only a fact that holds now"):
+        recall.confirm(home, config, "memory_store.db", 5)
+
+
 def test_search_by_meaning_reports_what_really_happens(tmp_path, monkeypatch):
     home = tmp_path / "home"
     (home / "logs").mkdir(parents=True)
@@ -234,6 +309,12 @@ def test_search_by_meaning_reports_what_really_happens(tmp_path, monkeypatch):
     assert remote["answers"] is None and remote["has_model"] is None and len(asked) == 2  # no call to the internet
     assert recall.meaning(home, {}) == {"on": False, "model": None, "where": None, "answers": None,
                                         "has_model": None, "last_error": None}
+    unset = {"plugins": {"hermes-memory-store": {"embeddings": "on"}}}  # Holographic then sends to OpenAI's API
+    found = recall.meaning(home, unset)
+    assert (found["where"], found["model"], found["answers"]) == ("https://api.openai.com/v1",
+                                                                  "text-embedding-3-small", None)
+    assert len(asked) == 2  # still no call to the internet
+    assert recall.view(home, unset)["embedding_model"] == "text-embedding-3-small"
 
 
 def test_the_notes_index_is_stale_after_a_note_changes_and_a_search_freshens_it(tmp_home, monkeypatch):
@@ -243,7 +324,7 @@ def test_the_notes_index_is_stale_after_a_note_changes_and_a_search_freshens_it(
     index = vault.index_file("polytropos-abc")
     index.parent.mkdir(parents=True)
     index.write_text("")
-    os.utime(folder / "a.md", (time.time() + 60, time.time() + 60))  # a note newer than the index
+    os.utime(index, (time.time() - 3600, time.time() - 3600))  # an index older than the note
     config = {"plugins": {"entries": {"polytropos": {"settings": {"vault": str(folder),
                                                                   "vault_index": "polytropos-abc"}}}}}
     shown = recall.vault_view(tmp_home / ".hermes", config)
@@ -267,6 +348,27 @@ def test_the_notes_index_is_stale_after_a_note_changes_and_a_search_freshens_it(
     assert json.loads(vault.search("polytropos-abc", "x")) == {"results": []}  # no folder: no look
 
 
+def test_a_note_dated_in_the_future_counts_from_when_it_arrived(tmp_home, monkeypatch):
+    folder = tmp_home / "vault"
+    folder.mkdir()
+    (folder / "a.md").write_text("x")
+    ahead = time.time() + 3 * 3600  # a zip made in a time zone ahead, or a device whose clock runs ahead
+    os.utime(folder / "a.md", (ahead, ahead))
+    assert notes.stats(folder)["newest"] <= time.time()  # when it arrived here, not the date it carries
+    index = vault.index_file("polytropos-abc")
+    index.parent.mkdir(parents=True)
+    index.write_text("")
+    os.utime(index, (time.time() + 5, time.time() + 5))  # qmd indexed the folder after the note arrived
+    config = {"plugins": {"entries": {"polytropos": {"settings": {"vault": str(folder),
+                                                                  "vault_index": "polytropos-abc"}}}}}
+    assert recall.vault_view(tmp_home / ".hermes", config)["stale"] is False
+    monkeypatch.setattr(vault, "_looked", {})
+    monkeypatch.setattr(vault, "_updates", {})
+    monkeypatch.setattr(vault.shutil, "which", lambda name: "/usr/bin/qmd")
+    monkeypatch.setattr(vault.subprocess, "Popen", lambda argv, **kw: pytest.fail("qmd indexed the folder again"))
+    assert vault.freshen("polytropos-abc", str(folder)) is False
+
+
 def test_graph_expansion_is_a_memory_setting():
     view = settings.view({"plugins": {"hermes-memory-store": {"graph_expansion": "on"}}}, models=[],
                          polymetis_skills=[], polymetis_installed=False, memory_provider="holographic")
@@ -280,18 +382,8 @@ def test_graph_expansion_is_a_memory_setting():
 
 
 def test_the_memory_routes_check_what_they_are_sent(tmp_home, monkeypatch):
-    fastapi = pytest.importorskip("fastapi")
-    from fastapi.testclient import TestClient
     home, _ = home_with_store(tmp_home)
-    monkeypatch.setitem(sys.modules, "hermes_constants", type(sys)("hermes_constants"))
-    sys.modules["hermes_constants"].get_hermes_home = lambda: home
-    spec = importlib.util.spec_from_file_location("polytropos_plugin_api_view_test",
-                                                  ROOT / "plugins" / "polytropos" / "dashboard" / "plugin_api.py")
-    api = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(api)
-    app = fastapi.FastAPI()
-    app.include_router(api.router, prefix="/api/plugins/polytropos")
-    client = TestClient(app)
+    api, client = client_for(home, monkeypatch, "polytropos_plugin_api_view_test")
     url = "/api/plugins/polytropos/memory"
     holo(monkeypatch, api.recall)
     assert client.get(f"{url}?status=bad").status_code == 400
@@ -322,3 +414,24 @@ def test_the_memory_routes_check_what_they_are_sent(tmp_home, monkeypatch):
     assert client.post(f"{url}/builtin", json={"file": "MEMORY.md", "key": "0" * 16, "action": "remove"}).status_code \
         == 404
     assert client.get(f"{url}/note?path=a.md").status_code == 404  # no notes folder in this profile
+    for body in ({"store": "memory_store.db", "id": "2"}, {"store": None, "id": 2}):
+        assert client.post(f"{url}/confirm", json=body).status_code == 400
+    assert client.post(f"{url}/confirm", json={"store": "memory_store.db", "id": 2}).json() == {
+        "confirmed": True, "confirmations": 1, "trust": 0.55, "origin": "confirmed"}
+    assert client.post(f"{url}/confirm", json={"store": "memory_store.db", "id": 5}).status_code == 404  # ended
+
+
+def test_a_memory_action_that_fails_another_way_still_answers_in_json(tmp_home, monkeypatch):
+    home, _ = home_with_store(tmp_home)
+    api, client = client_for(home, monkeypatch, "polytropos_plugin_api_errors_test")
+    url = "/api/plugins/polytropos/memory"
+    for error, code in ((RuntimeError("history too new"), 409), (sqlite3.DatabaseError("file is not a database"), 409),
+                        (PermissionError(13, "in use", "C:/Users/me/MEMORY.md"), 409), (TypeError("odd"), 500)):
+        def fail(*args, error=error, **kw):
+            raise error
+        for name, body in (("correct", {"store": "memory_store.db", "id": 2, "text": "x"}),
+                           ("forget", {"store": "memory_store.db", "id": 2})):
+            monkeypatch.setattr(api.recall, name, fail)
+            answer = client.post(f"{url}/{name}", json=body)
+            assert answer.status_code == code and type(error).__name__ in answer.json()["detail"]
+            assert "C:/Users" not in answer.text  # the kind of error, never its text

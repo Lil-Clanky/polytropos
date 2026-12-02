@@ -25,8 +25,9 @@ Code: `plugins/polytropos/recall.py` (view, actions, cache), `memgraph.py` (grap
 - **The export holds the newest 10,000 facts** (`EXPORT_FACTS`). `total` counts the whole store, `searched` what the
   export holds.
 - **Errors** are JSON: `{"detail": "a sentence a person can act on"}`. 400 for a request the route refuses, 404 for an
-  unknown store, fact, entry or note, 409 when Holographic or Hermes cannot do it now (busy, too old, refused), 422 for
-  a query parameter of the wrong type or range.
+  unknown store, fact, entry or note, 409 when Holographic or Hermes cannot do it now (busy, too old, refused, a damaged
+  store, a file another program holds), 422 for a query parameter of the wrong type or range, and 500 with the kind of
+  error only (`"The memory action failed (TypeError)."`) for anything else. No answer quotes an error's own text.
 
 ## GET /memory
 
@@ -41,17 +42,21 @@ meaning and the notes folder.
 
 Fields of the answer:
 
-- `provider`, `holographic` (its version), `embeddings` (switched on in config.yaml), `embedding_model`, `budget`:
-  as before.
+- `provider`, `holographic` (its version), `embeddings` (switched on in config.yaml), `budget`: as before.
+  `embedding_model`: the model search by meaning uses, as `meaning.model`.
 - `meaning`: search by meaning as it really is.
-  `{on, model, where, answers, has_model, last_error}`. `where` is the endpoint without user, password or query.
+  `{on, model, where, answers, has_model, last_error}`. `where` is the endpoint without user, password or query. When
+  it is on and config.yaml sets no address or model, Holographic uses its defaults, and so does the answer:
+  `https://api.openai.com/v1` and `text-embedding-3-small` (OpenAI's cloud API, with the key in `OPENAI_API_KEY`).
   `answers` and `has_model` are null when nothing was checked: only an address on this machine or the local network is
   asked (Ollama's `/api/tags`, every 30 s at most). `last_error` is `{when, why}` from the last failure Holographic
   logged in `logs/agent.log`, or null once it logged that the endpoint works again.
 - `builtin`: MEMORY.md and USER.md, see below.
 - `vault`: the notes folder, or null without one.
   `{path, exists, notes, truncated, newest, index, indexed, age, stale, qmd}`. `stale` is true when a note changed
-  after qmd last wrote its index. `qmd` says whether qmd is installed, so the page can say so before a click.
+  after qmd last wrote its index. A note dated in the future (a zip from a time zone ahead, a device whose clock runs
+  ahead) counts from when it arrived on this machine, so it cannot keep the index stale. `qmd` says whether qmd is
+  installed, so the page can say so before a click.
 - `stores`, `store`: every store, and the one shown.
 - `problem`: a sentence when Holographic cannot list this store (see "When Holographic cannot answer"); `facts` is
   then empty and `total` comes from a quick count, or null.
@@ -61,8 +66,14 @@ Fields of the answer:
 - `conflicts`: every contradiction Holographic found. `a` and `b` are short facts; the text is null for a fact the
   export hides. `relies.on` is the fact search puts first (null when it cannot tell), `relies.why` why.
 - `questions`: the rest of Holographic's open questions (PENDING): `merge` (D-n, `keep` and `copy` as short facts),
-  `memory_conflict` (M-n, a fact against a MEMORY.md entry), `relevant` (R-n, a MEMORY.md entry not mentioned for a
-  while) and `queue` (Q, writes waiting for approval, counts only).
+  `memory_conflict` (M-n, `fact` as a short fact against the MEMORY.md entry in `entry`), `relevant` (R-n, a MEMORY.md
+  entry in `text` not mentioned for a while) and `queue` (Q, writes waiting for approval, counts only). The entry a
+  question quotes comes from dream's last report and is masked as `builtin` masks the file, with `memory_numbers` and
+  `memory_negations`. Such a question also has `key`: the entry's key in `builtin` for `POST /memory/builtin`, or null
+  when the entry is no longer in MEMORY.md as written (the question is then out of date). Example:
+  `{"kind": "memory_conflict", "id": "M-1", "fact": {"id": 2, "text": "Ana leads Project Lisbon", "status": "current",
+  "trust_level": "normal"}, "entry": "Ana no longer leads Project Lisbon", "memory_negations": ["no longer"],
+  "asked": "2026-12-02", "status": "open", "key": null}`.
 - `week`: Holographic's FEED with the fact's text added where it names one (`f`). Kinds `k`: `new`, `chg` (`how`),
   `end`, `conf` (`by`), `del` (`id`), `mrg` (`from`, `into`), `night`.
 - `reindexing` (as before) and `reindex`: `{running, exit_code}` of the last "Index again" in this dashboard process. A
@@ -123,7 +134,8 @@ Example (shortened):
 ### Built-in memory (`builtin`)
 
 One object per file: `name`, `path` (in the profile), `entries` (the texts, as before), `items`, `chars`, `limit` and
-`checked` (false outside Hermes, when no secret check could run).
+`checked` (false outside Hermes, when no secret check could run). The files are read as Hermes reads them: a BOM that
+Notepad wrote is not part of the first entry.
 
 Each item: `key` (names the entry for `POST /memory/builtin`; valid in this dashboard process only), `text`, `lines`
 (first and last line in the file) and `secret_lines`. When Hermes's redaction finds a likely secret, `text` is the
@@ -159,7 +171,7 @@ Every node has `id` and `kind`. Ids: `e:<entity id>`, `f:<fact id>`, `n:<note pa
 
 | kind | fields |
 |---|---|
-| `entity` | `entity` (id), `name`, `type` (`person`, `topic` or null), `standing` (`established` or `provisional`), `stale`, `aliases`, `facts` (its facts in the store), `degree` (entities it shares a current fact with), `hub` (degree above 40: Holographic's graph recall never goes through it) |
+| `entity` | `entity` (id), `name`, `type` (`person`, `topic` or null), `standing` (`established` or `provisional`), `stale`, `aliases`, `facts` (its facts in the store), `degree` (its edges in Holographic's graph table, counted as its recall counts them: also those of facts the export hides or leaves out; for a store without that table, the entities it shares a current exported fact with), `hub` (degree above 40: Holographic's graph recall never goes through it) |
 | `fact` | `fact` (id), `text` (at most 160 characters, cut at a word with "…"), `cut`, `cat`, `trust`, `trust_level`, `status`, `origin`, `first`, `rec`, `recalls`, `dup_of`, `weak`, `merged` (copies merged into it: show a badge), `questions` |
 | `note` | `name` (file name without .md), `path` (in the notes folder, forward slashes), `tags`, `aliases`, `links`, `backlinks`, `large` (over 1 MB: listed, not read) |
 | `ghost` | `name` (as written in a [[link]] no note answers), `backlinks` |
@@ -228,7 +240,9 @@ Example:
 From the Markdown files, not from qmd (qmd keeps no links): `[[Note]]`, `[[Note|alias]]`, `[[Note#heading]]`,
 `[[Note^block]]`, `![[embed]]`, `[text](path.md)`, inline `#tag` and `#nested/tag` outside code, and the `tags` and
 `aliases` of the front matter. A `[[name]]` resolves as Obsidian does: by file name, a note in the linking note's folder
-first, then the shortest path; a name with a `/` by its path. A file is read again only when its size or time changed;
+first, then the shortest path; a name with a `/` by its path; a `[[./name]]` or `[[../folder/name]]` (Obsidian's
+"relative path to file" links) from the linking note's folder, and not at all when it leads out of the notes folder.
+A file is read again only when its size or time changed;
 what was read is kept in `plugin-data/polytropos/notes-cache.json`. At most 20,000 notes; a note over 1 MB is listed,
 not read. Dot folders (`.obsidian`, `.trash`) are skipped. A symlink is followed only to a note inside the folder, a
 linked folder or junction never. No path outside the folder appears in any answer.
@@ -273,6 +287,17 @@ Answer: `{"status": "corrected"}`, or `{"status": "unchanged"}` for the same tex
 409 when Holographic's screen refuses the text (`"Holographic would not store this text: reads like an instruction to
 the assistant, not a fact"`), when another fact already says it (`"fact #3 already says this"`) or for an ended fact.
 404 for an unknown store or fact.
+
+## POST /memory/confirm
+
+The person confirms that a current fact holds, as Holographic's own `fact_feedback` with `confirmed` records it
+(`MemoryStore.record_confirmation`): the fact's `origin` becomes `confirmed` and its trust rises by 0.05, once a day
+from the dashboard (Holographic keeps one confirmation per day for a caller without a session).
+
+Body: `{"store": "memory_store.db", "id": 2}`. Answer: `{"confirmed": true, "confirmations": 1, "trust": 0.55,
+"origin": "confirmed"}`; `confirmed` is false when it was confirmed today already, and then nothing changed. 404 for an
+unknown store, or for a fact that ended or was forgotten (`"no such current fact: only a fact that holds now can be
+confirmed"`).
 
 ## POST /memory/forget-hidden
 

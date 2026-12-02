@@ -49,6 +49,18 @@ def test_links_resolve_by_name_as_obsidian_does_and_unknown_names_become_ghosts(
     assert counts[("trips/Hotel.md", "n:trips/Lisbon.md")] == 1 and sum(counts.values()) == 6
 
 
+def test_a_relative_wikilink_resolves_from_the_linking_notes_folder(tmp_path):
+    root = tmp_path / "vault"
+    write(root, "Budget.md", "another budget")
+    write(root, "Projects/Budget.md", "")
+    write(root, "Notes/Ideas.md", "")
+    write(root, "Notes/Plan.md", "[[../Projects/Budget]] [[./Ideas|ideas]] [[../Gone]] [[../../outside]]")
+    counts, ghosts = notes.links(notes.read(tmp_path / "home", root)["notes"])
+    assert counts == {("Notes/Plan.md", "n:Projects/Budget.md"): 1, ("Notes/Plan.md", "n:Notes/Ideas.md"): 1,
+                      ("Notes/Plan.md", "g:gone"): 1}  # the path the link names, not another Budget
+    assert ghosts == {"g:gone": "Gone"}  # and no way out of the folder
+
+
 def test_the_scan_reads_only_new_and_changed_notes_and_follows_a_rename(tmp_path, monkeypatch):
     home, root = tmp_path / "home", tmp_path / "vault"
     home.mkdir()

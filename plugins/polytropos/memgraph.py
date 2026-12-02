@@ -11,7 +11,7 @@ from itertools import combinations
 from . import notes
 from .board import dig
 
-HUB_DEGREE = 40  # Holographic's GRAPH_MAX_ENTITY_DEGREE: its graph recall never goes through an entity with more
+HUB_DEGREE = 40  # Holographic's GRAPH_MAX_ENTITY_DEGREE: its graph recall never goes through an entity with more edges
 TEXT = 160  # a fact node's text; the fact's card (GET /memory/fact) has all of it
 
 
@@ -30,7 +30,9 @@ def build(snap: dict, *, limit: int, scan: dict | None = None) -> dict:
     ent_ids = {e["id"] for e in shown_ents}
     shown_facts = sorted(facts, key=lambda f: (f["id"] not in asked, not ent_ids.intersection(f.get("ents") or ()),
                                                f.get("status") != "current", -f["id"]))[:limit]
-    nodes = [_entity(e, len(partners[e["id"]])) for e in shown_ents] + [_fact(f, asked) for f in shown_facts]
+    held = snap.get("degrees")  # Holographic's own count (recall reads its graph table); a store without one: ours
+    degree = (lambda e: held.get(e, 0)) if isinstance(held, dict) else (lambda e: len(partners[e]))
+    nodes = [_entity(e, degree(e["id"])) for e in shown_ents] + [_fact(f, asked) for f in shown_facts]
     edges = _fact_edges(snap, shown_facts, ent_ids)
     edges += [{"source": f"e:{a}", "target": f"e:{b}", "kind": "co", "weight": n}
               for (a, b), n in sorted(pairs.items()) if a in ent_ids and b in ent_ids]

@@ -3,7 +3,9 @@
 import copy
 import importlib.util
 import json
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -148,6 +150,35 @@ def test_one_export_serves_the_graph_until_the_store_changes(tmp_path, monkeypat
     (home / "cache" / "dream-proposals.json").write_text("{}")  # the night asked a question
     recall.view(home, config)
     assert len(calls) == 3
+
+
+def test_an_export_made_during_a_write_of_the_tab_is_not_served_after_it(tmp_path, monkeypatch):
+    home, config = home_with_store(tmp_path)
+    calls = counting(monkeypatch, recall)
+    made = recall._export
+
+    def during(*args):
+        data = made(*args)
+        recall.drop(home / "memory_store.db")  # a forget lands while this export runs; the file times stay the same
+        return data
+    monkeypatch.setattr(recall, "_export", during)
+    recall.view(home, config)
+    monkeypatch.setattr(recall, "_export", made)
+    recall.view(home, config)
+    assert len(calls) == 2  # the export from before the write is made again, not served
+
+
+def test_the_hub_mark_counts_the_edges_holographics_recall_counts(tmp_path, monkeypatch):
+    home, config = home_with_store(tmp_path)
+    (home / "memory_store.db").unlink()
+    with closing(sqlite3.connect(home / "memory_store.db")) as db:  # its graph table: edges of every fact it holds
+        db.execute("CREATE TABLE entity_relations (src_entity_id INTEGER, dst_entity_id INTEGER, relation TEXT)")
+        db.executemany("INSERT INTO entity_relations VALUES (?, ?, 'co_occurs')", [(1, n) for n in range(2, 44)])
+        db.commit()
+    counting(monkeypatch, recall)
+    nodes = by_id(recall.graph(home, config)["nodes"])
+    assert nodes["e:1"]["degree"] == 42 and nodes["e:1"]["hub"]  # one partner in the export, 42 edges to recall
+    assert nodes["e:2"]["degree"] == 1 and not nodes["e:2"]["hub"]
 
 
 def test_the_graph_route_serves_the_profiles_memory_and_notes(tmp_home, monkeypatch):

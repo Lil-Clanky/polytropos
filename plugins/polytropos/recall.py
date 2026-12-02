@@ -18,6 +18,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -36,8 +37,10 @@ NOT_INSTALLED = "Holographic is not installed in this profile, so its facts cann
 SOURCE = {"via": "dashboard", "origin": "said"}  # a correction typed in the tab is the person's own words
 _KEPT = 4  # exports kept in memory: the most recently made
 _exports: dict[str, tuple[tuple, dict]] = {}  # store path -> (what it was made from, the export)
+_writes: dict[str, int] = {}  # store path -> writes of our own: an export made during one is not served after it
 _export_locks: dict[str, threading.Lock] = {}
 _exports_lock = threading.Lock()
+OPENAI = ("https://api.openai.com/v1", "text-embedding-3-small")  # Holographic's defaults (embeddings.py) when unset
 _ENTRY_KEY = os.urandom(16)  # names MEMORY.md entries in this process only: no hash of a secret leaves it
 _FAILURE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\S*\s.*?holographic: (?:embeddings endpoint failed \((.*)\);"
                       r"|search by meaning is on but cannot run \((.*)\);|(embeddings endpoint works again))")
@@ -112,7 +115,8 @@ def export(home: Path, config: dict, path: Path) -> dict:
     with _exports_lock:
         lock = _export_locks.setdefault(key, threading.Lock())
     with lock:  # requests that come together wait for one export
-        stamp = _stamp(home, path, store_cfg)  # before the export: a write during it makes the next stamp differ
+        # before the export: a write during it makes the next stamp differ, by its file times or by drop()'s count
+        stamp = _writes.get(key, 0), _stamp(home, path, store_cfg)
         with _exports_lock:
             hit = _exports.get(key)
         if hit and hit[0] == stamp:
@@ -127,9 +131,11 @@ def export(home: Path, config: dict, path: Path) -> dict:
 
 
 def drop(path: Path) -> None:
-    """Forget a store's export after a write of our own: a file time may not show a change made in the same tick."""
+    """Forget a store's export after a write of our own: a file time may not show a change made in the same tick, and
+    an export that ran during the write must not be served after it."""
     with _exports_lock:
         _exports.pop(str(path), None)
+        _writes[str(path)] = _writes.get(str(path), 0) + 1
 
 
 def _stamp(home: Path, path: Path, store_cfg: dict) -> tuple:
@@ -171,7 +177,18 @@ def _export(home: Path, path: Path, store_cfg: dict) -> dict:
     if not isinstance(data, dict) or data.get("schema_version") != 1:
         raise Unavailable("This Holographic exports its memory in a format this Polytropos does not know. "
                           "Update Polytropos.")
-    return data
+    return {**data, "degrees": _degrees(path)}
+
+
+def _degrees(path: Path) -> dict[int, int] | None:
+    """Each entity's edges in Holographic's graph table, counted as its recall counts them to skip hubs (graph.py,
+    entity_degrees): every row, also those of facts the export hides or leaves out. Read-only; None without it."""
+    try:
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=2)) as db:
+            return dict(db.execute("SELECT eid, COUNT(*) FROM (SELECT src_entity_id AS eid FROM entity_relations "
+                                   "UNION ALL SELECT dst_entity_id FROM entity_relations) GROUP BY eid"))
+    except (sqlite3.Error, OSError, ValueError):
+        return None
 
 
 def _older(version: str | None) -> bool:
@@ -204,12 +221,12 @@ def view(home: Path, config: dict, *, store: str = "", query: str = "", status: 
     store_cfg = section(config)
     found = stores(home, config)
     listed = names(home, found)
+    seen, memory_md = meaning(home, config), builtin(home, config)
     base = {"provider": board.dig(config, "memory.provider") or None,
             "holographic": board.plugin_version(home / "plugins" / "holographic"),
-            "embeddings": str(store_cfg.get("embeddings", "off")).lower() in ("on", "true", "yes", "1"),
-            "embedding_model": store_cfg.get("embedding_model"), "budget": store_cfg.get("prefetch_max_tokens", 0),
-            "meaning": meaning(home, config), "builtin": builtin(home, config), "vault": vault_view(home, config),
-            "stores": listed}
+            "embeddings": seen["on"], "embedding_model": seen["model"],
+            "budget": store_cfg.get("prefetch_max_tokens", 0), "meaning": seen, "builtin": memory_md,
+            "vault": vault_view(home, config), "stores": listed}
     if not found:
         return {**base, "facts": [], "total": 0, "hidden": 0}
     index = listed.index(store) if store in listed else 0
@@ -231,13 +248,14 @@ def view(home: Path, config: dict, *, store: str = "", query: str = "", status: 
     limits = board.dig(snap, "SNAP.limits.facts", {}) or {}
     total = limits.get("total", len(every))
     hidden = [h for h in snap.get("HIDDEN") or [] if isinstance(h, dict)]
+    redact, in_file = _redactor(), {item["key"] for item in memory_md[0]["items"]}
     return {**base, "store": listed[index], "total": total, "matched": len(facts),
             "searched": limits.get("shown", total),  # the export holds the newest EXPORT_FACTS; search looks in those
             "hidden": len(hidden), "hidden_why": dict(Counter(str(h.get("why")) for h in hidden)),
             "counts": board.dig(snap, "SNAP.counts"), "made": board.dig(snap, "SNAP.made"),
             "facts": [_listed(f, entity, asked) for f in reversed(facts[-LISTED:])],
             "conflicts": [_conflict(c, by_id, entity) for c in snap.get("CONFLICTS") or [] if isinstance(c, dict)],
-            "questions": [_question(q, by_id) for q in snap.get("PENDING") or []
+            "questions": [_question(q, by_id, redact, in_file) for q in snap.get("PENDING") or []
                           if isinstance(q, dict) and q.get("kind") != "conflict"],  # conflicts are in their own list
             "week": [_change(e, by_id) for e in snap.get("FEED") or [] if isinstance(e, dict)]}
 
@@ -263,8 +281,27 @@ def _conflict(item: dict, by_id: dict, entity: dict) -> dict:
             "shared": [entity[e] for e in item.get("shared") or [] if entity.get(e)]}
 
 
-def _question(item: dict, by_id: dict) -> dict:
-    return {**item, **{k: _brief(item[k], by_id) for k in ("keep", "copy", "fact") if k in item}}
+_QUOTES = {"memory_conflict": "entry", "relevant": "text"}  # the MEMORY.md entry a question quotes, by its kind
+
+
+def _question(item: dict, by_id: dict, redact, in_file: set) -> dict:
+    """An open question, with the facts it names as short facts. The MEMORY.md entry it quotes, as dream's report saved
+    it, is masked as builtin() masks the file, since Holographic's own screen misses some secrets; its "key" names the
+    entry for POST /memory/builtin, null when the entry is no longer in MEMORY.md as written."""
+    out = {**item, **{k: _brief(item[k], by_id) for k in ("keep", "copy", "fact") if k in item}}
+    field = _QUOTES.get(item.get("kind"))
+    if field and isinstance(item.get(field), str):
+        entry = item[field].strip()
+        out["key"] = _key(entry) if _key(entry) in in_file else None
+        out[field] = _masked(entry, redact)
+        for name in ("memory_numbers", "memory_negations"):  # taken from the entry too
+            if isinstance(out.get(name), list):
+                out[name] = [_masked(str(v), redact) for v in out[name]]
+    return out
+
+
+def _masked(text: str, redact) -> str:
+    return redact(text) if redact else text  # outside Hermes no redaction runs, as builtin() says with "checked"
 
 
 def _change(event: dict, by_id: dict) -> dict:
@@ -316,11 +353,11 @@ def _open(path: Path, config: dict):
                                             hrr_dim=_setting(config, "hrr_dim", 1024, int))
 
 
-def _plain(error: Exception) -> Exception:
+def _plain(error: Exception, missing: str = "no such fact") -> Exception:
     """Holographic's own errors as the API's: a missing fact is a LookupError, a duplicate names the fact it repeats."""
     name = type(error).__name__
     if name == "NotFound":
-        return LookupError("no such fact")
+        return LookupError(missing)
     if name == "DuplicateContentError":
         return ValueError(f"fact #{getattr(error, 'fact_id', '?')} already says this")
     return error
@@ -365,6 +402,22 @@ def correct(home: Path, config: dict, store: str, fact_id: int, text: str) -> di
         opened.close()
         drop(path)
     return {"status": result.get("status")}
+
+
+def confirm(home: Path, config: dict, store: str, fact_id: int) -> dict:
+    """The person confirms a current fact, as Holographic's own fact_feedback "confirmed" records it: the fact counts
+    as confirmed, and its trust rises once (Holographic counts one confirmation a day from the dashboard)."""
+    path = _store_path(home, config, store)
+    opened = _open(path, config)
+    try:
+        result = opened.record_confirmation(int(fact_id), dict(SOURCE))
+    except Exception as error:
+        raise _plain(error, "no such current fact: only a fact that holds now can be confirmed") from None
+    finally:
+        opened.close()
+        drop(path)
+    return {"confirmed": bool(result.get("confirmed")), "confirmations": result.get("confirmations"),
+            "trust": result.get("trust_score"), "origin": result.get("origin")}
 
 
 def _write_problem(text: str) -> str | None:
@@ -439,8 +492,8 @@ def builtin(home: Path, config: dict) -> list[dict]:
     redact = _redactor()
     out = []
     for name, limit in limits.items():
-        try:
-            text = (home / "memories" / name).read_text(encoding="utf-8")
+        try:  # utf-8-sig as Hermes reads it: a BOM from Notepad must not stick to the first entry
+            text = (home / "memories" / name).read_text(encoding="utf-8-sig")
         except (OSError, ValueError):
             text = ""
         items = []
@@ -461,7 +514,7 @@ def change_builtin(home: Path, name: str, key: str, action: str, text: str | Non
     § separators. Only the entry the page showed (by its key) changes: one that changed since is not touched."""
     target = {"MEMORY.md": "memory", "USER.md": "user"}[name]
     try:
-        current = (home / "memories" / name).read_text(encoding="utf-8")
+        current = (home / "memories" / name).read_text(encoding="utf-8-sig")
     except (OSError, ValueError):
         current = ""
     entry = next((e for e, _, _ in _entries(current) if hmac.compare_digest(_key(e), key)), None)
@@ -493,8 +546,10 @@ def meaning(home: Path, config: dict) -> dict:
     """Search by meaning as it is, not as config.yaml says: whether it is on, the model and where it comes from,
     whether a local Ollama answers and has the model, and the last failure Holographic logged."""
     store_cfg = section(config)
-    url, model = str(store_cfg.get("embedding_url") or ""), store_cfg.get("embedding_model")
     on = str(store_cfg.get("embeddings", "off")).strip().lower() in ("on", "true", "yes", "1")
+    # unset, Holographic sends to OpenAI's API: the view names that, so the person sees their memory leaves the machine
+    url = str(store_cfg.get("embedding_url") or (OPENAI[0] if on else "")).strip()
+    model = store_cfg.get("embedding_model") or (OPENAI[1] if on else None)
     return board.cached(("meaning", str(home), on, url, str(model)),
                         lambda: _meaning(home, on, url, model), ttl=30.0)
 
