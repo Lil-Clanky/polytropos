@@ -48,7 +48,7 @@ const CLOUD = [
 function cloudModels(rest) {
   const all = /[?&]all=true/.test(rest);
   return { available: true, models: CLOUD.filter(function (m) { return all || m.ready || m.routes.length; }),
-    counts: { ready: 5, exhausted: 1, needsKey: 1 }, total: CLOUD.length };
+    counts: { ready: 2, exhausted: 1, needsKey: 1 }, total: CLOUD.length };  // counts: the models only, not routers or aliases
 }
 
 function advice(rest) {
@@ -112,7 +112,7 @@ async function modelsView(H) {
   H.clean(p.root, tree, where);
   expect(H, tree, ["RAM: ", "Hermes's llama.cpp", "The router uses it as ollama, with a window of 32,768 tokens.", "Loaded now: qwen3:8b.",
     "The router does not use it yet.", "too big", "fits with a window of 16,384 tokens", "embeddings only", "runs in the cloud", "tested here",
-    "not in the public matrix", "On a route, so it stays.", "FreeLLMAPI's routers", "Aliases", "It is not Claude.", "under 64k", "5 of 7 models ready"], where);
+    "not in the public matrix", "On a route, so it stays.", "FreeLLMAPI's routers", "Aliases", "It is not Claude.", "under 64k", "2 of 4 models ready"], where);
   H.findOne(tree, H.button("Use Hermes's own local model"), "the offer of Hermes's llama.cpp server");
   H.assert.strictEqual(H.findAll(tree, H.button("Delete")).length, 4, "an Ollama model on no route can be deleted");
   H.assert.strictEqual(H.findAll(tree, H.button("Test tool calling")).length, 8, "every chat model and ready cloud model can be tested");

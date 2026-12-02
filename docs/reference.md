@@ -57,7 +57,7 @@ In a chat, `/polytropos` shows the same as `status`.
 | Key files | A `warn` per folder for files in `~/Downloads`, `~/Desktop` and `~` whose names match `*key*.json`, `*keys*.json`, `*.env.bak`, `.env.backup*` or `*.env.backup*`. It lists names and permissions and does not open the files. |
 | Profiles | An `info` for each profile in `~/.hermes/profiles/`, saying whether Polytropos is installed there. |
 | ponytail | An `info` when ponytail is installed. ponytail adds text to every turn, which costs tokens in gateway chats. Setting `PONYTAIL_DEFAULT_MODE=off` in the gateway's environment turns it off there. Polytropos does not change that setting. |
-| Sleep | Only on macOS with a Hermes gateway LaunchAgent (`~/Library/LaunchAgents/ai.hermes.gateway*.plist`). A `warn` when `pmset -g` shows a sleep timer, with `sudo pmset -a sleep 0` as the fix for you to run. |
+| Sleep | On macOS with a Hermes gateway LaunchAgent (`~/Library/LaunchAgents/ai.hermes.gateway*.plist`). A `warn` when `pmset -g` shows a sleep timer, with `sudo pmset -a sleep 0` as the fix for you to run. Windows and Linux: see [Sleep check on Windows and Linux](#sleep-check-on-windows-and-linux). |
 | Memory | A `warn` for `MEMORY.md` or `USER.md` in the profile's `memories/` folder when Hermes's own redaction finds something that looks like a secret in it, naming the file only: these files go to every model. With `memory.provider: holographic`, whether the Holographic plugin is installed, whether Ollama has the embedding model when embeddings are on, and whether the notes folder still exists. Another provider is an `info`. |
 
 When no check fails, `model.provider` in `config.yaml` is not `polytropos-router` and the profile has `FREELLMAPI_API_KEY`, the doctor asks `Make the Polytropos router the default model (provider polytropos-router, model auto)? [y/N]`. A yes sets `model.provider` to `polytropos-router` and `model.default` to `auto`, removes `model.context_length` as [setup](#setup) does, records the changes for uninstall and prints `The Polytropos router is now the default model.` Without the key the doctor prints `To use the Polytropos router, store FreeLLMAPI's unified API key with: hermes config set FREELLMAPI_API_KEY <key>`. Without a terminal it prints `To make the Polytropos router the default model, run: hermes polytropos default`.
@@ -142,7 +142,7 @@ Update exits with status 1 when it cannot read `versions.lock` or when a part fa
 canary run --openai-endpoint <base_url> --api-key-env <api_key_env> --model <model> [--model <model> ...] --attempts 1 --summary-json <file>
 ```
 
-Polytropos passes the name of the upstream's key variable, and stack-canary reads the key from that variable itself. stack-canary runs with the short environment described under [Programs and integrations](#programs-and-integrations), plus that one variable, with the value that Hermes's secret scope gives for this profile. `--api-key-env` is left out when the upstream has no `api_key_env`. A model passes when checks A1 to A6 all pass, with one attempt per check to save free quota. Any other status, and a check without a status, counts as a failure, so a model whose check ends in an `error`, for example from a rate limit, is recorded as `fail`. In the published matrix an `error` counts as unknown, see [The published matrix](#the-published-matrix). The results are merged into `~/.local/share/polytropos/canary/openai-results.json`. Upstreams on other hosts are skipped with a message, because stack-canary only tests endpoints on this machine. Local upstreams are skipped as well. For local Ollama models the router reads the published matrix.
+Polytropos passes the name of the upstream's key variable, and stack-canary reads the key from that variable itself. stack-canary runs with the short environment described under [Programs and integrations](#programs-and-integrations), plus that one variable, with the value that Hermes's secret scope gives for this profile. `--api-key-env` is left out when the upstream has no `api_key_env`. A model passes when checks A1 to A6 all pass, with one attempt per check to save free quota. Any other status, and a check without a status, counts as a failure, so a model whose check ends in an `error`, for example from a rate limit, is recorded as `fail`. In the published matrix an `error` counts as unknown, see [The published matrix](#the-published-matrix). The results are merged into `~/.local/share/polytropos/canary/openai-results.json`. Upstreams on other hosts are skipped with a message, because stack-canary only tests endpoints on this machine. Local upstreams are skipped as well, unless `--model` names their models: see [Tool checks](#tool-checks). For local Ollama models the router reads the published matrix.
 
 The command prints one line per model. It exits with status 1 when a model fails or when no model was tested. When the router settings have an error, it tests the default routes. The router uses the results to move a failing model to the end of the chain for turns that offer tools.
 
@@ -585,7 +585,7 @@ The guard decides whether a local model may run now. It reads three signals.
 | Swap in use | `sysctl -n vm.swapusage` | `SwapTotal` minus `SwapFree` in `/proc/meminfo` | not read | swap use is above 4 GiB |
 | Free disk | at `~/.ollama/models`, or the home folder when that does not exist | the same | the same | free disk is below 5 GiB |
 
-The Linux PSI threshold of 10.0 and the Windows memory loads of 90 and 95 percent are untuned starting values. All limits are fixed in the code and have no setting. A signal that cannot be read counts as unknown and does not block. A refusal names its reason, in the form `memory pressure is <level>`, `swap use is <n> GB` or `free disk is <n> GB`.
+The Linux PSI threshold of 10.0 and the Windows memory loads of 90 and 95 percent are untuned starting values. The two Windows loads are settings, see [This machine in Settings](#this-machine-in-settings); the other limits are fixed in the code. A signal that cannot be read counts as unknown and does not block. A refusal names its reason, in the form `memory pressure is <level>`, `swap use is <n> GB` or `free disk is <n> GB`.
 
 ### Fit check
 
@@ -850,3 +850,67 @@ The job needs the repository setting "Allow GitHub Actions to create and approve
 ### Tests
 
 CI (`.github/workflows/test.yml`) runs on `ubuntu-latest`, `macos-latest` and `windows-latest` with Python 3.11 and 3.13. It installs `openai>=2`, `pytest`, `pyyaml`, `fastapi` and `httpx`, runs `python scripts/sync_shared.py --check` and then `python -m pytest -q -m "not e2e"`. The router tests run against a fake OpenAI-compatible server on loopback, `tests/fake_openai.py`, and the `tmp_home` fixture points `HOME`, `HERMES_HOME` and the XDG folders at a temporary folder. The end-to-end tests in `tests/e2e` are marked `e2e` and run only on your own machine with `POLYTROPOS_E2E=1`. `python scripts/hermes_sandbox.py build-root .sandbox/e2e` builds their root, and `scripts/hermes_sandbox.py` makes the isolated Hermes homes inside it. The README's development section says how to run them.
+
+<!-- p2-local-models -->
+## Local and cloud models
+
+The tab's **Models** view shows the models this machine runs and the free cloud models FreeLLMAPI offers, with what the router does with each. The server side is `plugins/polytropos/localmodels.py` and `plugins/polytropos/actions_local_models.py`; [dev/local-models.md](dev/local-models.md) is the contract with the page.
+
+### On this machine
+
+Two runtimes are listed. Ollama stays the default: each local upstream with `runtime: ollama`, or Ollama's usual address `http://127.0.0.1:11434` when the router has none. Next to it the llama.cpp server that Hermes starts for its own local model, found through Hermes's `hermes_cli.local_runtime`. For each runtime the view says whether it is installed and answers, its version and address, which upstream the router uses it as and with which window, and which models are loaded now. Under it is the one step that makes it useful.
+
+| State | What the view offers |
+|---|---|
+| Ollama is not installed | The install command to copy: `curl -fsSL https://ollama.com/install.sh \| sh` on Linux, `irm https://ollama.com/install.ps1 \| iex` on Windows, `hermes polytropos install --only ollama` on macOS |
+| Ollama is installed and does not answer | On macOS, when Polytropos installed it, **Start Ollama and keep it running** (`ollama.start`). Elsewhere the command `ollama serve` to copy |
+| Ollama answers and the router does not use it | **Use local Ollama models** (`ollama.add_local`), with a window of 8,192 to 131,072 tokens, 32,768 by default |
+| Hermes's llama.cpp server runs and the router does not use it | **Use Hermes's own local model** (`llamacpp.add_local`), with the window the server granted its model |
+
+Both add actions accept only an address on this machine. They write an upstream with `local: true`, its `runtime` and the window, and no `api_key_env`: the router hands Hermes's llama.cpp server the key Hermes keeps for it at request time, so `config.yaml` never holds that key. A router section without `upstreams` gets FreeLLMAPI's upstream, its routes and its classifier written out too, because an `upstreams` section replaces the router's defaults. The model they pick goes first on the `simple` route: Hermes's loaded model, or the downloaded Ollama chat model with the best tool check that fits. They record their changes like setup does, so `uninstall` puts the settings back.
+
+Each model shows its size, the memory its context takes at the upstream's window, whether it fits (see [Fit check](#fit-check); when it does not, the largest window that would), whether it is loaded, its tool check and the routes that hold it. The tool check says where it comes from: **Test tool calling** on this machine, else the published stack-canary matrix for the Ollama version. A chat model that fits and is on no route has **Add to route**, which puts it first on the route you pick and keeps the other routes as saved. **Delete** (`ollama.delete`) removes an Ollama model that no route holds, after a confirmation.
+
+A local upstream that a route uses with a `context_window` of 0 gets no requests: the router passes it over. The view says so above the list, with a button that sets a window of 32,768 tokens, and the router's section in Settings marks that field.
+
+### Downloads
+
+**Check the fit** reads the model's size from ollama.com's registry before anything downloads and compares it with this machine's RAM. The verdict is one of these: it fits; it is tight, because it fits only once the loaded models are unloaded or with more free memory than now, or on Windows because it would take the RAM in use past the guard's limit; it will not fit, because it needs more than the RAM minus the 4 GB reserve; or it is unknown. A model that will not fit gets no download button, only the command `ollama pull <model>` to run yourself. Otherwise **Download** (`ollama.pull`) asks first. The server checks the fit again and stops before the download when the model will not fit, then shows Ollama's progress lines, and at the end the fit at the upstream's window, now that the size of the model's context is known.
+
+### In the cloud
+
+The cloud part lists FreeLLMAPI's models that can answer now and those a route holds, and **Show all models** lists every one. Each model shows its provider, its window, marked when it is under 64,000 tokens, the least Hermes works with, whether it makes tool calls, FreeLLMAPI's status in words (ready, needs a key, exhausted, turned off), the routes that hold it and its last tool check, with **Test tool calling** for a ready one. A filter finds a model by name or provider. FreeLLMAPI's routers (`auto`, `auto:<chain>`, `fusion`) and its aliases (`claude-*-4-5`, its names for a free model, not Claude) are listed apart.
+
+### Tool checks
+
+**Test tool calling** runs the action `canary.run` with one model, which runs `hermes polytropos canary run --model <upstream>/<model>`. `--model` can be given more than once. It tests only those models, local ones too, whether a route holds them or not. Hermes's llama.cpp server gets the key Hermes keeps for it through the variable `POLYTROPOS_RUNTIME_KEY`, set for stack-canary alone. The results join the others in `openai-results.json`, and the router prefers a result from this machine to the published matrix.
+
+### Routes in Settings
+
+The route editor offers only models that can answer now: a local chat model that fits this machine, and a cloud model FreeLLMAPI calls ready. They come in three groups: *On this machine*, *FreeLLMAPI's routers* and *Cloud models*. With a `freellmapi` upstream the editor always offers `freellmapi/auto`, `freellmapi/auto:fast` (the fastest ready model, by FreeLLMAPI's measured speed) and `freellmapi/auto:smart` (the most capable), and explains them. A model that is on a route already and cannot answer stays there, marked with the reason. When the model lists cannot be read, the editor offers every model the router knows and says so. The up and down buttons keep the focus on the moved model and tell screen readers its new place. The row slides there unless the system asks for reduced motion.
+
+### This machine in Settings
+
+The section shows the RAM in use and the memory guard's verdict. Next to it is Hermes's own reading of memory pressure, from the gateway's heartbeat in Hermes 0.23 and later. It also shows the doctor's last sleep check, with its fix and a button that runs the doctor again. Hermes Desktop can keep the computer awake itself (Settings, Keep computer awake, While working); with that on, Polytropos's [Sleep hold](#sleep-hold) can stay off. Where the hold's tool is missing (`systemd-inhibit` on Linux, `caffeinate` on macOS), the section says that the switch does nothing there.
+
+On Windows the guard's two limits are settings. Each is a whole percent of RAM in use from 50 to 99, and the first must be below the second.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `plugins.entries.polytropos.settings.guard_load_warning_pct` | `90` | From this share of RAM in use, local turns pause |
+| `plugins.entries.polytropos.settings.guard_load_critical_pct` | `95` | From this share, a running local turn stops |
+
+The settings refuse other values. A value written by hand that is out of range, or a pair out of order, counts as the defaults.
+
+### Sleep check on Windows and Linux
+
+The doctor's Sleep check also runs on Windows and Linux when the gateway runs in the background. On Windows that is Hermes's gateway script in `gateway-service`, or its Startup entry. The check reads `powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE`. It gives a `warn` when the PC sleeps on power, with `powercfg /change standby-timeout-ac 0` as the fix, and only notes the timer on battery. On Linux that is a `hermes-gateway*.service` in `~/.config/systemd/user`. The check is `ok` when `sleep.target` and `suspend.target` are masked. It gives a `warn` when GNOME's idle action on power, or logind's `IdleAction`, suspends the machine, and names the command for you to run.
+
+### Hermes's Models page
+
+Hermes counts every request through the router as the model `auto`. The card on its Models page (slot `models:top`) says which models answered them, from the router's [daily tally](dev/tally.md), over 7, 30 or 90 days. It shows the local and cloud split, the five models that answered most, the requests no model took, and the model names Hermes asked for.
+
+### Uninstall
+
+`uninstall` puts back the router settings that the add actions wrote. On macOS it deletes the LaunchAgent `io.github.lil-clanky.polytropos.ollama.plist` that **Start Ollama** wrote, but it does not stop that Ollama, which runs until you log out or restart. Models downloaded with **Download** stay in Ollama: delete them first if you want them gone.
+<!-- end p2-local-models -->
