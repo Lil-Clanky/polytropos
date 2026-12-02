@@ -99,7 +99,7 @@ def test_ponytail_without_an_install_record_is_no_failure(ctx):
     ctx.run = lambda argv, **kw: pytest.fail(f"unexpected command: {argv}")
     r = only(d.check_plugins(ctx))
     assert r.status == "info" and r.label == "plugin DietrichGebert/ponytail is not installed"
-    assert r.fix == "" and "does not accept ponytail's plugin.json" in r.detail  # a fix would end in the same refusal
+    assert r.fix == "hermes polytropos install --only ponytail" and r.detail == "Polytropos works without it"
     (ctx.hermes_home / "plugins" / "ponytail" / ".git").mkdir(parents=True)  # as Polytropos 0.1.1 cloned it
     r = only(d.check_plugins(ctx))
     assert r.status == "info" and r.label == "plugin ponytail was installed without Hermes's installer"

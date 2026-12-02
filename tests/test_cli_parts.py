@@ -40,8 +40,8 @@ def test_every_part_has_one_entry_in_the_contracts_shape(home):
     got = {p["id"]: p for p in view["parts"]}
     assert got["polytropos"]["installed"] is True
     assert got["polytropos"]["actions"] == ["doctor.run", "updates.check", "update.programs"]
-    assert got["ponytail"]["installed"] is False and got["ponytail"]["actions"] == []  # no button that cannot work
-    assert "does not accept ponytail's plugin.json" in got["ponytail"]["notes"][0]
+    assert got["ponytail"]["installed"] is False and got["ponytail"]["actions"] == ["ponytail.install"]  # [127]
+    assert got["ponytail"]["notes"] == ["Polytropos works without it"]
     assert got["freellmapi"]["actions"] == ["install.freellmapi"] and got["qmd"]["actions"] == ["install.qmd"]
 
 

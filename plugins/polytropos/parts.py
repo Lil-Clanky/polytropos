@@ -14,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import actions, board, doctor, programs, releases
+from . import actions, board, doctor, ponytail, programs, releases
 from ._shared import paths
 from .settings import shown_url
 from .state import load_state
@@ -63,10 +63,6 @@ def _programs(lock: dict) -> list[programs.Program]:
         return programs.programs(lock, platform=sys.platform, machine=_platform.machine())
     except KeyError:  # a lock without a program's section
         return []
-    except ValueError:  # built with another machine's rtk, which is then dropped
-        other = next((m for pl, m in programs._ASSET_KEYS if pl == sys.platform), None)
-        progs = programs.programs(lock, platform=sys.platform, machine=other) if other else []
-        return [p for p in progs if p.name != "rtk"]
 
 
 def program_versions(lock: dict) -> dict[str, str | None]:
@@ -139,8 +135,9 @@ def _own(home: Path, cfg: dict, found: dict | None) -> list[dict]:
     router = _plugin(home, cfg, "polytropos-router", pinned=version,  # released together with the pack
                      enabled=not _listed(cfg, "disabled", "polytropos-router"))  # a provider loads unless disabled
     if router["installed"] and board.dig(cfg, "model.provider") != "polytropos-router":
-        router["notes"].append("The router is not the default model, so no turn uses it. hermes polytropos setup "
+        router["notes"].append("The router is not the default model, so no turn uses it. hermes polytropos default "
                                "makes it the default")
+        router["actions"] = _actions("router.make_default")
     stale = doctor.stale_router(home)
     if stale:  # Hermes says nowhere which plugin code a gateway runs; the router's trace lines do
         router["notes"].append(f"Chats still run router {stale[0]}, and {stale[1]} is installed. Restart the gateway "
@@ -213,10 +210,12 @@ def _memory(home: Path, cfg: dict, lock: dict, shared: dict) -> list[dict]:
 
 def _ponytail(home: Path, cfg: dict, pin: dict) -> dict:
     part = _plugin(home, cfg, "ponytail", pinned=pin.get("tag"))
-    if not part["installed"]:  # [50a]: no button that loops
-        part["notes"].append("Hermes does not accept ponytail's plugin.json yet, so it cannot be installed. "
-                             "Polytropos works without it")
+    if not part["installed"]:  # [127]: install clones it, see ponytail.py
+        part["notes"].append("Polytropos works without it")
+        part["actions"] = _actions("ponytail.install")
         return part
+    if part["update_available"] and ponytail.recorded(load_state(), home):  # the clone Polytropos made moves
+        part["notes"], part["actions"] = [], _actions("ponytail.install")
     mode, _ = doctor.ponytail_mode(sys.platform)
     part["notes"].append(f"Level {mode}: it adds about {doctor.PONYTAIL_TOKENS} tokens to each turn" if mode != "off"
                          else "Level off: it adds nothing to the turns")

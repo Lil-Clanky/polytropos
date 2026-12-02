@@ -214,6 +214,10 @@ for _name, _part, _label, _confirm, _available in _INSTALLS:
     action(f"install.{_name}", _label, _part, _confirm, available=_available,
            command=("install", "--only", _name))(_cli("install", "--only", _name))
 
+action("ponytail.install", "Install ponytail", "ponytail",
+       "This clones ponytail at the commit Polytropos pins into this profile's plugins folder and enables it, or moves "
+       "the clone Polytropos made to that commit. Restart the gateway afterwards.", available=_needs("git"),
+       command=("install", "--only", "ponytail"))(_cli("install", "--only", "ponytail"))
 action("update.programs", "Update the programs", "polytropos",
        "This moves the programs to the versions Polytropos pins. Programs installed outside Polytropos stay as they "
        "are.", command=("update", "programs"))(_cli("update", "programs"))
@@ -224,6 +228,20 @@ action("update.freellmapi", "Update FreeLLMAPI", "freellmapi",
 action("rollback.freellmapi", "Restore FreeLLMAPI's backup", "freellmapi",
        "FreeLLMAPI's database and keys go back to the backup from its last update. What changed since then is lost.",
        available=_managed, command=("rollback", "freellmapi"))(_cli("rollback", "freellmapi", "--discard-changes"))
+
+
+def _router_not_default(home: Path) -> str | None:
+    if board._plugin_folder(home, "polytropos-router") is None:
+        return "The polytropos-router plugin is not installed in this profile"
+    if board.dig(board.config(home), "model.provider") == "polytropos-router":
+        return "The router is the default model already"
+    return None
+
+
+action("router.make_default", "Make the router the default model", "polytropos-router",
+       "This makes the Polytropos router this profile's default model: provider polytropos-router, model auto. "
+       "Uninstall puts the model you have now back.", available=_router_not_default, command=("default",))(
+    _cli("default"))
 action("canary.run", "Test the cloud models", "stack-canary",
        "This sends a few test requests to each cloud model in the routes, which uses some of their free quota.",
        available=lambda home: None if shutil.which("canary") else "stack-canary is not installed",

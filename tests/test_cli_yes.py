@@ -9,10 +9,11 @@ from polytropos import board, cli, doctor
 from polytropos._shared import paths
 from polytropos.freellm import UpdateResult
 from polytropos.state import State, load_state, save_state, set_mode, use_shared
-from test_cli import LOCK, FakeInstallFreeLLM, FakeRun, default_integrations, managed, no_questions, parse
+from test_cli import (LOCK, FakeInstallFreeLLM, FakeRun, cloned, default_integrations, managed, no_questions,
+                      parse)
 
-COMMANDS = [["doctor"], ["setup"], ["install"], ["adopt", "--from", "x"], ["update"], ["rollback", "freellmapi"],
-            ["canary", "run"], ["status"], ["uninstall"]]
+COMMANDS = [["doctor"], ["setup"], ["default"], ["install"], ["adopt", "--from", "x"], ["update"],
+            ["rollback", "freellmapi"], ["canary", "run"], ["status"], ["uninstall"]]
 
 
 def test_every_command_takes_yes():
@@ -35,7 +36,7 @@ def test_yes_answers_the_safe_questions_and_names_the_flag_for_the_others(capsys
 def test_install_with_yes_installs_the_defaults_and_names_the_flag_for_the_rest(tmp_home, capsys):
     default_integrations(tmp_home / ".hermes")
     run = FakeRun(versions={"rtk": LOCK["rtk"]["version"], "graphify": LOCK["graphify"]["version"],
-                            "ast-grep": LOCK["ast-grep"]["version"]})
+                            "ast-grep": LOCK["ast-grep"]["version"]}, on={("git", "clone"): cloned})
     fl = FakeInstallFreeLLM(tmp_home / "service", writes_service=True, error=None)
     assert cli.handle(parse("install", "--yes"), cli.Effects(run=run, ask=no_questions, freellm=fl)) == 0
     assert len(fl.pins) == 1 and load_state().shared["freellmapi"]["mode"] == "managed"
@@ -172,4 +173,4 @@ def test_doctor_with_yes_changes_no_model(tmp_home, monkeypatch, capsys):
     run = FakeRun()
     assert cli.handle(parse("doctor", "--yes"), cli.Effects(run=run, ask=no_questions)) == 0
     assert run.commands() == []
-    assert "No: --yes does not answer this. Use hermes polytropos setup." in capsys.readouterr().out
+    assert "No: --yes does not answer this. Use hermes polytropos default." in capsys.readouterr().out

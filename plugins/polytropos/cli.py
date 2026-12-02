@@ -1,4 +1,4 @@
-"""`hermes polytropos <command>`: doctor, setup, install, adopt, update, rollback, canary, status, uninstall."""
+"""`hermes polytropos <command>`: doctor, setup, default, install, adopt, update, rollback, canary, status, uninstall."""
 
 import argparse
 import ipaddress
@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 from urllib.parse import urlparse
 
-from . import board, doctor, programs, recall, vault
+from . import board, doctor, ponytail, programs, recall, vault
 from ._shared import canary, guard, paths
 from .freellm import DESKTOP_PORT, PORT, REPO_URL, FreeLLM, Pin, PortBusy, _default_get, secret
 from .services import ServiceManager
@@ -37,6 +37,7 @@ ROUTER_KEY = "plugins.entries.polytropos-router."
 ROUTER_DEFAULT = [("model.provider", "polytropos-router"), ("model.default", "auto"), ("model.context_length", None)]
 PACK_PLUGINS = ("polytropos-router", "polymetis", "ponytail", "superpowers", "polytropos")
 PONYTAIL_QUESTION = "ponytail is not installed. Install it from its pinned commit?"
+DASHBOARD_NEXT = "To see the parts, the doctor and each routing decision, run hermes dashboard and open the Polytropos tab."
 PLUGIN_UPDATES = ("Hermes updates the Polytropos plugins themselves. After an install from the plugin catalog, run "
                   "hermes plugins update. After a pack install, run hermes plugins pack install --force with the "
                   "hermes-pack.yaml of the newer release.")
@@ -125,6 +126,10 @@ def _programs(lock: dict) -> list[programs.Program]:
     return programs.programs(lock, platform=sys.platform, machine=platform.machine())
 
 
+def _no_rtk() -> str | None:
+    return programs.rtk_skipped(sys.platform, platform.machine())
+
+
 def _read_config(home: Path) -> dict:
     try:
         data = safe_load((home / "config.yaml").read_text())
@@ -211,9 +216,9 @@ def _doctor(args, fx: Effects) -> int:
         print("To use the Polytropos router, store FreeLLMAPI's unified API key with: "
               "hermes config set FREELLMAPI_API_KEY <key>")
         return 0
-    answer = _ask_router_default(fx, needs="hermes polytropos setup")  # a check changes no model on --yes
+    answer = _ask_router_default(fx, needs="hermes polytropos default")  # a check changes no model on --yes
     if answer is None:
-        print("To make the Polytropos router the default model, run: hermes polytropos setup")
+        print("To make the Polytropos router the default model, run: hermes polytropos default")
     elif answer:
         if not _write_config(home, load_state(), ROUTER_DEFAULT, fx):
             return 1
@@ -230,19 +235,69 @@ def _setup(args, fx: Effects) -> int:
         print("  hermes config set FREELLMAPI_API_KEY <key>")
         return 1
     home, state = hermes_home(), load_state()
+    try:
+        default = doctor._router().DEFAULT_CONFIG
+    except ImportError:
+        print("The polytropos-router plugin is not installed in this profile, so setup has nothing to set up. Install "
+              "Polytropos again, as Install in its README says.")
+        return 1
     url = f"http://127.0.0.1:{PORT}"
     if state.shared.get("freellmapi", {}).get("mode") == "external":
         url = re.sub(r"/v1$", "", (_answer(fx, f"FreeLLMAPI URL [{url}]: ") or url).rstrip("/"))
-    # In this order every step leaves a router config that parses.
-    changes = [(ROUTER_KEY + "routes.complex", ["freellmapi/auto"]),
-               (ROUTER_KEY + "routes.simple", ["freellmapi/auto"]),
-               (ROUTER_KEY + "classifier", "freellmapi/auto"),
-               (ROUTER_KEY + "upstreams.freellmapi", {"base_url": f"{url}/v1", "api_key_env": "FREELLMAPI_API_KEY"})]
+    entry = _get(_read_config(home), ROUTER_KEY.rstrip("."))
+    changes = _router_settings(entry if isinstance(entry, dict) else {}, default, url)
     if _ask_router_default(fx):
         changes += ROUTER_DEFAULT
     if not _write_config(home, state, changes, fx):
         return 1
     print("The router settings are written.")
+    if not any(key.startswith(ROUTER_KEY + "routes.") for key, _ in changes):
+        print("The router's routes were set already, so setup left them and the classifier as they are.")
+    if _get(_read_config(home), "model.provider") != "polytropos-router":
+        print("To make the Polytropos router the default model, run: hermes polytropos default")
+    print(DASHBOARD_NEXT)
+    return 0
+
+
+def _router_settings(entry: dict, default: "RouterConfig", url: str) -> list[tuple[str, object]]:
+    """What setup writes: the router's default routes and classifier only where the profile has none, so routes and a
+    classifier chosen in Settings stay, and FreeLLMAPI's address. In this order every step leaves a config that
+    parses."""
+    slot = lambda s: f"{s.upstream}/{s.model}"  # noqa: E731
+    changes: list[tuple[str, object]] = []
+    if entry.get("routes") is None:  # the router reads a null as a missing key; the default route goes first
+        changes += [(ROUTER_KEY + f"routes.{tier}", [slot(s) for s in slots])
+                    for tier, slots in sorted(default.routes.items(), key=lambda t: t[0] != default.default_route)]
+    # Without upstreams the router uses its default classifier, and once setup writes one, a missing classifier means
+    # none, so setup writes the one the router used. A classifier that is set, or switched off, stays.
+    if "classifier" not in entry and entry.get("upstreams") is None and default.classifier:
+        changes.append((ROUTER_KEY + "classifier", slot(default.classifier)))
+    upstreams = entry.get("upstreams")
+    if isinstance(upstreams, dict) and isinstance(upstreams.get("freellmapi"), dict):  # its other keys stay too
+        changes.append((ROUTER_KEY + "upstreams.freellmapi.base_url", f"{url}/v1"))
+    else:
+        changes.append((ROUTER_KEY + "upstreams.freellmapi", {"base_url": f"{url}/v1",
+                                                              "api_key_env": "FREELLMAPI_API_KEY"}))
+    return changes
+
+
+def _default(args, fx: Effects) -> int:
+    """Make the router this profile's default model. Only the model keys change, and uninstall puts them back."""
+    home = hermes_home()
+    if _get(_read_config(home), "model.provider") == "polytropos-router":
+        print("The Polytropos router is the default model already.")
+        return 0
+    if board._plugin_folder(home, "polytropos-router") is None:
+        print("The polytropos-router plugin is not installed in this profile. Install Polytropos again, as Install in "
+              "its README says, then run hermes polytropos default again.")
+        return 1
+    if not doctor.api_key():  # without the key the router cannot answer
+        print("This profile has no FREELLMAPI_API_KEY, so the router could not answer. Store FreeLLMAPI's unified API "
+              "key with hermes config set FREELLMAPI_API_KEY <key>, then run hermes polytropos default again.")
+        return 1
+    if not _write_config(home, load_state(), ROUTER_DEFAULT, fx, again="hermes polytropos default"):
+        return 1
+    print("The Polytropos router is now the default model.")
     return 0
 
 
@@ -362,11 +417,14 @@ def _install_program(p: programs.Program, state: State, profile: str, fx: Effect
     return True
 
 
-def _ponytail(home: Path, lock: dict, fx: Effects, *, asked: bool) -> None:
-    """Install a missing ponytail through Hermes, after a yes unless asked already. A ponytail that is there stays as
-    it is, whoever installed it. Never a failure of the command: Hermes does not accept ponytail's plugin.json yet."""
+def _ponytail(home: Path, lock: dict, state: State, fx: Effects, *, asked: bool) -> bool:
+    """Install a missing ponytail at its pin, after a yes unless asked already, as the clone that ponytail.py describes.
+    The clone Polytropos recorded moves to a new pin; any other ponytail stays as it is, whoever installed it. False
+    when a clone or a move failed."""
     pin = lock["plugins"]["ponytail"]
-    if (home / "plugins" / "ponytail").is_dir():
+    if ponytail.folder(home).is_dir():
+        if ponytail.recorded(state, home):
+            return _move_ponytail(home, pin, state, fx)
         try:
             record = doctor.install_records(home).get(doctor._repo_subdir(pin["repo"]))
         except (OSError, ValueError):  # the doctor reports unreadable records
@@ -375,18 +433,36 @@ def _ponytail(home: Path, lock: dict, fx: Effects, *, asked: bool) -> None:
         if revision and revision != pin["commit"]:
             print(f"ponytail is at {revision[:7]}, and Polytropos pins {pin['commit'][:7]}. To move it, run: "
                   f"hermes plugins install {pin['repo']} --ref {pin['commit']} --force")
-        return
+        return True
     if not asked and not _yes(fx, PONYTAIL_QUESTION):
-        return
+        return True
     try:
-        programs.ponytail_fallback(lock, fx.run)
-    except subprocess.CalledProcessError:
-        print("ponytail was not installed, because Hermes does not accept ponytail's plugin.json yet.")
-        return
-    except OSError as err:
+        ponytail.install(home, pin, fx.run)
+    except (subprocess.CalledProcessError, OSError, ponytail.CloneError) as err:
         print(f"ponytail was not installed: {err}")
-        return
-    print(f"ponytail is installed at {pin['commit'][:7]}.")
+        return False
+    ponytail.record(state, home, pin)
+    save_state(state)
+    if not _run(fx, ["hermes", "plugins", "enable", "ponytail"]):
+        print("ponytail is in this profile but not enabled. Enable it with: hermes plugins enable ponytail")
+    print(f"ponytail is installed at {pin['commit'][:7]}. Restart the gateway with hermes gateway restart to load it.")
+    return True
+
+
+def _move_ponytail(home: Path, pin: dict, state: State, fx: Effects) -> bool:
+    at = ponytail.head(ponytail.folder(home))
+    if at == pin["commit"].lower():
+        return True
+    try:
+        ponytail.move(home, pin, fx.run)
+    except (subprocess.CalledProcessError, OSError, ponytail.CloneError) as err:
+        print(f"ponytail was not moved to {pin['commit'][:7]}: {err}")
+        return False
+    ponytail.record(state, home, pin)
+    save_state(state)
+    print(f"ponytail moved from {at[:7] if at else 'an unknown commit'} to {pin['commit'][:7]}. Restart the gateway "
+          "with hermes gateway restart to load it.")
+    return True
 
 
 def _install(args, fx: Effects) -> int:
@@ -394,12 +470,14 @@ def _install(args, fx: Effects) -> int:
     if lock is None:
         return 1
     home, state = hermes_home(), load_state()
-    profile, progs, only = str(home), _programs(lock), set(args.only or ())
-    known = ["freellmapi", "ponytail"] + [p.name for p in progs] + ["memory"]
+    profile, progs, only, no_rtk = str(home), _programs(lock), set(args.only or ()), _no_rtk()
+    known = ["freellmapi", "ponytail"] + ["rtk"] * bool(no_rtk) + [p.name for p in progs] + ["memory"]
     if only - set(known):
         print(f"Unknown name: {', '.join(sorted(only - set(known)))}. Known names: {', '.join(known)}.")
         return 1
     failed = 0
+    if no_rtk and (not only or "rtk" in only):  # [43]: said once, and no failure
+        print(no_rtk)
     if (not only or "freellmapi" in only) and sys.platform == "win32":  # nothing to build or run as a service
         use_shared(state, "freellmapi", profile, version="", installed_by_us=False)
         set_mode(state, "freellmapi", "external")
@@ -430,12 +508,14 @@ def _install(args, fx: Effects) -> int:
             if fl.services.path().exists():  # also after a late failure, so the service is not taken for external
                 _own_freellmapi(state, profile, pin.tag)
         save_state(state)
-    if not only or "ponytail" in only:
-        _ponytail(home, lock, fx, asked="ponytail" in only)
+    if (not only or "ponytail" in only) and not _ponytail(home, lock, state, fx, asked="ponytail" in only):
+        failed += 1
     for p in progs:  # an optional program is a download or a system program: named, never --yes alone
         chosen = p.name in only if only else not p.optional or args.all_optional or _yes(
             fx, f"Install {p.name}?", needs=f"--only {p.name} or --all-optional")
-        if chosen and not _install_program(p, state, profile, fx):
+        if chosen and p.name == "ollama" and not p.asset_url:  # [135]: the user runs Ollama's own installer
+            _ollama_next(p, fx)
+        elif chosen and not _install_program(p, state, profile, fx):
             failed += 1
     # memory only when named or answered: never with --all-optional, it changes how the agent remembers, and it pulls
     # an embedding model
@@ -447,7 +527,22 @@ def _install(args, fx: Effects) -> int:
         print("Some parts were not installed. Fix the errors above and run hermes polytropos install again.")
         return 1
     print("Install finished." + (" Next, run hermes polytropos setup." if not only or "freellmapi" in only else ""))
+    print(DASHBOARD_NEXT)
     return 0
+
+
+def _ollama_next(p: programs.Program, fx: Effects) -> None:
+    """Ollama on Linux and Windows: its install script has no checksum to pin and asks for sudo, so the user runs it.
+    That is no failure of install [135]. Once Ollama is there, the next step is a local model in the routes."""
+    found = programs.installed_version(p, fx.run)
+    if found is None:
+        print("Polytropos installs Ollama on macOS only. Install it "
+              + (f"in PowerShell with: {programs.WINDOWS_OLLAMA}" if sys.platform == "win32"
+                 else f"with: {programs.LINUX_OLLAMA}"))
+        return
+    print(f"Ollama {found} is installed. To give the router a local model, pull one, such as ollama pull "
+          "llama3.2:3b, and add Ollama as an upstream with that model in the routes, as the example under Router in "
+          "Polytropos's reference shows (docs/reference.md#router).")
 
 
 MEMORY_STORE = "plugins.hermes-memory-store."
@@ -617,6 +712,8 @@ def _adopt(args, fx: Effects) -> int:
 def _update_programs(lock: dict, state: State, profile: str, fx: Effects) -> int:
     """Default programs, plus the optional ones this profile installed, at the new pins. A program that was there
     before Polytropos installed anything stays as its owner keeps it."""
+    if no_rtk := _no_rtk():  # [43]
+        print(no_rtk)
     chosen = []
     for p in _programs(lock):
         entry = state.shared.get(p.name, {})
@@ -692,8 +789,8 @@ def _update(args, fx: Effects) -> int:
         print("Nothing changed.")
         return 0
     failed = 0
-    if everything:
-        _ponytail(home, lock, fx, asked=False)
+    if everything and not _ponytail(home, lock, state, fx, asked=False):
+        failed += 1
     if args.component in ("programs", "all"):
         failed += _update_programs(lock, state, profile, fx)
     if args.component in ("freellmapi", "all"):
@@ -829,6 +926,12 @@ def _uninstall(args, fx: Effects) -> int:
     record = state.profiles.setdefault(profile, {})
     left = [item for item in record.get("integrations", []) if not _undo_integration(item, home, fx)]
     failed += len(left)
+    if record.get(ponytail.NAME) is not None:  # [127]: the clone that install made, through Hermes like a plugin
+        if not ponytail.folder(home).is_dir() or _run(fx, ["hermes", "plugins", "remove", "ponytail"]):
+            del record[ponytail.NAME]
+        else:
+            print("Removing ponytail failed. Run this command yourself: hermes plugins remove ponytail")
+            failed += 1
     record.update(config_changes=kept, integrations=left)
     state.profiles[profile] = {key: value for key, value in record.items() if value}
     if not state.profiles[profile]:
@@ -957,8 +1060,8 @@ def _canary(args, fx: Effects) -> int:
     return 1 if "fail" in results.values() else 0
 
 
-_COMMANDS = {"doctor": _doctor, "setup": _setup, "install": _install, "adopt": _adopt, "update": _update,
-             "rollback": _rollback, "canary": _canary, "status": _status, "uninstall": _uninstall}
+_COMMANDS = {"doctor": _doctor, "setup": _setup, "default": _default, "install": _install, "adopt": _adopt,
+             "update": _update, "rollback": _rollback, "canary": _canary, "status": _status, "uninstall": _uninstall}
 
 
 def setup_parser(parser: argparse.ArgumentParser) -> None:
@@ -967,6 +1070,7 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     p = sub.add_parser("doctor", help="check the Polytropos setup")
     p.add_argument("--json", action="store_true", help="print the results as JSON")
     sub.add_parser("setup", help="write the router settings for FreeLLMAPI")
+    sub.add_parser("default", help="make the Polytropos router the default model")
     p = sub.add_parser("install", help="install FreeLLMAPI, ponytail and the pinned programs")
     p.add_argument("--all-optional", action="store_true", help="also install every optional program")
     p.add_argument("--only", nargs="+", metavar="NAME", help="install only these parts")

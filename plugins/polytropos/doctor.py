@@ -11,11 +11,12 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
-from . import board
+from . import board, ponytail
 from ._shared import canary, guard
 from .freellm import PORT, FreeLLM, api_key
-from .programs import LINUX_OLLAMA, WINDOWS_OLLAMA, installed_version, is_current, programs
+from .programs import LINUX_OLLAMA, WINDOWS_OLLAMA, installed_version, is_current, programs, rtk_skipped
 from .services import ServiceManager
 from .settings import shown_url
 from .state import load_state
@@ -121,15 +122,20 @@ def check_plugins(ctx: DoctorContext) -> list[CheckResult]:
         label = key[0] + (f"#{key[1]}" if key[1] else "")
         part = entry.get("name") or (key[1] or key[0]).rsplit("/", 1)[-1].replace("_", "-")
         if entry.get("name") == "ponytail" and key not in installed:  # Hermes does not accept its plugin.json yet
-            if (ctx.hermes_home / "plugins" / "ponytail").is_dir():
+            clone = ponytail.folder(ctx.hermes_home)  # [127]: the clone that install recorded, see ponytail.py
+            at = ponytail.head(clone) if ponytail.recorded(load_state(), ctx.hermes_home) else None
+            if at == pinned:
+                good.append("ponytail")
+            elif at:
+                results.append(CheckResult("warn", f"plugin ponytail is at {at[:7]}, the pack pins {pinned[:7]}",
+                                           fix="hermes polytropos install --only ponytail", id=part, part=part))
+            elif clone.is_dir():
                 results.append(CheckResult("info", "plugin ponytail was installed without Hermes's installer",
-                                           "Hermes keeps no install record of it, so its commit is not checked",
-                                           id=part, part=part))
-            else:  # nothing to run: every install ends in the same refusal
-                results.append(CheckResult("info", f"plugin {label} is not installed",
-                                           "Hermes does not accept ponytail's plugin.json yet, so neither Hermes nor "
-                                           "Polytropos can install it. Polytropos works without it",
-                                           id=part, part=part))
+                                           "Neither Hermes nor Polytropos keeps a record of it, so its commit is not "
+                                           "checked", id=part, part=part))
+            else:
+                results.append(CheckResult("info", f"plugin {label} is not installed", "Polytropos works without it",
+                                           fix="hermes polytropos install --only ponytail", id=part, part=part))
             continue
         if key not in installed or not pinned:
             if key[0] == "Lil-Clanky/polytropos":
@@ -149,12 +155,19 @@ def check_plugins(ctx: DoctorContext) -> list[CheckResult]:
     return ([CheckResult("ok", "plugins: " + ", ".join(good))] if good else []) + results
 
 
+def freellmapi_root(hermes_home: Path) -> str:
+    """FreeLLMAPI's root as the router reaches it: the address setup wrote, else this machine's usual one [139]."""
+    return board.freellmapi_url(board.router_config(hermes_home))
+
+
 def check_freellmapi(ctx: DoctorContext) -> list[CheckResult]:
     services = ServiceManager(platform=ctx.platform, run=ctx.run, home=ctx.home)
-    fl = FreeLLM(run=ctx.run, http_get=ctx.http_get, services=services)
+    root = freellmapi_root(ctx.hermes_home)
+    where, port = shown_url(root).split("://", 1)[-1], urlsplit(root).port or PORT
+    fl = FreeLLM(run=ctx.run, http_get=ctx.http_get, services=services, url=root)
     found = fl.detect()
     if not found.listening:
-        label = f"FreeLLMAPI is not running on 127.0.0.1:{PORT}"
+        label = f"FreeLLMAPI is not running on {where}"
         if ctx.platform == "win32":  # Polytropos runs no FreeLLMAPI there
             return [CheckResult("fail", label, "On Windows FreeLLMAPI runs as its own desktop app: open it")]
         if load_state().shared.get("freellmapi", {}).get("mode") == "external":  # an install would replace it
@@ -162,23 +175,23 @@ def check_freellmapi(ctx: DoctorContext) -> list[CheckResult]:
                                                "Start it where it runs")]
         return [CheckResult("fail", label, fix="hermes polytropos install --only freellmapi")]
     if not found.is_freellmapi:
-        return [CheckResult("fail", f"port {PORT} is used by a program that is not FreeLLMAPI",
-                            f"FreeLLMAPI cannot start while it is taken. Stop that program or free port {PORT}, then "
+        return [CheckResult("fail", f"port {port} is used by a program that is not FreeLLMAPI",
+                            f"FreeLLMAPI cannot start while it is taken. Stop that program or free port {port}, then "
                             "run hermes polytropos install --only freellmapi")]
     key = api_key()  # never printed
     if not key:
         return [CheckResult("warn", "this profile has no FREELLMAPI_API_KEY",
                             fix="hermes config set FREELLMAPI_API_KEY <key>")]
-    status, _ = ctx.http_get(f"http://127.0.0.1:{PORT}/v1/models", {"Authorization": f"Bearer {key}"})
+    status, _ = ctx.http_get(f"{root}/v1/models", {"Authorization": f"Bearer {key}"})  # the router sends it there too
     if status == 401:
         return [CheckResult("warn", "FreeLLMAPI does not accept this profile's FREELLMAPI_API_KEY",
                             fix="hermes config set FREELLMAPI_API_KEY <key>")]
     if status != 200:  # 0 and -1 are http_get's codes for no answer, never an HTTP status
-        return [CheckResult("warn", f"FreeLLMAPI answers on port {PORT} but /v1/models is not healthy",
+        return [CheckResult("warn", f"FreeLLMAPI answers on {where} but /v1/models is not healthy",
                             f"it returned HTTP {status}" if status > 0 else "FreeLLMAPI did not answer")]
     mode = load_state().shared.get("freellmapi", {}).get("mode") or "mode unknown"
     tag = fl.current_tag() if mode == "managed" else ""  # an external FreeLLMAPI's tag is not known
-    return [CheckResult("ok", f"FreeLLMAPI{' ' + tag if tag else ''}, {mode}, 127.0.0.1:{PORT}")]
+    return [CheckResult("ok", f"FreeLLMAPI{' ' + tag if tag else ''}, {mode}, {where}")]
 
 
 def check_node(ctx: DoctorContext) -> list[CheckResult]:
@@ -235,6 +248,8 @@ def check_old_router_section(ctx: DoctorContext) -> list[CheckResult]:
 
 def check_programs(ctx: DoctorContext) -> list[CheckResult]:
     results, present, shared = [], [], load_state().shared
+    if skipped := rtk_skipped(ctx.platform, ctx.machine):  # [43]
+        results.append(CheckResult("info", "rtk has no release for this machine", skipped, id="rtk", part="rtk"))
     for p in programs(ctx.lock, platform=ctx.platform, machine=ctx.machine):
         found = installed_version(p, ctx.run)
         if p.name == "graphify" and found and (copy := graphify_skill(ctx.hermes_home, found)):
