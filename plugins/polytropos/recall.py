@@ -226,7 +226,7 @@ def view(home: Path, config: dict, *, store: str = "", query: str = "", status: 
             "holographic": board.plugin_version(home / "plugins" / "holographic"),
             "embeddings": seen["on"], "embedding_model": seen["model"],
             "budget": store_cfg.get("prefetch_max_tokens", 0), "meaning": seen, "builtin": memory_md,
-            "vault": vault_view(home, config), "stores": listed,
+            "vault": vault_view(home, config), "notes_folders": vault.obsidian_vaults(), "stores": listed,
             # every answer has every field: without a store, or when Holographic cannot answer, they stay empty
             "store": None, "matched": 0, "searched": 0, "hidden_why": {}, "counts": None, "made": None,
             "conflicts": [], "questions": [], "week": []}

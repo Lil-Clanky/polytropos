@@ -3704,7 +3704,7 @@ function MemView(props) {
     hasGraph ? h(MemGraphCard, { graph: graph, store: shown, stores: page.stores || [], onStore: pick, limit: limit, onLimit: setLimit,
       selected: selected && selected.store === shown ? selected : null, onSelect: select, gone: gone, onChanged: reload,
       onForgot: forgot }) : null,
-    page.vault ? h(MemNotesCard, { vault: page.vault, actions: actions, onDone: reload }) : null);
+    h(MemNotesCard, { vault: page.vault, folders: page.notes_folders, actions: actions, onDone: reload }));
 }
 
 /** A change posted to the server, one at a time: { busy: the key of the change on its way, error: {key, text}, run }.
@@ -3821,28 +3821,38 @@ function MemHidden(props) {
       onCancel: function () { if (!change.busy) setAsking(false); } }));
 }
 
-/** The notes folder: how many notes, when qmd last indexed them, Index again (memory.reindex) with its log. */
+/** The notes folder: how many notes, when qmd last indexed them, Index again (memory.reindex), and another folder from
+    the vaults Obsidian lists (memory.vault). Without a folder it offers one. */
 function MemNotesCard(props) {
   const v = props.vault, byId = {};
   ((props.actions.data && props.actions.data.actions) || []).forEach(function (a) { byId[a.id] = a; });
-  const reindex = byId["memory.reindex"], qmd = byId["install.qmd"];
+  const reindex = byId["memory.reindex"], qmd = byId["install.qmd"], use = byId["memory.vault"];
+  const folders = (props.folders || []).filter(function (f) { return !v || f.path !== v.path; });
+  const [pick, setPick] = useState("");
+  const chosen = folders.some(function (f) { return f.id === pick; }) ? pick : (folders.length ? folders[0].id : "");
+  const noQmd = v ? v.qmd === false : !!use && use.available !== true;  // memory.vault is off only without qmd
   return h(Card, { title: "Notes folder", className: "poly-mem-notes" },
-    v.exists === false ? h(Problem, { text: "The folder " + v.path + " is gone. Point the profile at it again with the command below." }) : null,
-    h(KeyValue, { items: [
+    v && v.exists === false ? h(Problem, { text: "The folder " + v.path + " is gone. Choose another below." }) : null,
+    v ? h(KeyValue, { items: [
       ["Folder", v.path],
       ["Notes", typeof v.notes === "number" ? num(v.notes) + (v.truncated ? " (only the first 20,000 are read)" : "") : "unknown"],
       ["Indexed by qmd", v.indexed ? ago(v.indexed) : "never"],
-    ] }),
-    v.stale ? h("p", { className: "poly-muted poly-small" }, "Notes changed since the last index. notes_search updates the index in the background " +
+    ] }) : h("p", { className: "poly-small" }, "No notes folder yet. Choose a folder of Markdown notes, such as an Obsidian " +
+      "vault: the agent then searches it with notes_search and reads a note with notes_read, and its notes join the graph."),
+    v && v.stale ? h("p", { className: "poly-muted poly-small" }, "Notes changed since the last index. notes_search updates the index in the background " +
       "when it next searches; Index again does it now.") : null,
-    v.qmd === false ? h("div", { className: "poly-mem-row-gap" },
+    noQmd ? h("div", { className: "poly-mem-row-gap" },
       h("p", { className: "poly-small" }, "qmd is not installed, so the notes cannot be indexed or searched."),
       qmd ? h(ActionButton, { action: qmd, variant: "outline", onDone: props.onDone }) : h(CopyCommand, { command: "hermes polytropos install --only qmd" })) : null,
-    reindex ? h(ActionButton, { action: reindex, variant: "outline", onDone: props.onDone })
-      : h(CopyCommand, { command: "qmd --index " + (v.index || "<index>") + " update", note: noEntry(props.actions) }),
-    h("p", { className: "poly-muted poly-small" }, "The agent searches the notes with notes_search and reads one with notes_read. To use another " +
-      "folder, run the command below and restart the gateway. It sets up the whole memory part again, so a recall budget changed in Settings goes back to 500 tokens."),
-    h(CopyCommand, { command: "hermes polytropos install --only memory --vault <folder>" }));
+    v ? (reindex ? h(ActionButton, { action: reindex, variant: "outline", onDone: props.onDone })
+      : h(CopyCommand, { command: "qmd --index " + (v.index || "<index>") + " update", note: noEntry(props.actions) })) : null,
+    folders.length && use ? h("div", { className: "poly-mem-row-gap" },
+      h(Select, { label: v ? "Another notes folder" : "Notes folder", value: chosen, onChange: setPick,
+        options: folders.map(function (f) { return [f.id, f.name + " (" + f.path + ")"]; }) }),
+      h(ActionButton, { action: use, args: { folder: chosen }, variant: v ? "outline" : "primary", onDone: props.onDone })) : null,
+    h("p", { className: "poly-muted poly-small" }, (folders.length ? "The list holds the vaults Obsidian knows on this machine. " : "") +
+      "For another folder, run the command below. Restart the gateway afterwards; the rest of the memory part stays as it is."),
+    h(CopyCommand, { command: "hermes polytropos vault <folder>" }));
 }
 
 POLY.views.push({ id: "memory", label: "Memory", order: 60, Component: MemView });

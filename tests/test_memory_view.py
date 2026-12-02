@@ -102,8 +102,8 @@ def other_schema(store_path, **kw):
     return {**SNAP, "schema_version": 2}
 
 
-FIELDS = {"provider", "holographic", "embeddings", "embedding_model", "budget", "meaning", "builtin", "vault", "stores",
-          "store", "total", "searched", "matched", "hidden", "hidden_why", "counts", "made", "facts", "conflicts",
+FIELDS = {"provider", "holographic", "embeddings", "embedding_model", "budget", "meaning", "builtin", "vault",
+          "notes_folders", "stores", "store", "total", "searched", "matched", "hidden", "hidden_why", "counts", "made", "facts", "conflicts",
           "questions", "week"}  # docs/dev/memory.md, "Fields of the answer": the view reads them without checks
 
 

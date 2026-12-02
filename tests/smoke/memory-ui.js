@@ -464,8 +464,8 @@ module.exports = {
       "GET /memory/graph": { store: null, stores: [], problem: null, nodes: [], edges: [], limits: {}, hub_degree: 40, hidden: 0, notes: null } };
     const setUp = { id: "install.memory", label: "Set up memory", part: "holographic", confirm: "This makes Holographic this profile's memory provider.", available: true, why: null };
     const states = [
-      ["no provider", bare, ["None. Hermes keeps only MEMORY.md and USER.md", "hermes polytropos install --only memory", "This server does not offer this action."],
-        ["Needs your answer", "Memory graph", "Set up memory"]],
+      ["no provider", bare, ["None. Hermes keeps only MEMORY.md and USER.md", "hermes polytropos install --only memory", "This server does not offer this action.",
+        "No notes folder yet.", "hermes polytropos vault <folder>"], ["Needs your answer", "Memory graph", "Set up memory", "The list holds the vaults"]],
       ["no provider, with Set up memory", Object.assign({}, bare, { "GET /actions": { actions: H.fixtures()["GET /actions"].actions.concat(ACTIONS, [setUp]) } }),
         ["None. Hermes keeps only MEMORY.md and USER.md", "Set up memory"], ["hermes polytropos install --only memory", "Memory graph"]],
       ["an empty store", { "GET /memory": Object.assign(memoryOf(NOW), { total: 0, facts: [], conflicts: [], questions: [], week: [], hidden: 0, counts: {},
@@ -501,6 +501,35 @@ module.exports = {
     H.clean(page.root, page.tree, "memory, a fact that loads");
     assert(H.findAll(page.tree, labelled("Loading the fact")).length === 1, "a fact that loads shows its skeleton");
     H.ok("memory: no provider, an empty store, a busy store, errors, loading, an older server, a fact that fails or loads");
+
+    // --- the notes folder from the page: a vault Obsidian lists, sent by its id; the folder in use is not offered again
+    const vaults = [{ id: "0123456789ab", path: "/Users/me/Obsidian/Life", name: "Life" }, { id: "ba9876543210", path: "/Users/me/Work notes", name: "Work notes" }];
+    const useFolder = { id: "memory.vault", label: "Use this notes folder", part: "qmd", confirm: "The agent then searches the Markdown notes in this folder.", available: true, why: null };
+    const folderRoutes = function (memory) {
+      return memoryRoutes(Object.assign({}, bare, { "GET /memory": Object.assign({}, bare["GET /memory"], memory),
+        "GET /actions": { actions: H.fixtures()["GET /actions"].actions.concat(ACTIONS, [useFolder]) },
+        "POST /actions/memory.vault": { job: "j-vault" },
+        "GET /jobs/j-vault": { id: "j-vault", action: "memory.vault", state: "done", started: NOW, ended: NOW,
+          lines: ["$ hermes polytropos vault '/Users/me/Work notes' --yes"], result: { folder: "/Users/me/Work notes" }, error: null } }));
+    };
+    page = await open({ components: true, routes: folderRoutes({ notes_folders: vaults }) });
+    H.clean(page.root, page.tree, "memory, a notes folder to choose");
+    says(page.tree, "a notes folder to choose", ["No notes folder yet.", "The list holds the vaults Obsidian knows on this machine.", "Life (/Users/me/Obsidian/Life)"]);
+    const picker = function () { return H.findOne(page.tree, function (n) { return n.tag === "select" && n.props["aria-label"] === "Notes folder"; }, "the notes folder picker"); };
+    assert.strictEqual(picker().props.value, "0123456789ab", "the first vault is picked at first");
+    picker().props.onChange({ target: { value: "ba9876543210" } });
+    page.tree = await page.root.settle(page.roots);
+    await press(page, H.button("Use this notes folder"), "Use this notes folder");
+    H.click(H.findOne(dialog(page.tree, "Use this notes folder?"), H.button("Use this notes folder"), "the dialog's Use this notes folder"));
+    page.tree = await page.root.settle(page.roots);
+    assert.deepStrictEqual(sent(page.env).slice(-1), [["/actions/memory.vault", { args: { folder: "ba9876543210" } }]], "the page sends the vault's id, never its path");
+    says(page.tree, "a notes folder chosen", ["Use this notes folder: done"]);
+    page = await open({ components: true, routes: folderRoutes({ notes_folders: vaults, vault: Object.assign({}, memoryOf(NOW).vault, { path: "/Users/me/Obsidian/Life" }) }) });
+    H.clean(page.root, page.tree, "memory, another notes folder");
+    says(page.tree, "another notes folder", ["/Users/me/Obsidian/Life", "Work notes (/Users/me/Work notes)"]);
+    lacks(page.tree, "another notes folder", ["Life (/Users/me/Obsidian/Life)", "No notes folder yet."]);
+    assert(H.findAll(page.tree, function (n) { return n.tag === "select" && n.props["aria-label"] === "Another notes folder"; }).length === 1, "the picker offers another folder");
+    H.ok("memory: a notes folder chosen from the vaults Obsidian lists, by its id");
 
     // --- Settings: recall along shared names (graph_expansion)
     const settings = H.fixtures()["GET /settings"];

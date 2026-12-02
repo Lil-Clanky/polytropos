@@ -46,6 +46,7 @@ The polytropos plugin adds `hermes polytropos <command>` to Hermes. Every comman
 | `uninstall [--purge-data] [--remove-embedding-model]` | Removes what Polytropos installed and restores the settings it changed |
 | `purge` | Deletes this profile's routing log, daily tally, job logs and doctor results, after you type `yes` |
 | `service start \| stop \| restart \| logs` | Starts, stops or restarts FreeLLMAPI, or prints its service's last log lines, see [the service command](#dashboard-account-and-first-boot) |
+| `vault FOLDER` | Lets the agent search a folder of Markdown notes, such as an Obsidian vault: qmd indexes it as the memory part's install does, and only `vault` and `vault_index` change, not Holographic, its recall budget or the embedding model. It needs the router 0.4.0 or later and qmd. Restart the gateway afterwards |
 
 Every command also takes `--yes`, which answers the questions that are safe to answer so, see [Without a terminal](#without-a-terminal).
 
@@ -495,7 +496,7 @@ The Polytropos tab's **Setup** view is the first-run checklist of the profile th
 | Connect FreeLLMAPI | the profile has FreeLLMAPI's key and providers answer | Connect, after signing in to FreeLLMAPI when it asks; by hand `hermes config set FREELLMAPI_API_KEY <key>` with the unified key from FreeLLMAPI's dashboard |
 | The router is the default model | `model.provider` is `polytropos-router` | Make it the default; by hand `hermes polytropos default`. Uninstall puts back the model you had |
 | A local model, optional | a route holds a model of a local upstream | Add Ollama, or use the llama.cpp server Hermes runs; by hand `hermes config edit` |
-| Memory, optional | a memory provider is set | Set up memory; by hand `hermes polytropos install --only memory`, then restart the gateway |
+| Memory, optional | a memory provider is set | Set up memory; by hand `hermes polytropos install --only memory`, then restart the gateway. Without a notes folder, the done step links to the Memory view, which offers one |
 | Token savers, optional | ponytail, rtk and graphify are in place | Their installs and ponytail's level; a code graph per project in Token savers, or `graphify update` in a project's folder |
 | Which providers may see prompts, optional | Kilo, AI Horde and OVH are off | Turn them off, or choose providers in FreeLLMAPI's dashboard |
 | Hermes Desktop, optional | Polytropos runs in Hermes Desktop, or you mark it done | In Hermes Desktop, Capabilities, Plugins, turn on Polytropos; a new half shows after Rescan, Reload desktop plugins or a restart |
@@ -760,7 +761,7 @@ The Memory view of the Polytropos tab shows what Holographic remembers and the n
 - **This week.** What Holographic stored, corrected, confirmed, ended, merged and forgot, day by day, and when the nightly review ran.
 - **Always in the prompt.** How much of its character limit `MEMORY.md` and `USER.md` each use, and their entries with Edit and Remove. An entry that looks like a secret shows masked, with its file and line, and Mask the secret replaces the secret in the file with Hermes's redaction. Every change asks first, because these files go to every model.
 - **Memory graph.** Facts, people, topics, notes, missing notes and tags in one graph. A fact links to the names in it, names that share facts link to each other, and a note links to the notes it names and to the name it is about. Contradictions, near repeats and open merge questions have lines of their own. A name in more than 40 links is a hub, which Holographic's graph recall never goes through. Filter by kind, ended facts, weak trust, this week and store; typing lights what matches, and Search all facts asks the store. Merged copies, off at first, are the facts Holographic merged into others: they show faded, with a line to the fact they became part of. Picking another store or loading more keeps your filters and your search. The List tab shows the same items as rows, for the keyboard and screen readers. Select an item for its details: a fact's whole text, trust, recalls, dates and history with Correct, Confirm it holds, Forget and its contradictions; a name's facts, the names it shares facts with and its notes, and when the graph did not load its facts, Load more and a search for its name; a note's links and its text.
-- **Notes folder.** How many notes there are, when qmd last indexed them, and Index the notes again, with qmd's own output, and its exit code when it fails. To use another folder, the card shows the command: it sets up the memory part again, so a recall budget you changed in Settings goes back to 500 tokens.
+- **Notes folder.** How many notes there are, when qmd last indexed them, and Index the notes again, with qmd's own output, and its exit code when it fails. Without a folder, or for another one, it lists the vaults Obsidian knows on this machine (from Obsidian's own `obsidian.json`), and Use this notes folder runs `hermes polytropos vault` for the one you pick (the `memory.vault` action, which takes the vault's id from `notes_folders` in `GET /memory`, never a path). Any other folder takes the command the card shows, `hermes polytropos vault <folder>`. Only the folder changes; restart the gateway afterwards.
 
 The Memory section of the settings adds **Recall along shared names**, Holographic's `graph_expansion`. It counts once Hermes, and a running gateway, start again.
 
@@ -927,7 +928,7 @@ The pack seeds `default_route: complex` when that key is absent. Hermes refuses 
 |---|---|---|
 | `plugins.entries.polytropos.settings.guard_hook` | `true` | Pause turns of sessions that use a local model directly while the memory guard refuses. See [Guard hook](#guard-hook). |
 | `plugins.entries.polytropos.settings.awake` | `true` | Keep the machine awake while a turn runs. See [Sleep hold](#sleep-hold). |
-| `plugins.entries.polytropos.settings.vault` | none | The notes folder of the memory part. Set by install. |
+| `plugins.entries.polytropos.settings.vault` | none | The notes folder of the memory part. Set by install or `vault`. |
 | `plugins.entries.polytropos.settings.vault_index` | none | This profile's qmd index of that folder. With it, the plugin adds the tools `notes_search` (qmd's keyword search, up to 20 notes with a short excerpt) and `notes_read` (one note, at most 12,000 characters). Without it, the tools do not exist. |
 
 For example, `hermes config set plugins.entries.polytropos.settings.awake false` turns the sleep hold off.

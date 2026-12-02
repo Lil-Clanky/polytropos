@@ -73,6 +73,17 @@ def test_a_profile_set_up_has_every_step_done_but_desktop(home):
     assert by["desktop"]["skip_label"] == "I don't use Desktop"
 
 
+def test_memory_without_a_notes_folder_links_to_the_memory_view(home):
+    _, by = steps(home, status())
+    assert by["memory"]["state"] == "ok"
+    assert by["memory"]["link"] == {"view": "memory", "label": "Choose your notes folder in Memory"}
+    assert by["memory"]["detail"].endswith("The agent has no notes folder to search yet.")
+    current = status()
+    current["memory"]["vault"] = True
+    _, by = steps(home, current)
+    assert by["memory"]["link"] is None and by["memory"]["detail"] == "Holographic keeps facts in this profile."
+
+
 def test_a_fresh_profile_offers_the_action_of_each_step(home, monkeypatch):
     monkeypatch.setattr(onboarding.board, "router_config", lambda home: CLOUD)
     fix = {"action": "freellmapi.start", "label": "Start FreeLLMAPI"}

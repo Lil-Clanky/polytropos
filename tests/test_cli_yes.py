@@ -14,7 +14,7 @@ from test_cli import (LOCK, FakeInstallFreeLLM, FakeRun, cloned, default_integra
 
 COMMANDS = [["doctor"], ["setup"], ["default"], ["install"], ["adopt", "--from", "x"], ["update"],
             ["rollback", "freellmapi"], ["canary", "run"], ["status"], ["uninstall"], ["purge"],
-            ["service", "logs"]]
+            ["service", "logs"], ["vault", "x"]]
 
 
 def test_every_command_takes_yes():

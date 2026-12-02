@@ -132,6 +132,33 @@ def test_a_vault_is_indexed_in_this_profiles_own_qmd_index(tmp_home, monkeypatch
     assert vault.index_name(tmp_home / "other") != index  # another profile gets another index
 
 
+def test_vault_sets_only_the_notes_folder(tmp_home, monkeypatch, capsys):
+    home = home_with(tmp_home, memory={"provider": "holographic"})
+    notes = tmp_home / "notes"
+    notes.mkdir()
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/bin/qmd" if name == "qmd" else None)
+    run = FakeRun()
+    assert cli.handle(parse("vault", str(notes), "--yes"), cli.Effects(run=run, ask=lambda q: "n")) == 0
+    index = vault.index_name(home)
+    assert [c for c in run.commands() if c[0] == "qmd"] == [
+        ["qmd", "--index", index, "collection", "show", "obsidian"],
+        ["qmd", "--index", index, "collection", "add", str(notes.resolve()), "--name", "obsidian", "--mask", "**/*.md"],
+        ["qmd", "--index", index, "update"]]
+    # not Holographic, its recall budget or the embedding model: only the folder and its index
+    assert sets(run) == {"plugins.entries.polytropos.settings.vault": str(notes.resolve()),
+                         "plugins.entries.polytropos.settings.vault_index": index}
+    assert not any(c[:3] == ["hermes", "plugins", "install"] for c in run.commands())
+    assert any(i["ran"][:1] == ["qmd"] for i in load_state().profiles[str(home)]["integrations"])
+    assert "hermes gateway restart" in capsys.readouterr().out
+
+
+def test_vault_needs_the_router_that_strips_memories(tmp_home, capsys):
+    home_with(tmp_home, router_version="0.3.2")
+    run = FakeRun()
+    assert cli.handle(parse("vault", str(tmp_home)), cli.Effects(run=run, ask=lambda q: "n")) == 1
+    assert "needs the Polytropos router 0.4.0" in capsys.readouterr().out and run.commands() == []
+
+
 def test_install_asks_for_the_notes_folder_when_none_is_named(tmp_home, monkeypatch):
     home = home_with(tmp_home, memory={"provider": "holographic"})
     (home / "plugins" / "holographic").mkdir(parents=True)
