@@ -1,12 +1,15 @@
 """setup keeps the routes and classifier a user chose, and `default` makes the router the default model on its own."""
 
+import json
+
 import pytest
 import yaml
 
-from polytropos import actions, cli, parts
+from polytropos import actions, cli, localmodels, parts
 from polytropos.freellm import PORT
 from polytropos.state import State, config_changes, load_state, save_state, set_mode, use_shared
 from test_cli import R, UPSTREAM, FakeRun, no_questions, parse
+from test_guard import Fake as FakeOllama
 
 ROUTES = {"complex": ["ollama/qwen3:4b", "freellmapi/auto"], "simple": ["ollama/qwen3:4b"]}
 OLLAMA = {"base_url": "http://127.0.0.1:11434/v1", "local": True, "runtime": "ollama", "context_window": 8192}
@@ -166,3 +169,54 @@ def test_status_points_to_the_tab_but_not_with_yes(tmp_home, monkeypatch, capsys
     assert capsys.readouterr().out.rstrip().endswith(cli.DASHBOARD_NEXT)  # [133]
     assert cli.handle(parse("status"), cli.Effects(run=FakeRun(), yes=True)) == 0
     assert cli.DASHBOARD_NEXT not in capsys.readouterr().out  # the tab runs commands with --yes
+
+
+def local_ollama(monkeypatch):
+    """An Ollama that answers at the default address, with llama3.2:3b downloaded."""
+    fake = FakeOllama({("GET", "/api/version"): (200, {"version": "0.12.0"}),
+                       ("GET", "/api/tags"): (200, {"models": [{"name": "llama3.2:3b", "size": 2_000_000_000}]}),
+                       ("GET", "/api/ps"): (200, {"models": []}),
+                       ("POST", "/api/show"): (200, {"capabilities": ["completion", "tools"]})})
+    monkeypatch.setattr(cli, "OLLAMA_HERE", fake.url)
+    monkeypatch.setattr(cli, "_ollama_here", lambda: "0.12.0")
+    monkeypatch.setattr(localmodels, "ram", lambda: {"total": None, "available": None})
+    monkeypatch.setenv("FREELLMAPI_API_KEY", "sk-test-key")
+    return fake
+
+
+def setup_sets(answer=None, *flags):
+    asked, run = [], FakeRun()
+    ask = lambda q: asked.append(q) or (answer if q.startswith("Ollama") else "n")  # noqa: E731
+    assert cli.handle(parse("setup", *flags), cli.Effects(run=run, ask=no_questions if flags else ask)) == 0
+    return [c[3] for c in run.commands() if c[:3] == ["hermes", "config", "set"]], run, asked
+
+
+@pytest.mark.parametrize("answer", ["y", "n"])
+def test_setup_offers_the_ollama_that_runs_here_to_the_router(tmp_home, monkeypatch, capsys, answer):  # [124]
+    home_with(tmp_home)
+    with local_ollama(monkeypatch) as ollama:
+        keys, run, asked = setup_sets(answer)
+    assert "Ollama 0.12.0 runs on this machine. Add it to the router, with its best downloaded model first on the " \
+           "simple route? [y/N] " in asked
+    out = capsys.readouterr().out
+    if answer == "n":
+        assert R + "upstreams.ollama" not in keys and "Use local Ollama models" in out
+        return
+    values = {c[3]: c[4] for c in run.commands() if c[:3] == ["hermes", "config", "set"]}
+    assert json.loads(values[R + "upstreams.ollama"]) == {"base_url": f"{ollama.url}/v1", "local": True,
+                                                         "runtime": "ollama", "context_window": 32768}
+    assert keys.index(R + "upstreams.ollama") < len(keys) - 1 and keys[-1] == R + "routes.simple"  # upstream first
+    assert json.loads(values[R + "routes.simple"])[0] == "ollama/llama3.2:3b"
+    assert "with ollama/llama3.2:3b first on the simple route" in out
+
+
+def test_setup_with_yes_leaves_the_ollama_here_out_and_asks_nothing_when_the_router_has_one(tmp_home, monkeypatch,
+                                                                                           capsys):
+    home_with(tmp_home)
+    with local_ollama(monkeypatch):
+        keys, _, _ = setup_sets(None, "--yes")
+        assert R + "upstreams.ollama" not in keys and "--yes does not answer this" in capsys.readouterr().out
+        (tmp_home / ".hermes" / "config.yaml").write_text(yaml.safe_dump({"plugins": {"entries": {"polytropos-router": {
+            "upstreams": {"freellmapi": UPSTREAM, "ollama": OLLAMA}, "routes": ROUTES}}}}))
+        keys, _, asked = setup_sets("y")
+    assert not [q for q in asked if q.startswith("Ollama")] and R + "upstreams.ollama" not in keys

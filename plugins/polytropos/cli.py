@@ -281,6 +281,8 @@ def _setup(args, fx: Effects) -> int:
     print("The router settings are written.")
     if not any(key.startswith(ROUTER_KEY + "routes.") for key, _ in changes):
         print("The router's routes were set already, so setup left them and the classifier as they are.")
+    if not _offer_local_ollama(home, state, fx):
+        return 1
     if _get(_read_config(home), "model.provider") != "polytropos-router":
         print("To make the Polytropos router the default model, run: hermes polytropos default")
     _point_to_tab(fx)
@@ -565,6 +567,8 @@ def _install(args, fx: Effects) -> int:
             _ollama_next(p, fx)
         elif chosen and not _install_program(p, state, profile, fx):
             failed += 1
+        elif chosen and p.name == "ollama":
+            _ollama_next(p, fx)  # [37] macOS: how to keep it running and give it to the router
     # memory only when named or answered: never with --all-optional, it changes how the agent remembers, and it pulls
     # an embedding model
     if ("memory" in only if only else _yes(fx, "Set up memory (Holographic, local embeddings, a notes folder)?",
@@ -606,14 +610,20 @@ def _start_release(fl: FreeLLM, tag: str) -> bool:
 
 
 def _ollama_next(p: programs.Program, fx: Effects) -> None:
-    """Ollama on Linux and Windows: its install script has no checksum to pin and asks for sudo, so the user runs it.
-    That is no failure of install [135]. Once Ollama is there, the next step is a local model in the routes."""
+    """Ollama's next step. On Linux and Windows its install script has no checksum to pin and asks for sudo, so the
+    user runs it, and that is no failure of install [135]. On macOS, where Polytropos installs it, how to keep it
+    running [37]. Once Ollama is there, the next step is a local model in the routes."""
     found = programs.installed_version(p, fx.run)
     if found is None:
-        print("Polytropos installs Ollama on macOS only. Install it "
-              + (f"in PowerShell with: {programs.WINDOWS_OLLAMA}" if sys.platform == "win32"
-                 else f"with: {programs.LINUX_OLLAMA}"))
+        if not p.asset_url:  # macOS, where Polytropos installs it: the install said what went wrong
+            print("Polytropos installs Ollama on macOS only. Install it "
+                  + (f"in PowerShell with: {programs.WINDOWS_OLLAMA}" if sys.platform == "win32"
+                     else f"with: {programs.LINUX_OLLAMA}"))
         return
+    if p.asset_url and _ollama_here() is None:  # macOS
+        print("Ollama does not answer yet. Open the Ollama app, or for the Ollama that Polytropos installed click "
+              "Start Ollama and keep it running under Models in the Polytropos tab, which also starts it at every "
+              "login.")
     # p2-local-models [124]: the Models view adds Ollama and downloads a model in a click
     print(f"Ollama {found} is installed. To give the router a local model, open Models in the Polytropos tab and "
           "click Use local Ollama models; it offers a small model to download when Ollama has none. By hand: pull "
@@ -646,6 +656,50 @@ def _ollama_has(root: str, model: str) -> bool:
     return model in names or (model.endswith(":latest") and model.removesuffix(":latest") in names)
 
 
+OLLAMA_HERE = "http://127.0.0.1:11434"  # Ollama's own default address
+
+
+def _ollama_here() -> str | None:
+    """The version of the Ollama that answers at its default address on this machine, else None."""
+    reply = _ollama(OLLAMA_HERE, "/api/version", timeout=2.0)
+    return str(reply.get("version") or "?") if isinstance(reply, dict) else None
+
+
+def _offer_local_ollama(home: Path, state: State, fx: Effects) -> bool:
+    """[124]: give the router the Ollama that runs here, as Use local Ollama models in the tab does. False only when a
+    write failed. lm.save_router would take the state lock that the CLI holds already, so _write_config writes."""
+    from . import localmodels as lm  # here only, like desktop_view
+    cfg = board.router_config(home)
+    if board._ollama_upstreams(cfg) or (version := _ollama_here()) is None:
+        return True
+    if not _yes(fx, f"Ollama {version} runs on this machine. Add it to the router, with its best downloaded model "
+                    "first on the simple route?",
+                needs="the button Use local Ollama models under Models in the Polytropos tab"):
+        if not fx.yes:
+            print("To add it later, open Models in the Polytropos tab and click Use local Ollama models.")
+        return True
+    _, rows = lm.ollama("ollama", OLLAMA_HERE, lm.WINDOW, get=board.http_get, post=board.http_post,
+                        total=lm.ram()["total"], places={}, matrix=lm.cached_matrix(),
+                        results=canary.load_local_results())
+    pick = lm.best(rows)
+    entry = {"base_url": f"{OLLAMA_HERE}/v1", "local": True, "runtime": "ollama", "context_window": lm.WINDOW}
+    try:
+        section = lm.plan(_get(_read_config(home), ROUTER_KEY.rstrip(".")), name="ollama", entry=entry,
+                          slot=pick["slot"] if pick else None, freellmapi=board.freellmapi_url(cfg))
+        lm.check(section)
+    except lm.Refused as refused:
+        print(f"Ollama was not added to the router: {refused}")
+        return True
+    changes = [(ROUTER_KEY + "upstreams.ollama", section["upstreams"]["ollama"])]  # the upstream before its route
+    if pick:
+        changes.append((ROUTER_KEY + "routes.simple", section["routes"]["simple"]))
+    if not _write_config(home, state, changes, fx):
+        return False
+    print(f"The router uses Ollama at {OLLAMA_HERE}" + (f", with {pick['slot']} first on the simple route." if pick else
+          f". It has no chat model yet: run ollama pull {lm.SMALL}, then add it to a route under Models in the tab."))
+    return True
+
+
 def _install_memory(args, home: Path, state: State, fx: Effects, lock: dict) -> bool:
     """The memory part: Holographic as the profile's memory provider, its embeddings from the local Ollama, and with
     --vault a folder of notes that the agent can search. Never part of --all-optional: it changes how the agent
@@ -674,10 +728,11 @@ def _install_memory(args, home: Path, state: State, fx: Effects, lock: dict) -> 
     cfg = board.router_config(home)
     ollama = next((up for up in (cfg.upstreams.values() if cfg else []) if up.local and up.runtime == "ollama"), None)
     model = (lock.get("memory") or {}).get("embedding_model")
-    if ollama is None or not model:
-        print("The router has no local Ollama, so Holographic finds facts by their words only.")
+    root = guard.ollama_root(ollama.base_url) if ollama else (OLLAMA_HERE if _ollama_here() else None)
+    if root is None or not model:
+        print("No Ollama answers on this machine, so Holographic finds facts by their words only. Start Ollama, or "
+              "add it under Models in the Polytropos tab, then run hermes polytropos install --only memory again.")
     else:
-        root = guard.ollama_root(ollama.base_url)
         had = _ollama_has(root, model)
         if not had:
             print(f"Pulling the embedding model {model} into Ollama at {root} (about 274 MB)…")

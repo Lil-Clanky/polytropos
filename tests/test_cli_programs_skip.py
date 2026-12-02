@@ -47,3 +47,15 @@ def test_saying_yes_to_ollama_on_linux_and_windows_is_no_failure(tmp_home, monke
     out = capsys.readouterr().out
     assert "Ollama 0.40.16 is installed. To give the router a local model" in out and "docs/reference.md#router" in out
     assert run.commands() == [] and "ollama" not in load_state().shared  # nothing to remove at uninstall
+
+
+def test_ollama_on_macos_says_how_to_keep_it_running_and_give_it_to_the_router(tmp_home, monkeypatch, capsys):  # [37]
+    monkeypatch.setattr(cli, "_programs", lambda lock: programs.programs(lock, platform="darwin", machine="arm64"))
+    run = FakeRun(versions={"ollama": "0.40.16"})  # installed already: no download
+    assert cli.handle(parse("install", "--only", "ollama"), cli.Effects(run=run, ask=no_questions)) == 0
+    out = capsys.readouterr().out
+    assert "Ollama does not answer yet." in out and "Start Ollama and keep it running" in out
+    assert "Use local Ollama models" in out and "installs Ollama on macOS only" not in out
+    monkeypatch.setattr(cli, "_ollama_here", lambda: "0.40.16")
+    assert cli.handle(parse("install", "--only", "ollama"), cli.Effects(run=run, ask=no_questions)) == 0
+    assert "does not answer yet" not in capsys.readouterr().out

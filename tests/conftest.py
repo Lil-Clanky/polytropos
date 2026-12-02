@@ -36,4 +36,5 @@ def tmp_home(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / ".local" / "share"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / ".local" / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / ".cache"))
+    monkeypatch.setattr("polytropos.cli._ollama_here", lambda: None)  # no test asks a real Ollama on 11434
     return tmp_path

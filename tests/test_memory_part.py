@@ -99,6 +99,17 @@ def test_memory_without_a_local_ollama_uses_words_only(tmp_home):
     assert "plugins.hermes-memory-store.embeddings" not in sets(run)
 
 
+def test_memory_takes_its_embeddings_from_the_ollama_that_answers_here(tmp_home, monkeypatch):  # [124]
+    with FakeOllama({("GET", "/api/tags"): (200, {"models": [{"name": MODEL}]})}) as ollama:
+        home = home_with(tmp_home)  # the router has no Ollama
+        monkeypatch.setattr(cli, "OLLAMA_HERE", ollama.url)
+        monkeypatch.setattr(cli, "_ollama_here", lambda: "0.12.0")
+        run = FakeRun(on={("hermes", "plugins", "install"): holographic_installed(home)})
+        assert cli.handle(parse("install", "--only", "memory"), cli.Effects(run=run, ask=lambda q: "n")) == 0
+    assert sets(run)["plugins.hermes-memory-store.embedding_url"] == f"{ollama.url}/v1"
+    assert sets(run)[cli.EMBEDDINGS_ON] == "true" and load_state().shared["embedding-model"]["ollama"] == ollama.url
+
+
 def test_memory_is_never_part_of_all_optional_and_asks_otherwise(tmp_home, monkeypatch):
     home_with(tmp_home)
     asked = []
