@@ -157,6 +157,12 @@ def is_local(cfg: Any, slot: str | None) -> bool:
     return bool(up and up.local and not _CLOUD_TAG.search(model))
 
 
+def was_local(cfg: Any, record: dict) -> bool:
+    """What the router wrote when the line has it; older lines are judged against today's config."""
+    local = record.get("local")
+    return local if isinstance(local, bool) else is_local(cfg, record.get("slot"))
+
+
 def traces(profile: str, state: Path | None = None) -> list[dict]:
     """The trace lines of this profile, oldest first. Lines from before 0.4.0 name no profile; they count, marked."""
     path = (state or paths.state_dir()) / TRACES
@@ -168,11 +174,17 @@ def _midnight(now: float, days_back: int = 0) -> float:
     return _dt.datetime.combine(day, _dt.time()).timestamp()
 
 
+def _answered_by(record: dict) -> str:
+    """The model that answered: FreeLLMAPI's model behind auto when it named one (not its cache), else the slot."""
+    via = record.get("served_by")
+    return via if isinstance(via, str) and "/" in via else record["slot"]
+
+
 def summary(records: list[dict], cfg: Any, now: float, days: int = 7) -> dict:
     """Today's numbers, the reasons a local model was passed over, and a count per day for the last ``days`` days."""
     start = _midnight(now)
     today = [r for r in records if _num(r.get("time")) >= start]
-    local = sum(1 for r in today if is_local(cfg, r.get("slot")))
+    local = sum(1 for r in today if was_local(cfg, r))
     failed = sum(1 for r in today if r.get("error"))
     skips = Counter(_str(s.get("why")) for r in today for s in _list(r.get("skipped")) if isinstance(s, dict))
     classifier = [r["classifier_ms"] for r in today if isinstance(r.get("classifier_ms"), int)]
@@ -185,12 +197,13 @@ def summary(records: list[dict], cfg: Any, now: float, days: int = 7) -> dict:
         lo, hi = _midnight(now, back), _midnight(now, back - 1)
         day = [r for r in records if lo <= _num(r.get("time")) < hi]
         series.append({"day": _dt.date.fromtimestamp(lo).isoformat(),
-                       "local": sum(1 for r in day if is_local(cfg, r.get("slot"))),
-                       "cloud": sum(1 for r in day if r.get("slot") and not is_local(cfg, r.get("slot"))),
+                       "local": sum(1 for r in day if was_local(cfg, r)),
+                       "cloud": sum(1 for r in day if r.get("slot") and not was_local(cfg, r)),
                        "failed": sum(1 for r in day if r.get("error"))})
     turns = {(_str(r.get("session")), _str(r.get("turn"))) for r in today if _str(r.get("turn"))}
     return {
-        "requests": len(today), "turns": len(turns), "local": local, "cloud": len(today) - local - failed,
+        "requests": len(today), "turns": len(turns), "local": local,
+        "cloud": sum(1 for r in today if r.get("slot") and not was_local(cfg, r)),
         "failed": failed, "fallbacks": sum(1 for r in today if r.get("fell_back_from")),
         "retried": sum(1 for r in today if r.get("retried")),
         "skipped": dict(skips.most_common()),
@@ -198,7 +211,7 @@ def summary(records: list[dict], cfg: Any, now: float, days: int = 7) -> dict:
         "classifier_ms": round(sum(classifier) / len(classifier)) if classifier else None,
         "tokens": {"in": tokens.get("in", 0), "out": tokens.get("out", 0)},
         "served_by": [{"name": n, "count": c} for n, c in Counter(
-            r["served_by"] for r in today if _str(r.get("served_by"))).most_common(5)],
+            _answered_by(r) for r in today if _str(r.get("slot"))).most_common(5)],
         "series": series,
     }
 
@@ -209,7 +222,7 @@ def log(records: list[dict], cfg: Any, kind: str = "all", skip: int = 0, limit: 
     two lines can have the same time, and a clock can step back."""
     rows, more = [], False
     for record in reversed(records):
-        local = is_local(cfg, record.get("slot"))
+        local = was_local(cfg, record)
         keep = {"all": True, "local": local, "cloud": bool(record.get("slot")) and not local,
                 "fallbacks": bool(record.get("fell_back_from") or record.get("failed")),
                 "errors": bool(record.get("error"))}.get(kind, True)

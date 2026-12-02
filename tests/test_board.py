@@ -61,12 +61,30 @@ def test_summary_counts_today_and_the_week():
                line(today, turn="t1", session="s", served_by="groq/x", usage={"in": 50, "out": 5}, classifier_ms=400,
                     skipped=[{"slot": "ollama/llama3.2:3b", "why": "window", "need": 9000, "window": 8192}],
                     memory="stripped", fell_back_from=["ollama/llama3.2:3b"]),
-               line(today, slot=None, error="UpstreamDown", turn="t2", session="s")]
+               line(today, slot=None, error="UpstreamDown", turn="t2", session="s"),
+               line(today, slot=None, ended="stopped")]  # stopped before a model took it: neither local nor cloud
     s = board.summary(records, cfg, NOW, days=2)
-    assert (s["requests"], s["turns"], s["local"], s["cloud"], s["failed"], s["fallbacks"]) == (3, 2, 1, 1, 1, 1)
+    assert (s["requests"], s["turns"], s["local"], s["cloud"], s["failed"], s["fallbacks"]) == (4, 2, 1, 1, 1, 1)
     assert s["skipped"] == {"window": 1} and s["memory"] == {"stripped": 1} and s["classifier_ms"] == 500
-    assert s["tokens"] == {"in": 150, "out": 25} and s["served_by"] == [{"name": "groq/x", "count": 1}]
+    assert s["tokens"] == {"in": 150, "out": 25}
+    assert s["served_by"] == [{"name": "ollama/llama3.2:3b", "count": 1}, {"name": "groq/x", "count": 1}]
     assert [(d["local"], d["cloud"], d["failed"]) for d in s["series"]] == [(1, 0, 0), (1, 1, 1)]
+
+
+def test_answered_by_names_the_slot_when_freellmapi_names_no_model():
+    s = board.summary([line(NOW - 60, served_by="cache"), line(NOW - 30, served_by=[1])], router_cfg(), NOW, days=1)
+    assert s["served_by"] == [{"name": "freellmapi/auto", "count": 2}]
+
+
+def test_where_a_line_ran_is_what_the_router_wrote_not_todays_config():
+    from polytropos_router.config import parse_config
+    cfg = parse_config({"upstreams": {"freellmapi": {"base_url": "http://127.0.0.1:3001/v1"}},  # ollama is gone
+                        "routes": {"simple": ["freellmapi/auto"], "complex": ["freellmapi/auto"]}})
+    records = [line(NOW - 60, slot="ollama/qwen3:8b", local=True), line(NOW - 30)]
+    s = board.summary(records, cfg, NOW, days=1)
+    assert (s["local"], s["cloud"]) == (1, 1) and [(d["local"], d["cloud"]) for d in s["series"]] == [(1, 1)]
+    assert [r["time"] for r in board.log(records, cfg, "local")["rows"]] == [NOW - 60]
+    assert [r["local"] for r in board.log(records, cfg)["rows"]] == [False, True]
 
 
 def test_the_log_filters_newest_first_and_pages():

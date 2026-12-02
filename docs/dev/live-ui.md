@@ -174,8 +174,8 @@ Desktop receives it, with `LiveModelOfTurn`.
   a turn that counts; a line with Try again when `/live` fails.
 - **`sessions:top`.** Today's turns from `/summary?days=7` (its requests when today's lines name no turn), the share a
   model on this machine answered, the failures and a link to the tab, because Hermes's own Sessions page names only
-  the model `auto`. No list of models: `/summary`'s `served_by` holds only what FreeLLMAPI named, so it would leave out
-  every local model. Nothing while it loads or without `/summary`; a line with Try again when it fails.
+  the model `auto`. No list of models: the strip stays one line; the Overview and the Models page list them. Nothing
+  while it loads or without `/summary`; a line with Try again when it fails.
 
 ## Tests
 
