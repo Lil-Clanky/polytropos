@@ -5,6 +5,7 @@ network: every runtime is a fake."""
 import io
 import json
 import struct
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -444,6 +445,19 @@ def test_configured_limits_follow_the_profiles_settings(tmp_home):
     os.utime(home / "config.yaml", ns=(1, 10**18))
     assert guard.configured_limits(home) == guard.Limits()
     assert guard.configured_limits(tmp_home / "nowhere") == guard.Limits()
+
+
+def test_configured_limits_read_through_hermes_yaml_without_pyyaml(tmp_home, monkeypatch):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    own = {"plugins": {"entries": {"polytropos": {"settings": {"guard_load_warning_pct": 70,
+                                                               "guard_load_critical_pct": 80}}}}}
+    (home / "config.yaml").write_text(yaml.safe_dump(own))
+    monkeypatch.setitem(sys.modules, "hermes_yaml", SimpleNamespace(safe_load=yaml.safe_load))
+    monkeypatch.setitem(sys.modules, "yaml", None)  # Hermes reads YAML through ruamel and ships no PyYAML
+    monkeypatch.setattr(guard, "_limits_read", {})
+    limits = guard.configured_limits(home)
+    assert (limits.load_warning_pct, limits.load_critical_pct) == (70, 80)
 
 
 def test_settings_show_and_check_the_guard_limits():
