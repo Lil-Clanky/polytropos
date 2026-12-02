@@ -14,8 +14,13 @@ function MemView(props) {
   const mem = usePoll("/memory?store=" + encodeURIComponent(store), MemPollMs);
   const graph = usePoll("/memory/graph?store=" + encodeURIComponent(store) + "&limit=" + limit, MemPollMs);
   const actions = usePoll("/actions", MemPollMs);
-  const d = mem.data;
-  const shown = (d && d.store) || (graph.data && graph.data.store) || store;
+  const last = useRef(null);  // the last answer of any store: while another loads, the page keeps its frame
+  if (mem.data) last.current = mem.data;
+  // The answer for the store picked. Right after a pick the poll still holds the old store's answer: that one waits.
+  // A store gone from the list is answered with the first store, as the server does.
+  const d = mem.data && (!store || mem.data.store === store || (mem.data.stores || []).indexOf(store) < 0) ? mem.data : null;
+  const page = d || last.current;
+  const shown = (d && d.store) || store || (graph.data && graph.data.store) || "";
   function reload() { mem.reload(); graph.reload(); if (props.reload) props.reload(); }
   function pick(name) { setStore(name); setSelected(null); }
   function select(id, focus) { setSelected(id == null ? null : { store: shown, id: String(id), focus: !!focus }); }
@@ -24,25 +29,32 @@ function MemView(props) {
     setSelected(null);
     reload();
   }
-  if (!d) {
+  if (!page) {
     if (mem.error) return h(ErrorState, { title: "Could not read the memory", error: mem.error, onRetry: mem.reload });
     return h("div", { className: "poly-grid poly-grid-2" },
       h(Card, { title: "Memory" }, h(Skeleton, { lines: 4, label: "Loading the memory" })),
       h(Card, { title: "Always in the prompt" }, h(Skeleton, { lines: 3, label: "Loading MEMORY.md and USER.md" })));
   }
-  const holo = d.provider === "holographic";
+  const holo = page.provider === "holographic";
   const hasGraph = holo || !!(graph.data && graph.data.nodes && graph.data.nodes.length);
-  const cards = [h(MemStatusCard, { key: "status", data: d, status: props.status, store: shown, onChanged: reload })];
-  if (holo) cards.push(h(MemQuestionsCard, { key: "asks", data: d, store: shown, onShow: select, onChanged: reload }));
-  if (holo) cards.push(h(MemWeekCard, { key: "week", data: d, onShow: select }));
-  cards.push(h(MemBuiltinCard, { key: "builtin", data: d, onChanged: reload }));
+  const cards = [];
+  if (!d) {  // another store loads: the graph card below stays, with its filters and the keyboard's place
+    cards.push(h(Card, { key: "status", title: "Memory" }, mem.error
+      ? h(ErrorState, { title: "Could not read the memory of " + shown, error: mem.error, onRetry: mem.reload })
+      : h(Skeleton, { lines: 4, label: "Loading the memory of " + shown })));
+  } else {
+    cards.push(h(MemStatusCard, { key: "status", data: d, status: props.status, store: shown, onChanged: reload }));
+    if (holo) cards.push(h(MemQuestionsCard, { key: "asks", data: d, store: shown, onShow: select, onChanged: reload }));
+    if (holo) cards.push(h(MemWeekCard, { key: "week", data: d, onShow: select }));
+    cards.push(h(MemBuiltinCard, { key: "builtin", data: d, onChanged: reload }));
+  }
   return h("div", { className: "poly-stack poly-mem" },
-    mem.error ? h(Problem, { text: "Could not refresh the memory: " + mem.error }) : null,
+    d && mem.error ? h(Problem, { text: "Could not refresh the memory: " + mem.error }) : null,
     h("div", { className: "poly-grid poly-grid-2" }, cards),
-    hasGraph ? h(MemGraphCard, { graph: graph, store: shown, stores: d.stores || [], onStore: pick, limit: limit, onLimit: setLimit,
+    hasGraph ? h(MemGraphCard, { graph: graph, store: shown, stores: page.stores || [], onStore: pick, limit: limit, onLimit: setLimit,
       selected: selected && selected.store === shown ? selected : null, onSelect: select, gone: gone, onChanged: reload,
       onForgot: forgot }) : null,
-    d.vault ? h(MemNotesCard, { vault: d.vault, reindex: d.reindex, actions: actions, onDone: reload }) : null);
+    page.vault ? h(MemNotesCard, { vault: page.vault, actions: actions, onDone: reload }) : null);
 }
 
 /** A change posted to the server, one at a time: { busy: the key of the change on its way, error: {key, text}, run }.
@@ -161,7 +173,6 @@ function MemNotesCard(props) {
   const v = props.vault, byId = {};
   ((props.actions.data && props.actions.data.actions) || []).forEach(function (a) { byId[a.id] = a; });
   const reindex = byId["memory.reindex"], qmd = byId["install.qmd"];
-  const failed = props.reindex && props.reindex.exit_code;
   return h(Card, { title: "Notes folder", className: "poly-mem-notes" },
     v.exists === false ? h(Problem, { text: "The folder " + v.path + " is gone. Point the profile at it again with the command below." }) : null,
     h(KeyValue, { items: [
@@ -176,8 +187,8 @@ function MemNotesCard(props) {
       qmd ? h(ActionButton, { action: qmd, variant: "outline", onDone: props.onDone }) : h(CopyCommand, { command: "hermes polytropos install --only qmd" })) : null,
     reindex ? h(ActionButton, { action: reindex, variant: "outline", onDone: props.onDone })
       : h(CopyCommand, { command: "qmd --index " + (v.index || "<index>") + " update", note: noEntry(props.actions) }),
-    failed ? h(Problem, { text: "The last index started from this page ended with exit code " + failed + "." }) : null,
-    h("p", { className: "poly-muted poly-small" }, "The agent searches the notes with notes_search and reads one with notes_read. To use another folder:"),
+    h("p", { className: "poly-muted poly-small" }, "The agent searches the notes with notes_search and reads one with notes_read. To use another " +
+      "folder, run the command below and restart the gateway. It sets up the whole memory part again, so a recall budget changed in Settings goes back to 500 tokens."),
     h(CopyCommand, { command: "hermes polytropos install --only memory --vault <folder>" }));
 }
 
@@ -189,6 +200,7 @@ POLY.help.push(
   { view: "memory", term: "Forget", text: "Holographic deletes the fact for good, with its history, and it stops coming back in recall. Copies in earlier chats stay where they are." },
   { view: "memory", term: "Contradiction", text: "Two current facts that cannot both hold. Recall puts one of them first. Say which no longer holds, and Holographic ends it." },
   { view: "memory", term: "Merge question", text: "Holographic thinks two facts say the same. Merging keeps the first; the second's history stays under its own number, and recall brings only the first." },
+  { view: "memory", term: "Merged copy", text: "A fact merged into another. Recall brings only the fact it became part of. The graph shows copies, faded with a line to that fact, when the filter Merged copies is on." },
   { view: "memory", term: "Hub", text: "A name in more than 40 links, such as your own. Holographic's graph recall never goes through a hub, so one name does not pull in every fact." },
   { view: "memory", term: "Missing note", text: "A [[link]] in a note that no note answers, as Obsidian shows it." },
   { view: "memory", term: "Note about a name", text: "A note whose title or alias is a name Holographic knows: the bridge between your notes and your facts." },

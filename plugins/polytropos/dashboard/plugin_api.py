@@ -623,4 +623,12 @@ def memory_merge(body: dict = Body(...)):
     result = _memory_call(lambda: memory_answers.merge(home, board.config(home), store, question, keep, copy))
     board.forget(("status", str(home)))  # one fact fewer
     return result
+
+
+@router.get("/memory/merges")
+def memory_merges(response: Response, store: str = Query("", max_length=500)):
+    """The copies Holographic merged into its facts, for the graph's merged lines. From the cached export."""
+    response.headers["Cache-Control"] = "no-store"  # personal data: not for the browser's disk cache
+    home = _home()
+    return _memory_call(lambda: memory_answers.merges(home, board.config(home), store))
 # --- end p2-memory-ui

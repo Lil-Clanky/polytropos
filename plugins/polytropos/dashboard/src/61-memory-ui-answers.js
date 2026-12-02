@@ -41,21 +41,34 @@ function MemQuestionsCard(props) {
     n > cap ? h(Button, { variant: "ghost", onClick: function () { setAll(true); } }, "Show all " + num(n)) : null);
 }
 
+/** Asks before a fact ends. Holographic can take an end back only together with the last correction of other facts,
+    so the page offers no undo and asks first instead. */
+function MemEndDialog(props) {
+  const f = props.fact || {};
+  return h(ConfirmDialog, { open: !!props.open, title: "End fact #" + f.id + "?",
+    description: (f.text == null ? "Fact #" + f.id : "“" + f.text + "”") + " no longer holds, and recall leaves it out from now on. " +
+      "Its history stays, and the graph shows it under Ended facts. This cannot be undone here.",
+    confirmLabel: props.busy ? "Ending…" : "End it", cancelLabel: "Keep it", loading: !!props.busy,
+    onConfirm: function () { if (!props.busy) props.onConfirm(); }, onCancel: function () { if (!props.busy) props.onCancel(); } });
+}
+
 /** One contradiction: the two facts, which one recall relies on, and the side that no longer holds. Holographic ends
-    that fact: recall leaves it out and its history stays. */
+    that fact, once asked: recall leaves it out and its history stays. */
 function MemConflict(props) {
   const c = props.conflict, change = MemUseChange();
+  const [asking, setAsking] = useState(null);  // the fact to end, while the page asks
   const sides = [["A", c.a || {}], ["B", c.b || {}]], on = c.relies ? c.relies.on : null, why = c.relies ? c.relies.why : null;
   function end(f) {
     change.run(f.id, "/memory/end", { store: props.store, id: f.id }, function () {
+      setAsking(null);
       notify("Ended fact #" + f.id + ". Recall leaves it out; its history stays.");
       props.onChanged();
-    });
+    }, function () { setAsking(null); });
   }
   const first = sides.filter(function (s) { return s[1].id === on; })[0];
   return h("div", { className: "poly-mem-conflict" },
     h("ol", { className: "poly-mem-pair" }, sides.map(function (s) {
-      return h("li", { key: s[0] }, h("span", { className: "poly-mem-side" }, s[0] + ":"), " ", h(MemFactLink, { fact: s[1], onShow: props.onShow }),
+      return h("li", { key: s[0] }, h("span", { className: "poly-mem-label" }, s[0] + ":"), " ", h(MemFactLink, { fact: s[1], onShow: props.onShow }),
         s[1].id === on ? h(Badge, { tone: "plain" }, "recall puts it first") : null);
     })),
     h("p", { className: "poly-muted poly-small" }, first && MemRelies[why] ? "Recall puts " + first[0] + " first: " + MemRelies[why] + "."
@@ -64,9 +77,10 @@ function MemConflict(props) {
       const f = s[1];
       if (f.status === "ended") return null;
       return h(Button, { key: s[0], disabled: !!change.busy, "aria-label": s[0] + " no longer holds: " + (f.text == null ? "fact #" + f.id : f.text),
-        onClick: function () { end(f); } }, change.busy === f.id ? "Ending…" : s[0] + " no longer holds");
+        onClick: function () { setAsking(f); } }, change.busy === f.id ? "Ending…" : s[0] + " no longer holds");
     })),
-    change.error ? h(Problem, { text: change.error.text }) : null);
+    change.error ? h(Problem, { text: change.error.text }) : null,
+    h(MemEndDialog, { open: !!asking, fact: asking, busy: !!change.busy, onConfirm: function () { end(asking); }, onCancel: function () { setAsking(null); } }));
 }
 
 /** One of the nightly review's questions, by its kind. */
@@ -93,8 +107,8 @@ function MemMergeQuestion(props) {
   return h("div", null,
     h("p", { className: "poly-mem-q" }, "These two facts look the same. Merge them?"),
     h("ol", { className: "poly-mem-pair" },
-      h("li", null, h("span", { className: "poly-mem-side" }, "Keep:"), " ", h(MemFactLink, { fact: keep, onShow: props.onShow })),
-      h("li", null, h("span", { className: "poly-mem-side" }, "Merge in:"), " ", h(MemFactLink, { fact: copy, onShow: props.onShow }))),
+      h("li", null, h("span", { className: "poly-mem-label" }, "Keep:"), " ", h(MemFactLink, { fact: keep, onShow: props.onShow })),
+      h("li", null, h("span", { className: "poly-mem-label" }, "Merge in:"), " ", h(MemFactLink, { fact: copy, onShow: props.onShow }))),
     q.covered ? h("p", { className: "poly-muted poly-small" }, "Every word of the second is in the first.")
       : extra.length ? h("p", { className: "poly-muted poly-small" }, "Only the second says: " + extra.join(", ") + ". Merging keeps the first one's text, so recall no longer brings those words.") : null,
     q.current === false ? h("p", { className: "poly-small" }, "One of the two changed since Holographic asked, so this question no longer applies. The nightly review asks again if they still look the same.")
@@ -117,32 +131,35 @@ const MemStale = "The entry is no longer in MEMORY.md as written, so this questi
 /** A fact against a MEMORY.md entry: the fact holds (the entry goes) or the entry holds (the fact ends). */
 function MemEntryQuestion(props) {
   const q = props.question, fact = q.fact || {}, change = MemUseChange();
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(null);  // "remove" or "end", while the page asks
   function remove() {
     change.run("remove", "/memory/builtin", { file: "MEMORY.md", key: q.key, action: "remove" }, function () {
-      setAsking(false);
+      setAsking(null);
       notify("Removed the entry from MEMORY.md.");
       props.onChanged();
-    }, function () { setAsking(false); });
+    }, function () { setAsking(null); });
   }
   function end() {
     change.run("end", "/memory/end", { store: props.store, id: fact.id }, function () {
+      setAsking(null);
       notify("Ended fact #" + fact.id + ". Recall leaves it out; its history stays.");
       props.onChanged();
-    });
+    }, function () { setAsking(null); });
   }
   return h("div", null,
     h("p", { className: "poly-mem-q" }, "A fact and a MEMORY.md entry disagree. Which one holds?"),
-    h("p", { className: "poly-small" }, h("span", { className: "poly-mem-side" }, "Fact:"), " ", h(MemFactLink, { fact: fact, onShow: props.onShow })),
-    h("div", { className: "poly-small" }, h("span", { className: "poly-mem-side" }, "MEMORY.md:"), h(MemQuote, { text: q.entry })),
+    h("p", { className: "poly-small" }, h("span", { className: "poly-mem-label" }, "Fact:"), " ", h(MemFactLink, { fact: fact, onShow: props.onShow })),
+    h("div", { className: "poly-small" }, h("span", { className: "poly-mem-label" }, "MEMORY.md:"), h(MemQuote, { text: q.entry })),
     q.key == null ? h("p", { className: "poly-muted poly-small" }, MemStale) : h("div", { className: "poly-inline poly-mem-answers" },
-      h(Button, { disabled: !!change.busy, onClick: function () { setAsking(true); } }, "The fact holds: remove the entry"),
-      fact.status === "ended" ? null : h(Button, { disabled: !!change.busy, onClick: end }, change.busy === "end" ? "Ending…" : "The entry holds: end the fact")),
+      h(Button, { disabled: !!change.busy, onClick: function () { setAsking("remove"); } }, "The fact holds: remove the entry"),
+      fact.status === "ended" ? null : h(Button, { disabled: !!change.busy, onClick: function () { setAsking("end"); } },
+        change.busy === "end" ? "Ending…" : "The entry holds: end the fact")),
     change.error ? h(Problem, { text: change.error.text }) : null,
-    h(ConfirmDialog, { open: asking, destructive: true, title: "Remove this entry from MEMORY.md?",
+    h(ConfirmDialog, { open: asking === "remove", destructive: true, title: "Remove this entry from MEMORY.md?",
       description: "“" + (q.entry || "") + "” goes from the file for good. Hermes puts MEMORY.md in every prompt, so no model reads it again.",
       confirmLabel: change.busy ? "Removing…" : "Remove", cancelLabel: "Keep it", loading: !!change.busy,
-      onConfirm: function () { if (!change.busy) remove(); }, onCancel: function () { if (!change.busy) setAsking(false); } }));
+      onConfirm: function () { if (!change.busy) remove(); }, onCancel: function () { if (!change.busy) setAsking(null); } }),
+    h(MemEndDialog, { open: asking === "end", fact: fact, busy: !!change.busy, onConfirm: end, onCancel: function () { setAsking(null); } }));
 }
 
 /** A MEMORY.md entry nobody mentioned for a while: still relevant? */
@@ -206,7 +223,7 @@ function MemWeekCard(props) {
 
 /** One line of the week. */
 function MemChange(props) {
-  const e = props.e, word = h("span", { className: "poly-mem-side" }, (e.k === "chg" && e.how === "corrected" ? "Corrected" : MemWeekWords[e.k] || e.k) + ":");
+  const e = props.e, word = h("span", { className: "poly-mem-label" }, (e.k === "chg" && e.how === "corrected" ? "Corrected" : MemWeekWords[e.k] || e.k) + ":");
   const fact = function (id, text) { return h(MemFactLink, { fact: { id: id, text: text }, onShow: props.onShow }); };
   if (e.k === "new" || e.k === "chg" || e.k === "end") return h("span", null, word, " ", fact(e.f, e.text));
   if (e.k === "conf") return h("span", null, word, " ", fact(e.f, e.text), e.by ? " by " + e.by : null);

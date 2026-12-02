@@ -583,7 +583,7 @@
 .poly-mem-q { margin: 0 0 6px; font-size: 0.88rem; font-weight: 500; }
 .poly-mem-pair { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.86rem; }
 .poly-mem-pair li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
-.poly-mem-side { font-weight: 600; color: var(--poly-muted); }
+.poly-mem-label { font-weight: 600; color: var(--poly-muted); }
 .poly-mem-answers { margin-top: 8px; }
 .poly-mem-quote { margin: 4px 0 0; padding: 4px 10px; border-left: 3px solid var(--poly-line); font-size: 0.86rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 

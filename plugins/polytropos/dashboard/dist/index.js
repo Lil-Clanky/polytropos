@@ -2608,8 +2608,13 @@ function MemView(props) {
   const mem = usePoll("/memory?store=" + encodeURIComponent(store), MemPollMs);
   const graph = usePoll("/memory/graph?store=" + encodeURIComponent(store) + "&limit=" + limit, MemPollMs);
   const actions = usePoll("/actions", MemPollMs);
-  const d = mem.data;
-  const shown = (d && d.store) || (graph.data && graph.data.store) || store;
+  const last = useRef(null);  // the last answer of any store: while another loads, the page keeps its frame
+  if (mem.data) last.current = mem.data;
+  // The answer for the store picked. Right after a pick the poll still holds the old store's answer: that one waits.
+  // A store gone from the list is answered with the first store, as the server does.
+  const d = mem.data && (!store || mem.data.store === store || (mem.data.stores || []).indexOf(store) < 0) ? mem.data : null;
+  const page = d || last.current;
+  const shown = (d && d.store) || store || (graph.data && graph.data.store) || "";
   function reload() { mem.reload(); graph.reload(); if (props.reload) props.reload(); }
   function pick(name) { setStore(name); setSelected(null); }
   function select(id, focus) { setSelected(id == null ? null : { store: shown, id: String(id), focus: !!focus }); }
@@ -2618,25 +2623,32 @@ function MemView(props) {
     setSelected(null);
     reload();
   }
-  if (!d) {
+  if (!page) {
     if (mem.error) return h(ErrorState, { title: "Could not read the memory", error: mem.error, onRetry: mem.reload });
     return h("div", { className: "poly-grid poly-grid-2" },
       h(Card, { title: "Memory" }, h(Skeleton, { lines: 4, label: "Loading the memory" })),
       h(Card, { title: "Always in the prompt" }, h(Skeleton, { lines: 3, label: "Loading MEMORY.md and USER.md" })));
   }
-  const holo = d.provider === "holographic";
+  const holo = page.provider === "holographic";
   const hasGraph = holo || !!(graph.data && graph.data.nodes && graph.data.nodes.length);
-  const cards = [h(MemStatusCard, { key: "status", data: d, status: props.status, store: shown, onChanged: reload })];
-  if (holo) cards.push(h(MemQuestionsCard, { key: "asks", data: d, store: shown, onShow: select, onChanged: reload }));
-  if (holo) cards.push(h(MemWeekCard, { key: "week", data: d, onShow: select }));
-  cards.push(h(MemBuiltinCard, { key: "builtin", data: d, onChanged: reload }));
+  const cards = [];
+  if (!d) {  // another store loads: the graph card below stays, with its filters and the keyboard's place
+    cards.push(h(Card, { key: "status", title: "Memory" }, mem.error
+      ? h(ErrorState, { title: "Could not read the memory of " + shown, error: mem.error, onRetry: mem.reload })
+      : h(Skeleton, { lines: 4, label: "Loading the memory of " + shown })));
+  } else {
+    cards.push(h(MemStatusCard, { key: "status", data: d, status: props.status, store: shown, onChanged: reload }));
+    if (holo) cards.push(h(MemQuestionsCard, { key: "asks", data: d, store: shown, onShow: select, onChanged: reload }));
+    if (holo) cards.push(h(MemWeekCard, { key: "week", data: d, onShow: select }));
+    cards.push(h(MemBuiltinCard, { key: "builtin", data: d, onChanged: reload }));
+  }
   return h("div", { className: "poly-stack poly-mem" },
-    mem.error ? h(Problem, { text: "Could not refresh the memory: " + mem.error }) : null,
+    d && mem.error ? h(Problem, { text: "Could not refresh the memory: " + mem.error }) : null,
     h("div", { className: "poly-grid poly-grid-2" }, cards),
-    hasGraph ? h(MemGraphCard, { graph: graph, store: shown, stores: d.stores || [], onStore: pick, limit: limit, onLimit: setLimit,
+    hasGraph ? h(MemGraphCard, { graph: graph, store: shown, stores: page.stores || [], onStore: pick, limit: limit, onLimit: setLimit,
       selected: selected && selected.store === shown ? selected : null, onSelect: select, gone: gone, onChanged: reload,
       onForgot: forgot }) : null,
-    d.vault ? h(MemNotesCard, { vault: d.vault, reindex: d.reindex, actions: actions, onDone: reload }) : null);
+    page.vault ? h(MemNotesCard, { vault: page.vault, actions: actions, onDone: reload }) : null);
 }
 
 /** A change posted to the server, one at a time: { busy: the key of the change on its way, error: {key, text}, run }.
@@ -2755,7 +2767,6 @@ function MemNotesCard(props) {
   const v = props.vault, byId = {};
   ((props.actions.data && props.actions.data.actions) || []).forEach(function (a) { byId[a.id] = a; });
   const reindex = byId["memory.reindex"], qmd = byId["install.qmd"];
-  const failed = props.reindex && props.reindex.exit_code;
   return h(Card, { title: "Notes folder", className: "poly-mem-notes" },
     v.exists === false ? h(Problem, { text: "The folder " + v.path + " is gone. Point the profile at it again with the command below." }) : null,
     h(KeyValue, { items: [
@@ -2770,8 +2781,8 @@ function MemNotesCard(props) {
       qmd ? h(ActionButton, { action: qmd, variant: "outline", onDone: props.onDone }) : h(CopyCommand, { command: "hermes polytropos install --only qmd" })) : null,
     reindex ? h(ActionButton, { action: reindex, variant: "outline", onDone: props.onDone })
       : h(CopyCommand, { command: "qmd --index " + (v.index || "<index>") + " update", note: noEntry(props.actions) }),
-    failed ? h(Problem, { text: "The last index started from this page ended with exit code " + failed + "." }) : null,
-    h("p", { className: "poly-muted poly-small" }, "The agent searches the notes with notes_search and reads one with notes_read. To use another folder:"),
+    h("p", { className: "poly-muted poly-small" }, "The agent searches the notes with notes_search and reads one with notes_read. To use another " +
+      "folder, run the command below and restart the gateway. It sets up the whole memory part again, so a recall budget changed in Settings goes back to 500 tokens."),
     h(CopyCommand, { command: "hermes polytropos install --only memory --vault <folder>" }));
 }
 
@@ -2783,6 +2794,7 @@ POLY.help.push(
   { view: "memory", term: "Forget", text: "Holographic deletes the fact for good, with its history, and it stops coming back in recall. Copies in earlier chats stay where they are." },
   { view: "memory", term: "Contradiction", text: "Two current facts that cannot both hold. Recall puts one of them first. Say which no longer holds, and Holographic ends it." },
   { view: "memory", term: "Merge question", text: "Holographic thinks two facts say the same. Merging keeps the first; the second's history stays under its own number, and recall brings only the first." },
+  { view: "memory", term: "Merged copy", text: "A fact merged into another. Recall brings only the fact it became part of. The graph shows copies, faded with a line to that fact, when the filter Merged copies is on." },
   { view: "memory", term: "Hub", text: "A name in more than 40 links, such as your own. Holographic's graph recall never goes through a hub, so one name does not pull in every fact." },
   { view: "memory", term: "Missing note", text: "A [[link]] in a note that no note answers, as Obsidian shows it." },
   { view: "memory", term: "Note about a name", text: "A note whose title or alias is a name Holographic knows: the bridge between your notes and your facts." },
@@ -2959,9 +2971,11 @@ POLY.settingsSections.push({ id: "routes", label: "Routes", order: 10, Component
 // nothing that only the dashboard has.
 
 /** PolyGraph's kinds, nodes first. Node and edge kinds share the map, so the graph's "tag" edge is "tagged" here. Every
-    node kind has its own shape: the list and the status line name the kind too, so it never rests on colour. */
+    node kind but the merged copy has its own shape; a copy is a fact that was, drawn faded with the badge "merged" as an
+    ended fact is. The list and the status line name the kind too, so it never rests on colour. */
 const MemKinds = {
   fact: { style: "circle", label: "Fact" },
+  copy: { style: "circle", label: "Merged copy" },
   person: { style: "diamond", label: "Person" },
   name: { style: "square", label: "Topic or other name" },
   note: { style: "box", label: "Note" },
@@ -2972,18 +2986,20 @@ const MemKinds = {
   contradicts: { style: "alert", label: "Contradicts" },
   duplicate: { style: "dashed", label: "Nearly repeats" },
   merge_question: { style: "dashed", label: "Merge asked" },
+  merged: { style: "faint", label: "Merged into" },
   link: { style: "line", label: "Links to" },
   tagged: { style: "faint", label: "Tagged" },
   bridge: { style: "strong", label: "Note about a name" },
 };
 
 /** The kinds a filter shows or hides, in the order of the legend, with their names in the filter. */
-const MemKindNames = [["fact", "Facts"], ["person", "People"], ["name", "Topics and names"], ["note", "Notes"],
-  ["ghost", "Missing notes"], ["tag", "Tags"]];
+const MemKindNames = [["fact", "Facts"], ["copy", "Merged copies"], ["person", "People"], ["name", "Topics and names"],
+  ["note", "Notes"], ["ghost", "Missing notes"], ["tag", "Tags"]];
 
-/** A new filter: every kind but tags, current facts only. */
+/** A new filter: every kind but merged copies and tags, current facts only. */
 function MemFilterStart() {
-  return { kinds: { fact: true, person: true, name: true, note: true, ghost: true, tag: false }, ended: false, weak: false, week: false };
+  return { kinds: { fact: true, copy: false, person: true, name: true, note: true, ghost: true, tag: false }, ended: false, weak: false,
+    week: false };
 }
 
 /** The legend kind of a node of GET /memory/graph, or null for a kind this view does not know. */
@@ -2995,7 +3011,7 @@ function MemKindOf(n) {
 
 /** The words a node goes by. */
 function MemLabelOf(n) {
-  if (n.kind === "fact") return String(n.text || "fact #" + n.fact);
+  if (n.kind === "fact" || n.kind === "copy") return String(n.text || "fact #" + n.fact);
   if (n.kind === "tag") return "#" + n.name;
   return String(n.name || n.id);
 }
@@ -3033,10 +3049,17 @@ function MemNewestFact(graph) {
   return top;
 }
 
+/** A copy Holographic merged into a fact (an item of GET /memory/merges) as a node of the graph: m:<the copy's id>. */
+function MemCopyNode(m) {
+  if (!m || typeof m.from !== "number" || typeof m.into !== "number") return null;
+  return { id: "m:" + m.from, kind: "copy", fact: m.from, into: m.into, d: m.d || null, text: m.text == null ? null : String(m.text), cut: !!m.cut };
+}
+
 /** PolyGraph's nodes and edges for a graph answer under filter `f`, and how many of each kind show. A fact's own
-    filters (weak trust, this week) keep only the names those facts are about: notes and tags go. `fresh(n)` marks a
-    fact that arrived since the pane last looked. Each node keeps the server's node as `raw`. */
-function MemGraphModel(graph, f, gone, fresh) {
+    filters (weak trust, this week) keep only the names those facts are about: notes, tags and merged copies go.
+    `fresh(n)` marks a fact that arrived since the pane last looked. `merges` (GET /memory/merges) adds each copy of a
+    shown fact with a line to it, while the filter shows copies. Each node keeps the server's node as `raw`. */
+function MemGraphModel(graph, f, gone, fresh, merges) {
   const nodes = (graph && graph.nodes) || [], edges = (graph && graph.edges) || [];
   const since = MemWeekStart(graph && graph.made), narrow = f.weak || f.week, keep = new Map();
   nodes.forEach(function (n) {
@@ -3062,26 +3085,39 @@ function MemGraphModel(graph, f, gone, fresh) {
       shownEdges.push({ source: e.source, target: e.target, kind: e.kind === "tag" ? "tagged" : e.kind, weight: e.weight, raw: e });
     }
   });
+  if (f.kinds.copy && !narrow) {
+    (merges || []).forEach(function (m) {
+      const n = MemCopyNode(m), into = n ? "f:" + n.into : null;
+      if (!n || !keep.has(into) || keep.has(n.id)) return;
+      keep.set(n.id, { id: n.id, label: MemLabelOf(n), kind: "copy", badge: "merged", dim: true, raw: n });
+      shownEdges.push({ source: n.id, target: into, kind: "merged", raw: m });
+    });
+  }
   const counts = {};
   keep.forEach(function (n) { counts[n.kind] = (counts[n.kind] || 0) + 1; });
   return { nodes: Array.from(keep.values()), edges: shownEdges, counts: counts };
 }
 
-/** What the server holds of each kind, from the answer's limits: [{kind, label, sent, total}]. */
-function MemTotals(graph) {
+/** What the server holds of each kind, from the answer's limits and the merged copies when they are loaded:
+    [{kind, label, sent, total}]. */
+function MemTotals(graph, merges) {
   const l = (graph && graph.limits) || {};
   const part = function (kind, label, it) { return it && typeof it.total === "number" ? { kind: kind, label: label, sent: it.shown, total: it.total } : null; };
-  return [part("fact", "facts", l.facts), part("entity", "names", l.entities), part("note", "notes", l.notes),
-    part("ghost", "missing notes", l.ghosts), part("tag", "tags", l.tags)].filter(Boolean);
+  return [part("fact", "facts", l.facts), merges ? part("copy", "merged copies", { shown: merges.length, total: merges.length }) : null,
+    part("entity", "names", l.entities), part("note", "notes", l.notes), part("ghost", "missing notes", l.ghosts),
+    part("tag", "tags", l.tags)].filter(Boolean);
 }
 
-/** The same object for an answer that did not change, so a poll leaves the graph's layout at rest. */
-function MemUseSteady(data) {
-  const ref = useRef({ seen: null, json: null, kept: null });
+/** The same object for an answer that did not change, so a poll leaves the graph's layout at rest. `key` names what
+    the answers are of (a store, a profile): while the next answer for the same key loads, `data` is null and the last
+    answer stays, as when a bigger graph of the same store is on its way. Another key starts with nothing. */
+function MemUseSteady(data, key) {
+  const ref = useRef({ key: undefined, seen: null, json: null, kept: null });
   const r = ref.current;
-  if (data !== r.seen) {
+  if (key !== r.key) { r.key = key; r.seen = null; r.json = null; r.kept = null; }
+  if (data != null && data !== r.seen) {
     r.seen = data;
-    const json = data == null ? null : JSON.stringify(data);
+    const json = JSON.stringify(data);
     if (json !== r.json) { r.json = json; r.kept = data; }
   }
   return r.kept;
@@ -3090,7 +3126,8 @@ function MemUseSteady(data) {
 // --- src/59-memory-ui-graph.js
 // --- p2-memory-ui: the memory graph card. PolyGraph (20-graph.js) draws what GET /memory/graph sent, under the
 // filters; the list shows the same items as rows, for the keyboard, screen readers and a browser without a canvas. Typing
-// lights matches in what is loaded; "Search all facts" asks the server once, for facts the graph did not load.
+// lights matches in what is loaded; "Search all facts" asks the server once, for facts the graph did not load. The card
+// stays while another store or a bigger graph loads, so its filters, search and the keyboard's place stay too.
 
 const MemCanDraw = typeof window.HTMLCanvasElement === "function";
 
@@ -3098,50 +3135,67 @@ function MemGraphCard(props) {
   const [filter, setFilter] = useState(MemFilterStart);
   const [mode, setMode] = useState(MemCanDraw ? "graph" : "list");
   const [typed, setTyped] = useState("");
-  const [asked, setAsked] = useState("");  // the words sent to the server, "" for none
-  const store = props.store, gone = props.gone;
-  const found = usePoll(asked ? "/memory?store=" + encodeURIComponent(store) + "&q=" + encodeURIComponent(asked) : null, MemPollMs);
-  const data = MemUseSteady(props.graph.data);
+  const [asked, setAsked] = useState({ words: "", jump: false });  // sent to the server; jump: the results take the focus
+  const count = useRef(null);
+  const store = props.store, gone = props.gone, g = props.graph;
+  const found = usePoll(asked.words ? "/memory?store=" + encodeURIComponent(store) + "&q=" + encodeURIComponent(asked.words) : null, MemPollMs);
+  const copies = usePoll(filter.kinds.copy ? "/memory/merges?store=" + encodeURIComponent(store) : null, MemPollMs);
+  // an answer of another store (the poll's last, right after a pick) is not this store's graph
+  const data = MemUseSteady(g.data && (!store || !g.data.store || g.data.store === store) ? g.data : null, store);
+  const merges = MemUseSteady(copies.data && (!store || !copies.data.store || copies.data.store === store) ? copies.data.merges || [] : null, store);
   const model = useMemo(function () {
-    return MemGraphModel(data, filter, function (n) { return n.kind === "fact" && !!gone[store + "\n" + n.fact]; }, null);
-  }, [data, filter, gone, store]);
+    return MemGraphModel(data, filter, function (n) { return n.kind === "fact" && !!gone[store + "\n" + n.fact]; }, null, merges);
+  }, [data, filter, gone, store, merges]);
   const index = useMemo(function () {
     const out = {};
     ((data && data.nodes) || []).forEach(function (n) { out[n.id] = n; });
+    (merges || []).forEach(function (m) { const n = MemCopyNode(m); if (n) out[n.id] = n; });
     return out;
-  }, [data]);
+  }, [data, merges]);
   const sel = props.selected ? props.selected.id : null;
   function setKind(kind, on) {
     setFilter(function (f) { const kinds = Object.assign({}, f.kinds); kinds[kind] = on; return Object.assign({}, f, { kinds: kinds }); });
   }
   function setFlag(name, on) { setFilter(function (f) { const n = Object.assign({}, f); n[name] = on; return n; }); }
-  if (!data) {
-    return h(Card, { title: "Memory graph", label: "Memory graph" }, props.graph.missing
-      ? h(EmptyState, null, "The dashboard still runs an older Polytropos without the memory graph. Restart hermes dashboard to finish the update.")
-      : props.graph.error ? h(ErrorState, { title: "Could not read the memory graph", error: props.graph.error, onRetry: props.graph.reload })
-      : h(Skeleton, { lines: 6, label: "Loading the memory graph" }));
+  function search(words, jump) { setTyped(words); setAsked({ words: words.trim(), jump: !!jump }); }
+  function loadMore() {
+    props.onLimit(1000);
+    if (count.current && count.current.focus) count.current.focus();  // the button goes; the count says what came
   }
-  const totals = MemTotals(data);
+  if (!data && g.missing) {
+    return h(Card, { title: "Memory graph", label: "Memory graph" },
+      h(EmptyState, null, "The dashboard still runs an older Polytropos without the memory graph. Restart hermes dashboard to finish the update."));
+  }
+  const modes = h(TabsList, { className: "poly-mem-modes" }, [["graph", "Graph"], ["list", "List"]].map(function (m) {
+    const on = mode === m[0];
+    return h(TabsTrigger, { key: m[0], value: m[0], active: on, "aria-current": on ? "true" : undefined,
+      onClick: function () { setMode(m[0]); } }, m[1]);
+  }));
+  const tools = h("div", { className: "poly-mem-tools" },
+    (props.stores || []).length > 1 ? h("div", { className: "poly-mem-tool" },
+      h("label", { htmlFor: "poly-mem-store", className: "poly-muted" }, "Store"),
+      h(Select, { id: "poly-mem-store", label: "Store", value: store, options: props.stores, onChange: props.onStore })) : null,
+    h("form", { className: "poly-mem-search", role: "search", onSubmit: function (e) { e.preventDefault(); search(typed, false); } },
+      h(Input, { id: "poly-mem-search", type: "search", value: typed, maxLength: 200, placeholder: "Search names, facts and notes",
+        "aria-label": "Search the memory", onChange: function (e) { setTyped(e.target.value); } }),
+      h(Button, { type: "submit", disabled: !typed.trim() }, "Search all facts")));
+  const card = { title: "Memory graph", label: "Memory graph", className: "poly-mem-graph-card", extra: modes };
+  if (!data) {  // the same first two children as below, so the store's select keeps the keyboard's focus
+    return h(Card, card, null, tools, g.error
+      ? h(ErrorState, { title: "Could not read the memory graph" + (store ? " of " + store : ""), error: g.error, onRetry: g.reload })
+      : h(Skeleton, { lines: 6, label: "Loading the memory graph" + (store ? " of " + store : "") }));
+  }
+  const totals = MemTotals(data, filter.kinds.copy ? merges : null);
   const all = totals.reduce(function (a, t) { return a + t.total; }, 0);
   const cut = totals.some(function (t) { return typeof t.sent === "number" && t.sent < t.total; });
+  const more = g.loading && !g.data;  // a bigger graph of this store is on its way; this one stays meanwhile
   const empty = !(data.nodes || []).length ? (data.problem ? "Nothing to show while Holographic cannot answer." :
     "Holographic holds no facts yet. The agent stores them as you talk.") : "Nothing matches these filters.";
   const shownOf = function (kind) { return kind === "entity" ? (model.counts.person || 0) + (model.counts.name || 0) : model.counts[kind] || 0; };
-  return h(Card, { title: "Memory graph", label: "Memory graph", className: "poly-mem-graph-card",
-    extra: h(TabsList, { className: "poly-mem-modes" }, [["graph", "Graph"], ["list", "List"]].map(function (m) {
-      const on = mode === m[0];
-      return h(TabsTrigger, { key: m[0], value: m[0], active: on, "aria-current": on ? "true" : undefined,
-        onClick: function () { setMode(m[0]); } }, m[1]);
-    })) },
-    data.problem ? h(Problem, { text: data.problem }) : null,
-    h("div", { className: "poly-mem-tools" },
-      (props.stores || []).length > 1 ? h("div", { className: "poly-mem-tool" },
-        h("label", { htmlFor: "poly-mem-store", className: "poly-muted" }, "Store"),
-        h(Select, { id: "poly-mem-store", label: "Store", value: store, options: props.stores, onChange: props.onStore })) : null,
-      h("form", { className: "poly-mem-search", role: "search", onSubmit: function (e) { e.preventDefault(); setAsked(typed.trim()); } },
-        h(Input, { id: "poly-mem-search", type: "search", value: typed, maxLength: 200, placeholder: "Search names, facts and notes",
-          "aria-label": "Search the memory", onChange: function (e) { setTyped(e.target.value); } }),
-        h(Button, { type: "submit", disabled: !typed.trim() }, "Search all facts"))),
+  const trouble = [data.problem, g.error ? "Could not refresh the memory graph: " + g.error : null].filter(Boolean).join(" ");
+  return h(Card, card,
+    trouble ? h(Problem, { text: trouble }) : null,
+    tools,
     h("fieldset", { className: "poly-mem-filters" },
       h("legend", { className: "poly-sr" }, "Show"),
       MemKindNames.map(function (k) {
@@ -3150,12 +3204,15 @@ function MemGraphCard(props) {
       h(MemCheck, { id: "poly-mem-ended", label: "Ended facts", checked: filter.ended, onChange: function (on) { setFlag("ended", on); } }),
       h(MemCheck, { id: "poly-mem-weak", label: "Only weak trust", checked: filter.weak, onChange: function (on) { setFlag("weak", on); } }),
       h(MemCheck, { id: "poly-mem-week", label: "Only this week", checked: filter.week, onChange: function (on) { setFlag("week", on); } })),
+    filter.kinds.copy ? MemCopiesNote(copies, filter) : null,
     h("div", { className: "poly-mem-count" },
-      h("p", { role: "status" }, h("strong", null, num(model.nodes.length) + " of " + num(all) + " shown"),
+      h("p", { role: "status", ref: count, tabIndex: -1 }, h("strong", null, num(model.nodes.length) + " of " + num(all) + " shown"),
         totals.length ? h("span", { className: "poly-muted" }, ": " + totals.map(function (t) { return t.label + " " + num(shownOf(t.kind)) + " of " + num(t.total); }).join(", ")) : null),
-      cut && props.limit < 1000 ? h(Button, { variant: "ghost", onClick: function () { props.onLimit(1000); } }, "Load up to 1,000 of each") : null,
-      cut && props.limit >= 1000 ? h("p", { className: "poly-muted poly-small" }, "The graph loads at most 1,000 of each kind. Search all facts finds the others.") : null),
-    asked ? h(MemFound, { found: found, asked: asked, store: store, gone: gone, onShow: props.onSelect, onClear: function () { setAsked(""); } }) : null,
+      more ? h("p", { className: "poly-muted poly-small" }, "Loading up to 1,000 of each…")
+        : cut && props.limit < 1000 ? h(Button, { variant: "ghost", onClick: loadMore }, "Load up to 1,000 of each")
+        : cut ? h("p", { className: "poly-muted poly-small" }, "The graph loads at most 1,000 of each kind. Search all facts finds the others.") : null),
+    asked.words ? h(MemFound, { found: found, asked: asked.words, jump: asked.jump, store: store, gone: gone, onShow: props.onSelect,
+      onClear: function () { setAsked({ words: "", jump: false }); } }) : null,
     h("div", { className: "poly-mem-body" },
       h("div", { className: "poly-mem-main" }, mode === "graph" && MemCanDraw
         ? h(PolyGraph, { nodes: model.nodes, edges: model.edges, kinds: MemKinds, selected: sel, search: typed, height: 560,
@@ -3164,7 +3221,17 @@ function MemGraphCard(props) {
         : h(MemList, { model: model, typed: typed, selected: sel, empty: empty, onSelect: props.onSelect, drawn: MemCanDraw })),
       h("div", { className: "poly-mem-side", role: "region", "aria-label": "Details" },
         h(MemDetails, { key: store + "\n" + (sel || ""), selected: props.selected, node: sel ? index[sel] || null : null, data: data, index: index,
-          store: store, onSelect: props.onSelect, onChanged: props.onChanged, onForgot: props.onForgot }))));
+          store: store, limit: props.limit, onLimit: props.onLimit, onSearch: function (words) { search(words, true); },
+          onSelect: props.onSelect, onChanged: props.onChanged, onForgot: props.onForgot }))));
+}
+
+/** Why merged copies do not show, when the filter asks for them and the server cannot list them. */
+function MemCopiesNote(copies, filter) {
+  const why = copies.missing ? "The dashboard still runs an older Polytropos that lists no merged copies. Restart hermes dashboard to finish the update."
+    : copies.error ? "Could not read the merged copies: " + copies.error
+    : copies.data && copies.data.problem ? null  // the graph says it already
+    : filter.weak || filter.week ? "Merged copies show only without Only weak trust and Only this week." : null;
+  return why ? h("p", { className: "poly-muted poly-small" }, why) : null;
 }
 
 /** A checkbox with its words beside it. */
@@ -3174,11 +3241,13 @@ function MemCheck(props) {
     h("label", { htmlFor: props.id }, props.label));
 }
 
-/** What the server found for a search that was sent: the newest 50 of the matching facts. */
+/** What the server found for a search that was sent: the newest 50 of the matching facts. `jump`: the search came
+    from elsewhere on the page (a name's details), so the results take the focus. */
 function MemFound(props) {
-  const f = props.found, d = f.data;
+  const f = props.found, d = f.data, at = useRef(null);
+  useEffect(function () { if (props.jump && at.current && at.current.focus) at.current.focus(); }, [props.asked, props.jump]);
   const facts = d ? (d.facts || []).filter(function (x) { return !props.gone[props.store + "\n" + x.id]; }) : [];
-  return h("div", { className: "poly-mem-results", role: "region", "aria-label": "Search results" },
+  return h("div", { className: "poly-mem-results", role: "region", "aria-label": "Search results", ref: at, tabIndex: -1 },
     h("div", { className: "poly-section-head" },
       h("h4", { className: "poly-section-title" }, d ? plural(d.matched, "fact") + " match “" + props.asked + "”" : "Searching for “" + props.asked + "”"),
       h(Button, { variant: "ghost", onClick: props.onClear }, "Clear the search")),
@@ -3188,7 +3257,8 @@ function MemFound(props) {
     d && !facts.length ? h(EmptyState, null, "No fact holds all of these words, in its text or its names.") : null,
     facts.length ? h("ul", { className: "poly-mem-found" }, facts.slice(0, 50).map(function (x) {
       return h("li", { key: x.id }, h(MemFactLink, { fact: x, onShow: props.onShow }),
-        h("span", { className: "poly-muted" }, " · " + [x.status === "ended" ? "ended" : null, x.trust_level ? x.trust_level + " trust" : null,
+        h("span", { className: "poly-muted" }, " · " + [x.status === "ended" ? "ended" : null,
+          x.trust_level && x.trust_level !== "normal" ? x.trust_level + " trust" : null,
           x.rec ? MemDay(x.rec) : null].filter(Boolean).join(" · ")));
     })) : null);
 }
@@ -3218,11 +3288,13 @@ function MemList(props) {
   }));
 }
 
-/** The words a row adds to its label: its badge, and a fact's trust. */
+/** The words a row adds to its label: its badge, a fact's trust when it is not the usual, a copy's fact. */
 function MemRowMeta(n) {
   const r = n.raw || {}, words = [];
   if (n.badge) words.push(n.badge);
-  if (n.kind === "fact" && r.trust_level && r.trust_level !== "weak") words.push(r.trust_level + " trust");
+  const trust = r.trust_level ? r.trust_level + " trust" : null;
+  if (n.kind === "fact" && trust && r.trust_level !== "normal" && n.badge !== trust) words.push(trust);
+  if (n.kind === "copy") words.push("into fact #" + r.into);
   if ((n.kind === "person" || n.kind === "name") && typeof r.facts === "number") words.push(plural(r.facts, "fact"));
   if (n.kind === "note" && typeof r.backlinks === "number" && r.backlinks) words.push(plural(r.backlinks, "backlink"));
   return words.length ? h("span", { className: "poly-mem-row-meta" }, words.join(" · ")) : null;
@@ -3231,7 +3303,8 @@ function MemRowMeta(n) {
 // --- src/60-memory-ui-details.js
 // --- p2-memory-ui: the details of the item selected in the memory graph or its list. A fact's card comes from
 // GET /memory/fact (its whole text, trust, recalls, dates and history) with Correct, Confirm, Forget and its
-// contradictions; a name lists its facts, the names it shares facts with and its notes; a note its links and text.
+// contradictions; a name lists its facts, the names it shares facts with and its notes; a note its links and text; a
+// merged copy the fact it became part of.
 
 const MemWeakWords = {
   low_trust: "Its trust is low.",
@@ -3251,12 +3324,14 @@ function MemDetails(props) {
   if (n.kind === "note") return h(MemNoteDetails, props);
   if (n.kind === "ghost") return h(MemGhostDetails, props);
   if (n.kind === "tag") return h(MemTagDetails, props);
+  if (n.kind === "copy") return h(MemCopyDetails, props);
   return h(EmptyState, null, "This kind of item has no details here.");
 }
 
-/** The heading of the details. It takes the keyboard's focus when the item was opened from a list or a question. */
+/** The heading of the details. It takes the keyboard's focus when the item was opened from a list or a question.
+    `at`: a ref of the caller's, to move the focus here later. */
 function MemTitle(props) {
-  const ref = useRef(null);
+  const own = useRef(null), ref = props.at || own;
   useEffect(function () { if (props.focus && ref.current && ref.current.focus) ref.current.focus(); }, [props.focus]);
   return h("h3", { ref: ref, tabIndex: -1, className: "poly-mem-h" }, props.children);
 }
@@ -3386,7 +3461,7 @@ function MemFactDetails(props) {
 }
 
 function MemEntityDetails(props) {
-  const n = props.node;
+  const n = props.node, head = useRef(null);
   const facts = MemNear(props, "about", "in").map(function (x) {
     return { node: x.node, more: x.node.status === "ended" ? "ended" : x.node.trust_level === "weak" ? "weak trust" : null };
   });
@@ -3395,7 +3470,7 @@ function MemEntityDetails(props) {
   const notes = MemNear(props, "bridge", "out").map(function (x) { return { node: x.node, more: x.edge.by === "alias" ? "by an alias" : null }; });
   const kind = n.type === "person" ? "Person" : n.type === "topic" ? "Topic" : "Name, kind not known";
   return h("div", { className: "poly-mem-detail" },
-    h(MemTitle, { focus: props.selected.focus }, n.name),
+    h(MemTitle, { focus: props.selected.focus, at: head }, n.name),
     h("div", { className: "poly-inline" }, h(Badge, { tone: "plain" }, kind),
       n.standing === "provisional" ? h(Badge, { tone: "warn" }, "not settled") : null,
       n.stale ? h(Badge, { tone: "plain" }, "not named lately") : null, n.hub ? h(Badge, { tone: "plain" }, "hub") : null),
@@ -3410,7 +3485,39 @@ function MemEntityDetails(props) {
     h(MemLinks, { title: "Its facts in the graph", items: facts, onSelect: props.onSelect }),
     h(MemLinks, { title: "Named together with", items: co, onSelect: props.onSelect }),
     h(MemLinks, { title: "Notes about it", items: notes, onSelect: props.onSelect }),
-    facts.length ? null : h("p", { className: "poly-muted poly-small" }, "None of its facts is in the graph as filtered."));
+    facts.length ? null : h(MemNoFacts, { node: n, data: props.data, limit: props.limit, onLimit: props.onLimit, onSearch: props.onSearch, head: head }));
+}
+
+/** Why a name's details list none of its facts: it has none, or the graph did not load them. The list above takes
+    every loaded fact, whatever the filters, so the filters are never the reason. */
+function MemNoFacts(props) {
+  const n = props.node, limit = props.limit || 0;
+  if (n.facts === 0) return h("p", { className: "poly-muted poly-small" }, "No fact names it.");
+  const hidden = props.data && props.data.hidden;
+  return h("div", { className: "poly-mem-row-gap" },
+    h("p", { className: "poly-muted poly-small" }, "None of its facts is loaded here: the graph holds at most " + num(limit) +
+      " facts, those with a question and those about the names it shows first." + (hidden ? " Hidden facts never show." : "")),
+    h("div", { className: "poly-inline" },
+      limit < 1000 && props.onLimit ? h(Button, { variant: "ghost", onClick: function () {
+        props.onLimit(1000);
+        if (props.head.current && props.head.current.focus) props.head.current.focus();  // the button goes once they load
+      } }, "Load up to 1,000 of each") : null,
+      props.onSearch ? h(Button, { variant: "ghost", onClick: function () { props.onSearch(String(n.name || "")); } },
+        "Search all facts for “" + n.name + "”") : null));
+}
+
+/** A copy Holographic merged into a fact: its text as it was, and the fact it became part of. */
+function MemCopyDetails(props) {
+  const n = props.node, into = props.index["f:" + n.into];
+  return h("div", { className: "poly-mem-detail" },
+    h(MemTitle, { focus: props.selected.focus }, "Fact #" + n.fact + ", merged"),
+    h("p", { className: "poly-mem-text" }, n.text == null ? "Hidden: it looks like a secret or an instruction." : n.text || "No text."),
+    h("div", { className: "poly-inline" }, h(Badge, { tone: "plain" }, "merged")),
+    h(KeyValue, { items: [
+      ["Merged into", into ? h(MemNodeLink, { node: into, onSelect: props.onSelect }) : "fact #" + n.into],
+      ["Merged on", n.d ? MemDay(n.d) : null],
+    ] }),
+    h("p", { className: "poly-muted poly-small" }, "Recall brings only the fact it became part of. Its own history and confirmations stay under its number."));
 }
 
 function MemNoteDetails(props) {
@@ -3498,21 +3605,34 @@ function MemQuestionsCard(props) {
     n > cap ? h(Button, { variant: "ghost", onClick: function () { setAll(true); } }, "Show all " + num(n)) : null);
 }
 
+/** Asks before a fact ends. Holographic can take an end back only together with the last correction of other facts,
+    so the page offers no undo and asks first instead. */
+function MemEndDialog(props) {
+  const f = props.fact || {};
+  return h(ConfirmDialog, { open: !!props.open, title: "End fact #" + f.id + "?",
+    description: (f.text == null ? "Fact #" + f.id : "“" + f.text + "”") + " no longer holds, and recall leaves it out from now on. " +
+      "Its history stays, and the graph shows it under Ended facts. This cannot be undone here.",
+    confirmLabel: props.busy ? "Ending…" : "End it", cancelLabel: "Keep it", loading: !!props.busy,
+    onConfirm: function () { if (!props.busy) props.onConfirm(); }, onCancel: function () { if (!props.busy) props.onCancel(); } });
+}
+
 /** One contradiction: the two facts, which one recall relies on, and the side that no longer holds. Holographic ends
-    that fact: recall leaves it out and its history stays. */
+    that fact, once asked: recall leaves it out and its history stays. */
 function MemConflict(props) {
   const c = props.conflict, change = MemUseChange();
+  const [asking, setAsking] = useState(null);  // the fact to end, while the page asks
   const sides = [["A", c.a || {}], ["B", c.b || {}]], on = c.relies ? c.relies.on : null, why = c.relies ? c.relies.why : null;
   function end(f) {
     change.run(f.id, "/memory/end", { store: props.store, id: f.id }, function () {
+      setAsking(null);
       notify("Ended fact #" + f.id + ". Recall leaves it out; its history stays.");
       props.onChanged();
-    });
+    }, function () { setAsking(null); });
   }
   const first = sides.filter(function (s) { return s[1].id === on; })[0];
   return h("div", { className: "poly-mem-conflict" },
     h("ol", { className: "poly-mem-pair" }, sides.map(function (s) {
-      return h("li", { key: s[0] }, h("span", { className: "poly-mem-side" }, s[0] + ":"), " ", h(MemFactLink, { fact: s[1], onShow: props.onShow }),
+      return h("li", { key: s[0] }, h("span", { className: "poly-mem-label" }, s[0] + ":"), " ", h(MemFactLink, { fact: s[1], onShow: props.onShow }),
         s[1].id === on ? h(Badge, { tone: "plain" }, "recall puts it first") : null);
     })),
     h("p", { className: "poly-muted poly-small" }, first && MemRelies[why] ? "Recall puts " + first[0] + " first: " + MemRelies[why] + "."
@@ -3521,9 +3641,10 @@ function MemConflict(props) {
       const f = s[1];
       if (f.status === "ended") return null;
       return h(Button, { key: s[0], disabled: !!change.busy, "aria-label": s[0] + " no longer holds: " + (f.text == null ? "fact #" + f.id : f.text),
-        onClick: function () { end(f); } }, change.busy === f.id ? "Ending…" : s[0] + " no longer holds");
+        onClick: function () { setAsking(f); } }, change.busy === f.id ? "Ending…" : s[0] + " no longer holds");
     })),
-    change.error ? h(Problem, { text: change.error.text }) : null);
+    change.error ? h(Problem, { text: change.error.text }) : null,
+    h(MemEndDialog, { open: !!asking, fact: asking, busy: !!change.busy, onConfirm: function () { end(asking); }, onCancel: function () { setAsking(null); } }));
 }
 
 /** One of the nightly review's questions, by its kind. */
@@ -3550,8 +3671,8 @@ function MemMergeQuestion(props) {
   return h("div", null,
     h("p", { className: "poly-mem-q" }, "These two facts look the same. Merge them?"),
     h("ol", { className: "poly-mem-pair" },
-      h("li", null, h("span", { className: "poly-mem-side" }, "Keep:"), " ", h(MemFactLink, { fact: keep, onShow: props.onShow })),
-      h("li", null, h("span", { className: "poly-mem-side" }, "Merge in:"), " ", h(MemFactLink, { fact: copy, onShow: props.onShow }))),
+      h("li", null, h("span", { className: "poly-mem-label" }, "Keep:"), " ", h(MemFactLink, { fact: keep, onShow: props.onShow })),
+      h("li", null, h("span", { className: "poly-mem-label" }, "Merge in:"), " ", h(MemFactLink, { fact: copy, onShow: props.onShow }))),
     q.covered ? h("p", { className: "poly-muted poly-small" }, "Every word of the second is in the first.")
       : extra.length ? h("p", { className: "poly-muted poly-small" }, "Only the second says: " + extra.join(", ") + ". Merging keeps the first one's text, so recall no longer brings those words.") : null,
     q.current === false ? h("p", { className: "poly-small" }, "One of the two changed since Holographic asked, so this question no longer applies. The nightly review asks again if they still look the same.")
@@ -3574,32 +3695,35 @@ const MemStale = "The entry is no longer in MEMORY.md as written, so this questi
 /** A fact against a MEMORY.md entry: the fact holds (the entry goes) or the entry holds (the fact ends). */
 function MemEntryQuestion(props) {
   const q = props.question, fact = q.fact || {}, change = MemUseChange();
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(null);  // "remove" or "end", while the page asks
   function remove() {
     change.run("remove", "/memory/builtin", { file: "MEMORY.md", key: q.key, action: "remove" }, function () {
-      setAsking(false);
+      setAsking(null);
       notify("Removed the entry from MEMORY.md.");
       props.onChanged();
-    }, function () { setAsking(false); });
+    }, function () { setAsking(null); });
   }
   function end() {
     change.run("end", "/memory/end", { store: props.store, id: fact.id }, function () {
+      setAsking(null);
       notify("Ended fact #" + fact.id + ". Recall leaves it out; its history stays.");
       props.onChanged();
-    });
+    }, function () { setAsking(null); });
   }
   return h("div", null,
     h("p", { className: "poly-mem-q" }, "A fact and a MEMORY.md entry disagree. Which one holds?"),
-    h("p", { className: "poly-small" }, h("span", { className: "poly-mem-side" }, "Fact:"), " ", h(MemFactLink, { fact: fact, onShow: props.onShow })),
-    h("div", { className: "poly-small" }, h("span", { className: "poly-mem-side" }, "MEMORY.md:"), h(MemQuote, { text: q.entry })),
+    h("p", { className: "poly-small" }, h("span", { className: "poly-mem-label" }, "Fact:"), " ", h(MemFactLink, { fact: fact, onShow: props.onShow })),
+    h("div", { className: "poly-small" }, h("span", { className: "poly-mem-label" }, "MEMORY.md:"), h(MemQuote, { text: q.entry })),
     q.key == null ? h("p", { className: "poly-muted poly-small" }, MemStale) : h("div", { className: "poly-inline poly-mem-answers" },
-      h(Button, { disabled: !!change.busy, onClick: function () { setAsking(true); } }, "The fact holds: remove the entry"),
-      fact.status === "ended" ? null : h(Button, { disabled: !!change.busy, onClick: end }, change.busy === "end" ? "Ending…" : "The entry holds: end the fact")),
+      h(Button, { disabled: !!change.busy, onClick: function () { setAsking("remove"); } }, "The fact holds: remove the entry"),
+      fact.status === "ended" ? null : h(Button, { disabled: !!change.busy, onClick: function () { setAsking("end"); } },
+        change.busy === "end" ? "Ending…" : "The entry holds: end the fact")),
     change.error ? h(Problem, { text: change.error.text }) : null,
-    h(ConfirmDialog, { open: asking, destructive: true, title: "Remove this entry from MEMORY.md?",
+    h(ConfirmDialog, { open: asking === "remove", destructive: true, title: "Remove this entry from MEMORY.md?",
       description: "“" + (q.entry || "") + "” goes from the file for good. Hermes puts MEMORY.md in every prompt, so no model reads it again.",
       confirmLabel: change.busy ? "Removing…" : "Remove", cancelLabel: "Keep it", loading: !!change.busy,
-      onConfirm: function () { if (!change.busy) remove(); }, onCancel: function () { if (!change.busy) setAsking(false); } }));
+      onConfirm: function () { if (!change.busy) remove(); }, onCancel: function () { if (!change.busy) setAsking(null); } }),
+    h(MemEndDialog, { open: asking === "end", fact: fact, busy: !!change.busy, onConfirm: end, onCancel: function () { setAsking(null); } }));
 }
 
 /** A MEMORY.md entry nobody mentioned for a while: still relevant? */
@@ -3663,7 +3787,7 @@ function MemWeekCard(props) {
 
 /** One line of the week. */
 function MemChange(props) {
-  const e = props.e, word = h("span", { className: "poly-mem-side" }, (e.k === "chg" && e.how === "corrected" ? "Corrected" : MemWeekWords[e.k] || e.k) + ":");
+  const e = props.e, word = h("span", { className: "poly-mem-label" }, (e.k === "chg" && e.how === "corrected" ? "Corrected" : MemWeekWords[e.k] || e.k) + ":");
   const fact = function (id, text) { return h(MemFactLink, { fact: { id: id, text: text }, onShow: props.onShow }); };
   if (e.k === "new" || e.k === "chg" || e.k === "end") return h("span", null, word, " ", fact(e.f, e.text));
   if (e.k === "conf") return h("span", null, word, " ", fact(e.f, e.text), e.by ? " by " + e.by : null);

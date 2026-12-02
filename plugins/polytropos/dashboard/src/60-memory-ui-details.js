@@ -1,6 +1,7 @@
 // --- p2-memory-ui: the details of the item selected in the memory graph or its list. A fact's card comes from
 // GET /memory/fact (its whole text, trust, recalls, dates and history) with Correct, Confirm, Forget and its
-// contradictions; a name lists its facts, the names it shares facts with and its notes; a note its links and text.
+// contradictions; a name lists its facts, the names it shares facts with and its notes; a note its links and text; a
+// merged copy the fact it became part of.
 
 const MemWeakWords = {
   low_trust: "Its trust is low.",
@@ -20,12 +21,14 @@ function MemDetails(props) {
   if (n.kind === "note") return h(MemNoteDetails, props);
   if (n.kind === "ghost") return h(MemGhostDetails, props);
   if (n.kind === "tag") return h(MemTagDetails, props);
+  if (n.kind === "copy") return h(MemCopyDetails, props);
   return h(EmptyState, null, "This kind of item has no details here.");
 }
 
-/** The heading of the details. It takes the keyboard's focus when the item was opened from a list or a question. */
+/** The heading of the details. It takes the keyboard's focus when the item was opened from a list or a question.
+    `at`: a ref of the caller's, to move the focus here later. */
 function MemTitle(props) {
-  const ref = useRef(null);
+  const own = useRef(null), ref = props.at || own;
   useEffect(function () { if (props.focus && ref.current && ref.current.focus) ref.current.focus(); }, [props.focus]);
   return h("h3", { ref: ref, tabIndex: -1, className: "poly-mem-h" }, props.children);
 }
@@ -155,7 +158,7 @@ function MemFactDetails(props) {
 }
 
 function MemEntityDetails(props) {
-  const n = props.node;
+  const n = props.node, head = useRef(null);
   const facts = MemNear(props, "about", "in").map(function (x) {
     return { node: x.node, more: x.node.status === "ended" ? "ended" : x.node.trust_level === "weak" ? "weak trust" : null };
   });
@@ -164,7 +167,7 @@ function MemEntityDetails(props) {
   const notes = MemNear(props, "bridge", "out").map(function (x) { return { node: x.node, more: x.edge.by === "alias" ? "by an alias" : null }; });
   const kind = n.type === "person" ? "Person" : n.type === "topic" ? "Topic" : "Name, kind not known";
   return h("div", { className: "poly-mem-detail" },
-    h(MemTitle, { focus: props.selected.focus }, n.name),
+    h(MemTitle, { focus: props.selected.focus, at: head }, n.name),
     h("div", { className: "poly-inline" }, h(Badge, { tone: "plain" }, kind),
       n.standing === "provisional" ? h(Badge, { tone: "warn" }, "not settled") : null,
       n.stale ? h(Badge, { tone: "plain" }, "not named lately") : null, n.hub ? h(Badge, { tone: "plain" }, "hub") : null),
@@ -179,7 +182,39 @@ function MemEntityDetails(props) {
     h(MemLinks, { title: "Its facts in the graph", items: facts, onSelect: props.onSelect }),
     h(MemLinks, { title: "Named together with", items: co, onSelect: props.onSelect }),
     h(MemLinks, { title: "Notes about it", items: notes, onSelect: props.onSelect }),
-    facts.length ? null : h("p", { className: "poly-muted poly-small" }, "None of its facts is in the graph as filtered."));
+    facts.length ? null : h(MemNoFacts, { node: n, data: props.data, limit: props.limit, onLimit: props.onLimit, onSearch: props.onSearch, head: head }));
+}
+
+/** Why a name's details list none of its facts: it has none, or the graph did not load them. The list above takes
+    every loaded fact, whatever the filters, so the filters are never the reason. */
+function MemNoFacts(props) {
+  const n = props.node, limit = props.limit || 0;
+  if (n.facts === 0) return h("p", { className: "poly-muted poly-small" }, "No fact names it.");
+  const hidden = props.data && props.data.hidden;
+  return h("div", { className: "poly-mem-row-gap" },
+    h("p", { className: "poly-muted poly-small" }, "None of its facts is loaded here: the graph holds at most " + num(limit) +
+      " facts, those with a question and those about the names it shows first." + (hidden ? " Hidden facts never show." : "")),
+    h("div", { className: "poly-inline" },
+      limit < 1000 && props.onLimit ? h(Button, { variant: "ghost", onClick: function () {
+        props.onLimit(1000);
+        if (props.head.current && props.head.current.focus) props.head.current.focus();  // the button goes once they load
+      } }, "Load up to 1,000 of each") : null,
+      props.onSearch ? h(Button, { variant: "ghost", onClick: function () { props.onSearch(String(n.name || "")); } },
+        "Search all facts for “" + n.name + "”") : null));
+}
+
+/** A copy Holographic merged into a fact: its text as it was, and the fact it became part of. */
+function MemCopyDetails(props) {
+  const n = props.node, into = props.index["f:" + n.into];
+  return h("div", { className: "poly-mem-detail" },
+    h(MemTitle, { focus: props.selected.focus }, "Fact #" + n.fact + ", merged"),
+    h("p", { className: "poly-mem-text" }, n.text == null ? "Hidden: it looks like a secret or an instruction." : n.text || "No text."),
+    h("div", { className: "poly-inline" }, h(Badge, { tone: "plain" }, "merged")),
+    h(KeyValue, { items: [
+      ["Merged into", into ? h(MemNodeLink, { node: into, onSelect: props.onSelect }) : "fact #" + n.into],
+      ["Merged on", n.d ? MemDay(n.d) : null],
+    ] }),
+    h("p", { className: "poly-muted poly-small" }, "Recall brings only the fact it became part of. Its own history and confirmations stay under its number."));
 }
 
 function MemNoteDetails(props) {

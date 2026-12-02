@@ -1,10 +1,37 @@
 """The Memory view's answers to Holographic's open questions (P2-memory-ui): a fact that no longer holds ends, and a fact
 that says what another says becomes part of it. Each change goes through Holographic's own MemoryStore, as recall.py's
-changes do, and drops the store's export so the next view shows it. docs/dev/memory-ui.md has the routes."""
+changes do, and drops the store's export so the next view shows it. Also the copies merged into facts, for the graph's
+merged lines. docs/dev/memory-ui.md has the routes."""
 
 from pathlib import Path
 
-from . import recall
+from . import memgraph, recall
+
+
+def _number(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def merges(home: Path, config: dict, store: str = "") -> dict:
+    """The copies Holographic merged into its facts (the export's MERGES): the store named, else the first, as the
+    graph picks it. Each {from, into, d, text, cut}: the text is cut as a fact node's is, and null for a copy whose text
+    the export hides. No store, or one Holographic cannot read: none, with the problem."""
+    found = recall.stores(home, config)
+    listed = recall.names(home, found)
+    if not found:
+        return {"store": None, "merges": [], "problem": None}
+    index = listed.index(store) if store in listed else 0
+    try:
+        snap = recall.export(home, config, found[index])
+    except recall.Unavailable as error:
+        return {"store": listed[index], "merges": [], "problem": str(error)}
+    out = []
+    for m in snap.get("MERGES") or []:
+        if isinstance(m, dict) and _number(m.get("from")) and _number(m.get("into")):
+            text, cut = memgraph.brief(m["text"]) if isinstance(m.get("text"), str) else (None, False)
+            out.append({"from": m["from"], "into": m["into"], "d": m["d"] if isinstance(m.get("d"), str) else None,
+                        "text": text, "cut": cut})
+    return {"store": listed[index], "merges": out, "problem": None}
 
 
 def end(home: Path, config: dict, store: str, fact_id: int) -> dict:

@@ -88,24 +88,27 @@ function mount() {
   return { shown, unmount: () => cleanups.forEach((cleanup) => cleanup && cleanup()) };
 }
 
-// A pane that shows asks at once, then every 10 s, and holds one style element with the graph's CSS and its own.
+// A pane that shows asks at once, then every 10 s, and holds one style element with the graph's CSS and its own. Other
+// parts of the plugin may keep style elements and document listeners of their own: only the pane's count here.
+const mine = () => head.children.filter((el) => el.attrs && el.attrs["data-polytropos"] === "memory-pane");
+const listening = () => heard.filter((type) => type === "visibilitychange").length;
+const before = listening();
 let view = mount();
 says(view.shown, "Loading the memory graph…");
-assert.equal(head.children.length, 1);
-const style = head.children[0];
+assert.equal(mine().length, 1);
+const style = mine()[0];
 assert.equal(style.tag, "style");
-assert.equal(style.attrs["data-polytropos"], "memory-pane");
 says(style.textContent, ".poly-graph-canvas", ".poly-mem-pane-row", "prefers-reduced-motion");
-assert.deepEqual(heard, ["visibilitychange"]);
+assert.equal(listening(), before + 1);
 await settle();
 assert.deepEqual(graphAsks(), ["GET /memory/graph?limit=300"]);
 const second = mount();  // a second pane shares the style element
-assert.equal(head.children.length, 1);
+assert.equal(mine().length, 1);
 second.unmount();
-assert.equal(head.children.length, 1);
+assert.equal(mine().length, 1);
 view.unmount();
-assert.equal(head.children.length, 0);
-assert.deepEqual(heard, []);
+assert.equal(mine().length, 0);
+assert.equal(listening(), before);
 
 // A pane that is folded or behind another tab asks nothing, and says why it shows no graph.
 ctx.asked.length = 0;
@@ -188,5 +191,34 @@ const newest = text(context.MemPaneDetail({ node: node("f:5") }));
 says(newest, "Fact, new", "Current, normal trust, recalled 1 time");
 assert.ok(!newest.includes("1 times"), newest);
 says(text(context.MemPaneDetail({ node: node("e:1") })), "Person", "3 facts in the store", "Also called Ana P.");
+
+// Merged copies show only with their filter and without a fact filter, faded beside the fact they became part of; a
+// copy of a fact that is not loaded stays out. The totals count copies only while they are loaded.
+const copies = [{ from: 9, into: 1, d: "2026-11-30", text: "Ana lives in Oporto", cut: false },
+  { from: 8, into: 77, d: null, text: null, cut: false }];
+const only = (m, kind) => m.nodes.filter((n) => n.kind === kind);
+const kinds = context.MemFilterStart();
+assert.equal(only(context.MemGraphModel(MORE, kinds, null, null, copies), "copy").length, 0);
+kinds.kinds.copy = true;
+const merged = context.MemGraphModel(MORE, kinds, null, null, copies);
+assert.deepEqual(plain(only(merged, "copy").map((n) => [n.id, n.label, n.badge, n.dim])), [["m:9", "Ana lives in Oporto", "merged", true]]);
+assert.deepEqual(plain(merged.edges.filter((e) => e.kind === "merged").map((e) => [e.source, e.target])), [["m:9", "f:1"]]);
+assert.equal(merged.counts.copy, 1);
+kinds.weak = true;
+assert.equal(only(context.MemGraphModel(MORE, kinds, null, null, copies), "copy").length, 0);
+assert.deepEqual(plain(context.MemTotals(MORE, copies).map((t) => [t.kind, t.total])), [["fact", 3], ["copy", 2], ["entity", 1]]);
+assert.deepEqual(plain(context.MemTotals(MORE, null).map((t) => t.kind)), ["fact", "entity"]);
+
+// MemUseSteady: an equal answer gives the object already held, so a poll leaves the layout at rest; while the next
+// answer for the same key loads, the last one stays; another key starts with nothing.
+const box = {};
+context.useRef = (initial) => { if (!("current" in box)) box.current = initial; return box; };
+const steady = context.MemUseSteady;
+assert.equal(steady(GRAPH, "default"), GRAPH);
+assert.equal(steady(plain(GRAPH), "default"), GRAPH);
+assert.equal(steady(null, "default"), GRAPH);
+assert.equal(steady(MORE, "default"), MORE);
+assert.equal(steady(null, "work"), null);
+assert.equal(steady(GRAPH, "work"), GRAPH);
 
 console.log("memory pane smoke ok");

@@ -215,7 +215,7 @@ function MemPane() {
     return function () { alive = false; clearTimeout(first); clearInterval(timer); };
   }, [asking, scope]);
   const mine = got.scope === scope ? got : null;
-  const data = MemUseSteady(mine ? mine.data : null);
+  const data = MemUseSteady(mine ? mine.data : null, scope);
   const fresh = mine ? mine.fresh : null;
   const filter = useMemo(MemFilterStart, []);
   const model = useMemo(function () {

@@ -213,6 +213,8 @@ module.exports = {
     says(tree, "notes folder", ["Notes folder", "Notes changed since the last index.", "Index the notes again"]);
     assert(rows(tree).indexOf("Bruno leads Project Lisbonweak trust") >= 0, "a weak fact says so in its row");
     assert(rows(tree).indexOf("Project Lisbonhub · 3 facts") >= 0, "a hub says so in its row");
+    assert(rows(tree).indexOf("Ana lives in Portostrong trust") >= 0, "a strong fact says so in its row");
+    assert(!rows(tree).some(function (r) { return r.indexOf("normal trust") >= 0; }), "the usual trust goes unsaid in the rows");
     H.ok("memory: status, questions, week, MEMORY.md with a secret, the graph as a list, the notes folder");
 
     // a fact: its card, its contradictions, then Forget with its warning
@@ -249,6 +251,11 @@ module.exports = {
     // the answers: a contradiction, a merge, a MEMORY.md entry; and the entries themselves
     page = await open({ components: true, routes: memoryRoutes() });
     await press(page, labelled("A no longer holds: Ana leads Project Lisbon"), "A no longer holds");
+    const ending = dialog(page.tree, "End fact #2?");
+    says(ending, "the end dialog", ["“Ana leads Project Lisbon” no longer holds", "Ended facts", "This cannot be undone here."]);
+    assert.deepStrictEqual(sent(page.env), [], "ending a fact asks first");
+    H.click(H.findOne(ending, H.button("End it"), "the dialog's End it"));
+    page.tree = await page.root.settle(page.roots);
     says(page.tree, "ended", ["Ended fact #2. Recall leaves it out; its history stays."]);
     await press(page, H.button("Merge them"), "Merge them");
     let merge = dialog(page.tree, "Merge fact #4 into #2?");
@@ -256,6 +263,8 @@ module.exports = {
     H.click(H.findOne(merge, H.button("Merge"), "the dialog's Merge"));
     page.tree = await page.root.settle(page.roots);
     await press(page, H.button("The entry holds: end the fact"), "The entry holds");
+    H.click(H.findOne(dialog(page.tree, "End fact #1?"), H.button("End it"), "the dialog's End it"));
+    page.tree = await page.root.settle(page.roots);
     await press(page, labelled("Remove the entry: Likes short answers."), "Remove an entry");
     H.click(H.findOne(dialog(page.tree, "Remove this entry from MEMORY.md?"), H.button("Remove"), "the dialog's Remove"));
     page.tree = await page.root.settle(page.roots);
@@ -296,6 +305,7 @@ module.exports = {
     H.clean(page.root, page.tree, "memory, a search");
     assert.strictEqual(page.env.asked("/memory?store=" + STORE + "&q=Lisbon"), 1, "a sent search asks once");
     says(page.tree, "a search", ["4 facts match “Lisbon”", "The search looks in the newest 6 of 240 facts."]);
+    lacks(H.findOne(page.tree, labelled("Search results"), "the results"), "a search", ["normal trust"]);
     await press(page, H.button("Clear the search"), "Clear the search");
     lacks(page.tree, "a cleared search", ["match “Lisbon”"]);
 
@@ -318,7 +328,9 @@ module.exports = {
     says(page.tree, "indexed", ["Index the notes again: done"]);
     await press(page, H.button("Load up to 1,000 of each"), "Load more");
     assert.strictEqual(page.env.asked("/memory/graph?store=&limit=1000"), 1, "Load more asks for up to 1,000 of each");
-    H.ok("memory: search sent once, notes, a missing note, a hub, Index again, Load more");
+    H.clean(page.root, page.tree, "memory, up to 1,000 of each");
+    says(page.tree, "up to 1,000 of each", ["The graph loads at most 1,000 of each kind.", "A hub: in more than 40 links."]);
+    H.ok("memory: search sent once, notes, a missing note, a hub, Index again, Load more with the details kept");
 
     // --- without Hermes's components: the same view, and the filters
     page = await open({ components: false, routes: memoryRoutes() });
@@ -343,6 +355,97 @@ module.exports = {
     page.tree = await page.root.settle(page.roots);
     assert.deepStrictEqual(sent(page.env).slice(-1), [["/memory/forget", { store: STORE, id: 5 }]], "Forget asks first without components too");
     H.ok("memory without components: filters by ended, weak trust and kind; forget asks first");
+
+    // --- merged copies: a filter of their own, faded beside the fact they became part of, with their details
+    page = await open({ components: false, routes: memoryRoutes({ "GET /memory/merges": { store: STORE, problem: null, merges: [
+      { from: 6, into: 2, d: day(NOW, 1), text: "Ana leads the Lisbon project", cut: false }, { from: 12, into: 99, d: day(NOW, 2), text: null, cut: false }] } }) });
+    assert.strictEqual(page.env.calls.filter(function (c) { return c.url.indexOf("/memory/merges") >= 0; }).length, 0, "copies are asked for only when shown");
+    check("poly-mem-kind-copy").props.onChange({ target: { checked: true } });
+    page.tree = await page.root.settle(page.roots);
+    H.clean(page.root, page.tree, "memory, merged copies");
+    assert.strictEqual(page.env.asked("/memory/merges?store=" + STORE), 1, "the filter asks for the store's copies once");
+    says(page.tree, "merged copies", ["Merged copies (1)", "merged copies 1 of 2"]);
+    assert(rows(page.tree).indexOf("Ana leads the Lisbon projectmerged · into fact #2") >= 0, "a copy says what it became part of");
+    await press(page, function (n) { return H.hasClass("poly-mem-row")(n) && H.textOf(n).indexOf("Ana leads the Lisbon project") === 0; }, "the copy");
+    H.clean(page.root, page.tree, "memory, a merged copy");
+    says(H.findOne(page.tree, labelled("Details"), "the details"), "a merged copy", ["Fact #6, merged", "Ana leads the Lisbon project", "Merged into",
+      "Ana leads Project Lisbon", "Recall brings only the fact it became part of."]);
+    check("poly-mem-weak").props.onChange({ target: { checked: true } });
+    page.tree = await page.root.settle(page.roots);
+    says(page.tree, "copies under a fact filter", ["Merged copies show only without Only weak trust and Only this week."]);
+    page = await open({ components: false, routes: memoryRoutes() });
+    check("poly-mem-kind-copy").props.onChange({ target: { checked: true } });
+    page.tree = await page.root.settle(page.roots);
+    says(page.tree, "copies from an older server", ["The dashboard still runs an older Polytropos that lists no merged copies."]);
+    H.ok("memory: merged copies on their filter, with their details; a fact filter and an older server say why none show");
+
+    // --- another store: while it loads, the page keeps its frame, the filters and the search; then shows that store
+    const WORK = { id: "f:21", kind: "fact", fact: 21, text: "Ana plans the Porto office", cut: false, cat: "work", trust: 0.5, trust_level: "normal",
+      status: "current", origin: "said", first: day(NOW, 3), rec: day(NOW, 3), recalls: 0, dup_of: null, weak: [], merged: 0, questions: [] };
+    const storeOf = function (rest) { return new URLSearchParams(rest.split("?")[1] || "").get("store") || STORE; };
+    const stores = function (answers) {  // answers false: every store gets the first store's answer, as a poll still holds it
+      return memoryRoutes({
+        "GET /memory": function (rest) { const m = memoryOf(NOW); return answers ? Object.assign(m, { store: storeOf(rest) }) : m; },
+        "GET /memory/graph": function (rest) {
+          const g = graphOf(NOW), want = storeOf(rest);
+          return answers && want !== STORE ? Object.assign(g, { store: want, nodes: g.nodes.concat([WORK]) }) : g;
+        } });
+    };
+    const pickStore = async function (name) {
+      H.findOne(page.tree, function (n) { return n.props.id === "poly-mem-store"; }, "the store").props.onChange({ target: { value: name } });
+      page.tree = await page.root.settle(page.roots);
+    };
+    for (const answers of [false, true]) {
+      page = await open({ components: false, routes: stores(answers) });
+      check("poly-mem-ended").props.onChange({ target: { checked: true } });
+      search().props.onChange({ target: { value: "Ana" } });
+      page.tree = await page.root.settle(page.roots);
+      await pickStore("work.db");
+      H.clean(page.root, page.tree, "memory, another store" + (answers ? "" : " that loads"));
+      assert.strictEqual(page.env.asked("/memory/graph?store=work.db&limit=300"), 1, "the graph of the store picked");
+      assert.strictEqual(search().props.value, "Ana", "the search stays");
+      assert.strictEqual(H.findOne(page.tree, function (n) { return n.props.id === "poly-mem-store"; }, "the store").props.value, "work.db", "the store picked shows");
+      if (!answers) {
+        assert.strictEqual(H.findAll(page.tree, labelled("Loading the memory of work.db")).length, 1, "the cards wait for the store picked");
+        assert.strictEqual(H.findAll(page.tree, labelled("Loading the memory graph of work.db")).length, 1, "the graph waits for the store picked");
+        lacks(page.tree, "another store that loads", ["Needs your answer", "Ana leads Project Lisbon"]);  // never another store's facts under its name
+      } else {
+        assert.strictEqual(check("poly-mem-ended").props.checked, true, "the filters stay");
+        assert(rows(page.tree).indexOf("Ana plans the Porto office") >= 0, "the store picked shows");
+        assert(rows(page.tree).indexOf("Ana lived in Bragaended") >= 0, "with the filters as they were");
+        assert(rows(page.tree).every(function (r) { return r.toLowerCase().indexOf("ana") >= 0; }), "and the search as it was");
+        says(page.tree, "another store", ["Needs your answer"]);
+      }
+    }
+    H.ok("memory: another store keeps the filters and the search, and shows nothing of the last store under its name");
+
+    // --- a name whose facts the graph did not load, and one with none
+    const names = function () {
+      const g = graphOf(NOW);
+      g.nodes = g.nodes.concat([
+        { id: "e:4", kind: "entity", entity: 4, name: "Carla", type: "person", standing: "settled", stale: false, aliases: [], facts: 2, degree: 0, hub: false },
+        { id: "e:5", kind: "entity", entity: 5, name: "Dora", type: "person", standing: "settled", stale: false, aliases: [], facts: 0, degree: 0, hub: false }]);
+      return g;
+    };
+    page = await open({ components: true, routes: memoryRoutes({ "GET /memory/graph": names }) });
+    const side = function () { return H.findOne(page.tree, labelled("Details"), "the details"); };
+    await press(page, function (n) { return H.hasClass("poly-mem-row")(n) && H.textOf(n).indexOf("Dora") === 0; }, "a name without facts");
+    says(side(), "a name without facts", ["No fact names it."]);
+    await press(page, function (n) { return H.hasClass("poly-mem-row")(n) && H.textOf(n).indexOf("Carla") === 0; }, "a name whose facts are not loaded");
+    H.clean(page.root, page.tree, "memory, a name whose facts are not loaded");
+    says(side(), "a name whose facts are not loaded", ["None of its facts is loaded here: the graph holds at most 300 facts", "Hidden facts never show."]);
+    lacks(side(), "a name whose facts are not loaded", ["as filtered"]);
+    H.click(H.findOne(side(), H.button("Search all facts for “Carla”"), "Search all facts for Carla"));
+    page.tree = await page.root.settle(page.roots);
+    assert.strictEqual(page.env.asked("/memory?store=" + STORE + "&q=Carla"), 1, "a name's search asks the server once");
+    assert.strictEqual(search().props.value, "Carla", "the search box shows what was asked");
+    says(page.tree, "a name's search", ["0 facts match “Carla”", "No fact holds all of these words"]);
+    H.click(H.findOne(side(), H.button("Load up to 1,000 of each"), "Load more, from the details"));
+    page.tree = await page.root.settle(page.roots);
+    H.clean(page.root, page.tree, "memory, a name after Load more");
+    assert.strictEqual(page.env.asked("/memory/graph?store=&limit=1000"), 1, "the details' Load more asks for up to 1,000 of each");
+    says(side(), "a name after Load more", ["Carla", "None of its facts is loaded here: the graph holds at most 1,000 facts"]);
+    H.ok("memory: a name says why it lists no facts, and offers Load more and Search");
 
     // --- the honest states
     const states = [
