@@ -171,7 +171,7 @@ with text gets the hint; without one, a new `AGENTS.md`. Only the project folder
 the repository's top that Hermes also reads.
 
 A section record (`filechanges.add_section`) holds `{"path", "key": null, "section": [start, end], "new": <the
-section>, "gap": <the line ends put before it>, "created"?}`. Its undo (`cut_section`) takes out that section alone,
+section>, "gap": <the line ends put before it, in the file's own line ends>, "created"?}`. Its undo (`cut_section`) takes out that section alone,
 from its start mark through its end mark, whatever else the user changed in the file since; between other text one
 blank line stays, at the end the gap goes too, so an untouched file comes back as it was. A file left blank is deleted,
 never written empty. A section that lost its end mark is left alone and the user is told. `graphify.hint.off` undoes
