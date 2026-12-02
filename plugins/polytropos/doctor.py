@@ -6,13 +6,16 @@ import json
 import os
 import platform as _platform
 import re
-from dataclasses import dataclass, field
+import shutil
+from collections import Counter
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
+from . import board
 from ._shared import canary, guard
 from .freellm import PORT, FreeLLM, api_key
-from .programs import installed_version, is_current, programs
+from .programs import LINUX_OLLAMA, WINDOWS_OLLAMA, installed_version, is_current, programs
 from .services import ServiceManager
 from .settings import shown_url
 from .state import load_state
@@ -34,8 +37,10 @@ _SLEEP_LINE = re.compile(r"^\s*sleep\s+(\d+)", re.MULTILINE)
 class CheckResult:
     status: str  # ok | warn | fail | info
     label: str
-    detail: str = ""
-    fix: str = ""
+    detail: str = ""  # also why a fix must stay manual
+    fix: str = ""  # one command to run, or empty: actions.fix_of turns `hermes polytropos ...` into an action
+    id: str = ""  # run_checks sets it: the check's name, then this sub-id when the check gave one
+    part: str = ""  # a part of parts.py; run_checks fills in the check's own part when empty
 
 
 @dataclass
@@ -50,6 +55,7 @@ class DoctorContext:
     hermes_version: str | None
     tested_hermes: tuple[str, ...] = ("0.23.2",)
     machine: str = field(default_factory=_platform.machine)
+    which: Callable[[str], str | None] = shutil.which
 
 
 def _router():
@@ -68,7 +74,8 @@ def _version_tuple(text: str) -> tuple[int, ...]:
 def check_hermes(ctx: DoctorContext) -> list[CheckResult]:
     v = ctx.hermes_version
     if not v:
-        return [CheckResult("fail", "Hermes was not found", fix="Install Hermes Agent, then run the doctor again")]
+        return [CheckResult("fail", "Hermes was not found",
+                            "hermes --version printed no version. Install Hermes Agent, then run the doctor again")]
     if v in ctx.tested_hermes:
         return [CheckResult("ok", f"Hermes v{v} (tested)")]
     newest = max(ctx.tested_hermes, key=_version_tuple)
@@ -112,24 +119,31 @@ def check_plugins(ctx: DoctorContext) -> list[CheckResult]:
         key = _repo_subdir(str(entry["repo"]), entry.get("subdir") or "")
         pinned = str(entry["ref"]).lower()
         label = key[0] + (f"#{key[1]}" if key[1] else "")
+        part = entry.get("name") or (key[1] or key[0]).rsplit("/", 1)[-1].replace("_", "-")
         if entry.get("name") == "ponytail" and key not in installed:  # Hermes does not accept its plugin.json yet
             if (ctx.hermes_home / "plugins" / "ponytail").is_dir():
                 results.append(CheckResult("info", "plugin ponytail was installed without Hermes's installer",
-                                           "Hermes keeps no install record of it, so its commit is not checked"))
-            else:
-                results.append(CheckResult("warn", f"plugin {label} is not installed",
-                                           fix="hermes polytropos install --only ponytail"))
+                                           "Hermes keeps no install record of it, so its commit is not checked",
+                                           id=part, part=part))
+            else:  # nothing to run: every install ends in the same refusal
+                results.append(CheckResult("info", f"plugin {label} is not installed",
+                                           "Hermes does not accept ponytail's plugin.json yet, so neither Hermes nor "
+                                           "Polytropos can install it. Polytropos works without it",
+                                           id=part, part=part))
             continue
         if key not in installed or not pinned:
-            fix = ("install Polytropos again, see Install in its README" if key[0] == "Lil-Clanky/polytropos"
-                   else f"hermes plugins install {entry['repo']} --ref {pinned}")
-            results.append(CheckResult("fail", f"plugin {label} is not installed", fix=fix))
+            if key[0] == "Lil-Clanky/polytropos":
+                results.append(CheckResult("fail", f"plugin {label} is not installed",
+                                           "Install Polytropos again, as Install in its README says", id=part, part=part))
+            else:
+                results.append(CheckResult("fail", f"plugin {label} is not installed", id=part, part=part,
+                                           fix=f"hermes plugins install {entry['repo']} --ref {pinned}"))
             continue
         name, record = installed[key]
         revision = str(record.get("revision") or "").lower()
         if revision != pinned:
             results.append(CheckResult("warn", f"plugin {name} is at {revision[:7] or 'an unknown commit'}, "
-                                               f"the pack pins {pinned[:7]}"))
+                                               f"the pack pins {pinned[:7]}", id=part, part=part))
         else:
             good.append(name)
     return ([CheckResult("ok", "plugins: " + ", ".join(good))] if good else []) + results
@@ -140,12 +154,17 @@ def check_freellmapi(ctx: DoctorContext) -> list[CheckResult]:
     fl = FreeLLM(run=ctx.run, http_get=ctx.http_get, services=services)
     found = fl.detect()
     if not found.listening:
-        return [CheckResult("fail", f"FreeLLMAPI is not running on 127.0.0.1:{PORT}",
-                            fix="hermes polytropos install")]
+        label = f"FreeLLMAPI is not running on 127.0.0.1:{PORT}"
+        if ctx.platform == "win32":  # Polytropos runs no FreeLLMAPI there
+            return [CheckResult("fail", label, "On Windows FreeLLMAPI runs as its own desktop app: open it")]
+        if load_state().shared.get("freellmapi", {}).get("mode") == "external":  # an install would replace it
+            return [CheckResult("fail", label, "FreeLLMAPI runs in external mode, so Polytropos does not start it. "
+                                               "Start it where it runs")]
+        return [CheckResult("fail", label, fix="hermes polytropos install --only freellmapi")]
     if not found.is_freellmapi:
         return [CheckResult("fail", f"port {PORT} is used by a program that is not FreeLLMAPI",
-                            "FreeLLMAPI cannot start while it is taken",
-                            f"Stop that program or free port {PORT}, then run hermes polytropos install")]
+                            f"FreeLLMAPI cannot start while it is taken. Stop that program or free port {PORT}, then "
+                            "run hermes polytropos install --only freellmapi")]
     key = api_key()  # never printed
     if not key:
         return [CheckResult("warn", "this profile has no FREELLMAPI_API_KEY",
@@ -170,14 +189,14 @@ def check_node(ctx: DoctorContext) -> list[CheckResult]:
         return [CheckResult("info", found, "on Windows FreeLLMAPI runs as its desktop app, which needs no Node")]
     if load_state().shared.get("freellmapi", {}).get("mode") == "external":
         return [CheckResult("info", found, "FreeLLMAPI runs in external mode, so Polytropos does not run it")]
-    return [CheckResult("fail", found, fix="Install Node 22 or 24 for FreeLLMAPI, for example from "
-                                           "https://nodejs.org/en/download")]
+    return [CheckResult("fail", found, "Install Node 22 or 24 for FreeLLMAPI, for example from "
+                                       "https://nodejs.org/en/download")]
 
 
 def check_router(ctx: DoctorContext) -> list[CheckResult]:
     cfg, errors = _router_config(ctx)
-    results = [CheckResult("fail", "router config", e, "Fix the polytropos-router entry in config.yaml")
-               for e in errors]
+    results = [CheckResult("fail", "router config",
+                           f"{str(e).rstrip('.')}. Fix the polytropos-router entry in config.yaml") for e in errors]
     floor = _router()
     for slot in floor.cloud_slots_below_floor(cfg):
         results.append(CheckResult("warn", f"cloud model {slot.upstream}/{slot.model} reports a window of "
@@ -215,21 +234,78 @@ def check_old_router_section(ctx: DoctorContext) -> list[CheckResult]:
 
 
 def check_programs(ctx: DoctorContext) -> list[CheckResult]:
-    results, present = [], []
+    results, present, shared = [], [], load_state().shared
     for p in programs(ctx.lock, platform=ctx.platform, machine=ctx.machine):
         found = installed_version(p, ctx.run)
+        if p.name == "graphify" and found and (copy := graphify_skill(ctx.hermes_home, found)):
+            results.append(CheckResult(
+                "warn", f"this profile's graphify skill is from graphify {copy}, and graphify {found} is installed",
+                "The skill tells the agent how to use graphify, so it should match it",
+                "hermes polytropos install --only graphify", id="graphify-skill", part="graphify"))
         if is_current(p, found):
             present.append(f"{p.name} {found}")
             continue
+        status = "info" if p.optional and found is None else "warn"
+        detail, fix = "", f"hermes polytropos install --only {p.name}"
         if found is None:
             what = f"{p.name} is not installed"
+            if p.name == "ollama" and not p.asset_url:  # its install script has no checksum to pin, and asks for sudo
+                detail, fix = "Polytropos installs Ollama on macOS only. Run Ollama's own install command", (
+                    WINDOWS_OLLAMA if ctx.platform == "win32" else LINUX_OLLAMA)
         elif not found:  # stack-canary runs, but install recorded no commit for it
             what = f"{p.name} runs, but its commit is unknown"
         else:
             what = f"{p.name} {found} differs from pinned {p.version}"
-        results.append(CheckResult("info" if p.optional and found is None else "warn", what,
-                                   fix="hermes polytropos install"))
+            if shared.get(p.name, {}).get("installed_by_us") is False:  # an install would replace the user's own
+                status, detail, fix = "info", "It was installed outside Polytropos, which leaves it as it is", ""
+        results.append(CheckResult(status, what, detail, fix, id=p.name, part=p.name))
     return ([CheckResult("ok", ", ".join(present))] if present else []) + results
+
+
+def graphify_skill(hermes_home: Path, found: str) -> str | None:
+    """The graphify version of the profile's copy of graphify's skill, when it is not the installed one: after another
+    profile updated graphify, this profile keeps the old skill until an install here refreshes it."""
+    try:
+        copy = (hermes_home / "skills" / "graphify" / ".graphify_version").read_text(encoding="utf-8").strip()
+    except OSError:  # no copy, or not one that graphify stamped
+        return None
+    return copy if copy and copy != found else None
+
+
+def _listed(value, name: str) -> bool:
+    return isinstance(value, list) and name in value
+
+
+def check_rtk(ctx: DoctorContext) -> list[CheckResult]:
+    """Whether rtk can rewrite the agent's commands here: its Hermes plugin must be in the profile and enabled, and it
+    registers nothing when it finds no rtk on PATH. Whether it rewrote a command lately is not checked."""
+    exe = ctx.home / ".local" / "bin" / ("rtk.exe" if ctx.platform == "win32" else "rtk")
+    on_path = ctx.which("rtk")
+    if not on_path and not exe.is_file():
+        return []  # the programs check reports a missing rtk
+    if not (ctx.hermes_home / "plugins" / "rtk-rewrite").is_dir():
+        return [CheckResult("warn", "rtk's Hermes plugin is not in this profile",
+                            "Without it rtk rewrites none of the agent's commands here",
+                            "hermes polytropos install --only rtk")]
+    plugins = _config(ctx).get("plugins")
+    plugins = plugins if isinstance(plugins, dict) else {}
+    if _listed(plugins.get("disabled"), "rtk-rewrite") or not _listed(plugins.get("enabled"), "rtk-rewrite"):
+        return [CheckResult("warn", "rtk's Hermes plugin is not enabled in this profile",
+                            "Hermes loads it only when plugins.enabled lists it. Restart the gateway afterwards",
+                            "hermes plugins enable rtk-rewrite")]
+    if not on_path:
+        return [CheckResult("warn", "rtk is not on PATH, so its Hermes plugin rewrites nothing",
+                            f"The plugin looks for rtk on the gateway's PATH. Add {exe.parent} to that PATH, then "
+                            "restart the gateway")]
+    return [CheckResult("ok", "rtk's Hermes plugin is enabled and finds rtk")]
+
+
+def _config(ctx: DoctorContext) -> dict:
+    try:
+        data = safe_load((ctx.hermes_home / "config.yaml").read_text())
+    except Exception:  # a missing or unparsable file is the router check's business
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _local_slots(cfg):
@@ -324,11 +400,47 @@ def check_profiles(ctx: DoctorContext) -> list[CheckResult]:
             for p in profiles]
 
 
+PONYTAIL_MODES = ("off", "lite", "full", "ultra")
+PONYTAIL_TOKENS = 700  # its ruleset for one level is about 2.9 KB of text
+
+
+def ponytail_config(platform: str, environ=os.environ, home: Path | None = None) -> Path:
+    """The config.json that ponytail reads its default level from, as its _config_dir finds it. Every agent that
+    ponytail serves for this user shares it."""
+    if environ.get("XDG_CONFIG_HOME"):
+        return Path(environ["XDG_CONFIG_HOME"]) / "ponytail" / "config.json"
+    home = home or Path.home()
+    if platform == "win32":
+        return Path(environ.get("APPDATA") or home / "AppData" / "Roaming") / "ponytail" / "config.json"
+    return home / ".config" / "ponytail" / "config.json"
+
+
+def ponytail_mode(platform: str, environ=os.environ, home: Path | None = None) -> tuple[str, str]:
+    """ponytail's default level and where it comes from: PONYTAIL_DEFAULT_MODE, then defaultMode in its config.json,
+    then full."""
+    mode = str(environ.get("PONYTAIL_DEFAULT_MODE") or "").strip().lower()
+    if mode in PONYTAIL_MODES:
+        return mode, "PONYTAIL_DEFAULT_MODE"
+    path = ponytail_config(platform, environ, home)
+    try:
+        mode = str(json.loads(path.read_text(encoding="utf-8-sig")).get("defaultMode") or "").strip().lower()
+    except (OSError, ValueError, AttributeError):
+        mode = ""
+    return (mode, str(path)) if mode in PONYTAIL_MODES else ("full", "ponytail's default")
+
+
 def check_ponytail(ctx: DoctorContext) -> list[CheckResult]:
     if not (ctx.hermes_home / "plugins" / "ponytail").is_dir():
         return []
-    return [CheckResult("info", "ponytail adds text to every turn, which costs tokens in gateway chats",
-                        "To turn it off for the gateway, set PONYTAIL_DEFAULT_MODE=off in the gateway environment")]
+    mode, source = ponytail_mode(ctx.platform, home=ctx.home)
+    label = (f"ponytail adds about {PONYTAIL_TOKENS} tokens to each turn, at level {mode}" if mode != "off"
+             else "ponytail is off, so it adds nothing to the turns")
+    detail = (f"Its level comes from defaultMode in {ponytail_config(ctx.platform, home=ctx.home)}, which every agent "
+              f"that ponytail serves on this machine shares: {', '.join(PONYTAIL_MODES)}. PONYTAIL_DEFAULT_MODE in the "
+              "gateway's environment overrides that file")
+    if source == "PONYTAIL_DEFAULT_MODE":
+        detail += f", and here it is set to {mode}, so the file does not count"
+    return [CheckResult("info", label, detail)]
 
 
 def check_superpowers(ctx: DoctorContext) -> list[CheckResult]:
@@ -344,7 +456,8 @@ def check_sleep(ctx: DoctorContext) -> list[CheckResult]:
     m = _SLEEP_LINE.search(out)
     if m and int(m.group(1)) > 0:
         return [CheckResult("warn", f"the Mac sleeps after {m.group(1)} minutes, which stops the gateway from "
-                                    "receiving messages", fix="sudo pmset -a sleep 0 (run it yourself)")]
+                                    "receiving messages", "It needs your password, so run it yourself in Terminal",
+                            "sudo pmset -a sleep 0")]
     return [CheckResult("ok", "the Mac does not sleep while the gateway runs")]
 
 
@@ -373,7 +486,7 @@ def check_memory(ctx: DoctorContext) -> list[CheckResult]:
             continue
         if redact is not None and redact(text) != text:  # the file name only, never what was found
             out.append(CheckResult("warn", f"{name} may hold a secret, and it goes to every model with each turn",
-                                   str(path), "Remove it: ask Hermes to forget it, or edit the file"))
+                                   f"{path}. Remove the secret: ask Hermes to forget it, or edit the file"))
     memory = data.get("memory") if isinstance(data.get("memory"), dict) else {}
     provider = memory.get("provider")
     if provider != "holographic":
@@ -412,19 +525,64 @@ def check_memory(ctx: DoctorContext) -> list[CheckResult]:
     return out
 
 
+def stale_router(hermes_home: Path) -> tuple[str, str] | None:
+    """(the router version that chats run, the installed one) when the newest trace line, written after the router's
+    files changed, names another version. Hermes keeps the plugin code it loaded until the gateway restarts, and says
+    nowhere which code that is, so the router's own trace lines are the only witness. Without traces: None."""
+    folder = board._plugin_folder(hermes_home, "polytropos-router")
+    installed = board.plugin_version(folder) if folder else None
+    try:
+        changed = (folder / "plugin.yaml").stat().st_mtime if installed else None
+    except OSError:
+        return None
+    last = next((r for r in reversed(board.traces(str(hermes_home))) if r.get("v")), None) if changed else None
+    when = last.get("time") if last else None
+    if not isinstance(when, (int, float)) or when < changed or str(last["v"]) == installed:
+        return None
+    return str(last["v"]), installed
+
+
+def check_gateway_code(ctx: DoctorContext) -> list[CheckResult]:
+    stale = stale_router(ctx.hermes_home)
+    if stale is None:
+        return []
+    return [CheckResult("warn", f"chats still run router {stale[0]}, and {stale[1]} is installed",
+                        "The gateway keeps the plugin code it loaded until it restarts. A restart interrupts the "
+                        "chats that are running", "hermes gateway restart")]
+
+
 CHECKS = (check_hermes, check_plugins, check_freellmapi, check_node, check_router, check_old_router_section,
-          check_programs, check_canary, check_fit, check_key_files, check_profiles, check_ponytail, check_superpowers,
-          check_sleep, check_memory)
+          check_gateway_code, check_programs, check_rtk, check_canary, check_fit, check_key_files, check_profiles,
+          check_ponytail, check_superpowers, check_sleep, check_memory)
+# No network beyond this machine and well under a second together, so the dashboard can poll them. The router and
+# memory checks may ask a cloud endpoint, and the programs checks start a process per program.
+QUICK = (check_hermes, check_plugins, check_freellmapi, check_old_router_section, check_gateway_code, check_rtk,
+         check_key_files)
+PARTS = {"freellmapi": "freellmapi", "node": "freellmapi", "router": "polytropos-router",
+         "old_router_section": "polytropos-router", "gateway_code": "polytropos-router", "rtk": "rtk",
+         "canary": "stack-canary", "fit": "ollama", "ponytail": "ponytail", "superpowers": "superpowers",
+         "memory": "holographic"}
 
 
-def run_checks(ctx: DoctorContext) -> list[CheckResult]:
+def check_name(check: Callable) -> str:
+    return check.__name__.removeprefix("check_")
+
+
+def run_checks(ctx: DoctorContext, checks: tuple | None = None) -> list[CheckResult]:
+    """Every check (or only these), each result with its id and part. A check that raises becomes one fail."""
     results: list[CheckResult] = []
-    for check in CHECKS:
+    seen: Counter = Counter()
+    for check in CHECKS if checks is None else checks:
+        name = check_name(check)
         try:
-            results += check(ctx)
+            found = check(ctx)
         except Exception as e:  # one broken check must not hide the others
-            results.append(CheckResult("fail", f"check {check.__name__.removeprefix('check_')} failed",
-                                       f"{type(e).__name__}: {e}"))
+            found = [CheckResult("fail", f"check {name} failed", f"{type(e).__name__}: {e}")]
+        for r in found:
+            key = f"{name}.{r.id}" if r.id else name
+            seen[key] += 1
+            results.append(replace(r, id=key if seen[key] == 1 else f"{key}.{seen[key]}",
+                                   part=r.part or PARTS.get(name, "polytropos")))
     return results
 
 

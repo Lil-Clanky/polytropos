@@ -1,0 +1,42 @@
+"""What needs the user's attention in a profile, for the dashboard to poll: the doctor's quick checks, run in this
+process at most every 15 seconds, and the failures and warnings of the last full doctor run."""
+
+import time
+from dataclasses import asdict
+from pathlib import Path
+from typing import Callable
+
+from . import actions, board, cli, doctor, programs
+
+TTL = 15.0
+LEVELS = ("fail", "warn", "info")
+
+
+def quick(home: Path, hermes_version: str | None) -> list[dict]:
+    """The quick checks' results. Without a Hermes version there is nothing to compare, so that check stays out."""
+    path = cli._repo_file("versions.lock")
+    lock = programs.load_lock(path) if path else {}
+    checks = tuple(c for c in doctor.QUICK if hermes_version or c is not doctor.check_hermes)
+    ctx = cli.doctor_context(home, lock, cli.Effects(), hermes_version)
+    return [asdict(r) for r in doctor.run_checks(ctx, checks)]
+
+
+def _item(result: dict, home: Path) -> dict:
+    return {"id": result.get("id") or "", "part": result.get("part") or "polytropos", "level": result.get("status"),
+            "title": result.get("label") or "", "detail": result.get("detail") or "",
+            "fix": actions.fix_of(result.get("fix") or "", home)}
+
+
+def view(home: Path, hermes_version: str | None = None, *, now: Callable[[], float] = time.monotonic) -> dict:
+    """{"items": [...], "checked_at": when the quick checks ran, "doctor_at": when the last full run ran or null}."""
+    fresh = board.cached(("attention", str(home)), lambda: {"results": quick(home, hermes_version),
+                                                            "checked_at": time.time()}, ttl=TTL, now=now)
+    items = [_item(r, home) for r in fresh["results"] if r.get("status") in LEVELS]
+    last, quick_checks = board.last_doctor(home), {doctor.check_name(c) for c in doctor.QUICK}
+    titles = {item["title"] for item in items}
+    for r in (last or {}).get("results") or []:  # what only the full run sees; the quick checks are newer
+        if isinstance(r, dict) and r.get("status") in ("fail", "warn") and r.get("label") not in titles \
+                and str(r.get("id") or "").split(".")[0] not in quick_checks:
+            items.append(_item(r, home))
+    items.sort(key=lambda item: LEVELS.index(item["level"]))
+    return {"items": items, "checked_at": fresh["checked_at"], "doctor_at": last.get("time") if last else None}

@@ -274,7 +274,8 @@ def test_the_api_routes_answer(tmp_home, monkeypatch):
     assert client.get("/api/plugins/polytropos/traces?kind=nope").status_code == 400
     assert client.get("/api/plugins/polytropos/summary").json()["requests"] == 1
     assert client.get("/api/plugins/polytropos/skills").json()["installed"] is False
-    assert client.get("/api/plugins/polytropos/doctor").json() == {"running": False, "exit_code": None, "last": None}
+    assert client.get("/api/plugins/polytropos/doctor").json() == {"running": False, "exit_code": None, "last": None,
+                                                                   "job": None, "error": None, "lines": []}
 
     # a save, through stand-ins for Hermes's config functions
     (home / "config.yaml").write_text(yaml.safe_dump({"model": {"api_key": "${FREELLMAPI_API_KEY}"}}))

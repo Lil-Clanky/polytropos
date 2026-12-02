@@ -1,63 +1,25 @@
 """Check the pinned programs against their upstream releases and print the updates as JSON."""
 
 import argparse
+import importlib.util
 import json
 import re
 import sys
 import tomllib
-import urllib.request
 from pathlib import Path
-from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-GITHUB = "https://api.github.com/repos/"
-Fetch = Callable[[str], bytes]
-
-# component -> (lock section, GitHub repo or None for a package registry, key holding the current value)
-COMPONENTS = {
-    "freellmapi": ("freellmapi", "tashfeenahmed/freellmapi", "tag"),
-    "freellmapi-cli": ("freellmapi", None, "cli_version"),
-    "rtk": ("rtk", "rtk-ai/rtk", "version"),
-    "graphify": ("graphify", None, "version"),
-    "ast-grep": ("ast-grep", None, "version"),
-    "ponytail": ("plugins.ponytail", "DietrichGebert/ponytail", "tag"),
-    "superpowers": ("plugins.superpowers", "obra/superpowers", "tag"),
-}
+# The release lookups live in the plugin, whose dashboard checks for updates with them too.
+_spec = importlib.util.spec_from_file_location("polytropos_releases", ROOT / "plugins" / "polytropos" / "releases.py")
+releases = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(releases)
+GITHUB, COMPONENTS, Fetch, http_fetch = releases.GITHUB, releases.COMPONENTS, releases.Fetch, releases.http_fetch
+parse_version, newer, latest_tag = releases.parse_version, releases.newer, releases.latest_tag
+pypi_version, npm_version = releases.pypi_version, releases.npm_version
 PACK_REPOS = {"ponytail": "DietrichGebert/ponytail", "superpowers": "obra/superpowers"}
-
-
-def http_fetch(url: str) -> bytes:
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "polytropos-check"}), timeout=30) as r:
-        return r.read()
-
-
-def parse_version(tag: str) -> tuple[int, ...]:
-    return tuple(int(n) for n in re.findall(r"\d+", tag))
-
-
-def newer(a: str, b: str) -> bool:
-    return parse_version(a) > parse_version(b)
-
-
-def latest_tag(repo: str, fetch: Fetch) -> str:
-    try:
-        return json.loads(fetch(f"{GITHUB}{repo}/releases/latest"))["tag_name"]
-    except (OSError, KeyError, ValueError):
-        names = [t["name"] for t in json.loads(fetch(f"{GITHUB}{repo}/tags")) if parse_version(t["name"])]
-        if not names:
-            raise ValueError(f"{repo} has no version tags")
-        return max(names, key=parse_version)
-
-
-def pypi_version(package: str, fetch: Fetch) -> str:
-    return json.loads(fetch(f"https://pypi.org/pypi/{package}/json"))["info"]["version"]
-
-
-def npm_version(package: str, fetch: Fetch) -> str:
-    return json.loads(fetch(f"https://registry.npmjs.org/{package}/latest"))["version"]
 
 
 def update_lock(path: Path, section: str, values: dict[str, str]) -> bool:
@@ -82,17 +44,8 @@ def update_lock(path: Path, section: str, values: dict[str, str]) -> bool:
 def find_updates(lock_path: Path, fetch: Fetch) -> list[dict[str, str]]:
     lock = tomllib.loads(lock_path.read_text())
     found = []
-    for name, (section, repo, key) in COMPONENTS.items():
-        table = lock
-        for part in section.split("."):
-            table = table[part]
-        current = table[key]
-        if repo:
-            latest = latest_tag(repo, fetch)
-        elif name == "freellmapi-cli":
-            latest = npm_version("freellmapi", fetch)
-        else:
-            latest = pypi_version(table["package"], fetch)
+    for name in COMPONENTS:
+        current, latest = releases.pinned(lock, name), releases.latest_version(name, lock, fetch)
         if newer(latest, current):
             found.append({"component": name, "current": current, "latest": latest})
     return found

@@ -218,8 +218,8 @@ def test_doctor_checks_plugins_in_an_installed_home_without_a_pack_file(tmp_home
         (home / "plugins" / ".install-metadata.json").write_text(json.dumps(kept))
         assert cli.handle(parse("doctor"), cli.Effects(run=FakeRun(), ask=no_questions)) == 1
         out = capsys.readouterr().out
-        assert "fail  plugin Lil-Clanky/polytropos#plugins/polytropos is not installed\n" \
-               "        install Polytropos again, see Install in its README" in out
+        assert "fail  plugin Lil-Clanky/polytropos#plugins/polytropos is not installed: " \
+               "Install Polytropos again, as Install in its README says\n" in out
         assert "fail  plugin Lil-Clanky/polytropos#plugins/polytropos_router is not installed" in out
 
 

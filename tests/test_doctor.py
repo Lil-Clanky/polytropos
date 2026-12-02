@@ -98,8 +98,8 @@ def test_ponytail_without_an_install_record_is_no_failure(ctx):
     ctx.pack = {"plugins": [{"repo": pin["repo"], "ref": pin["commit"], "name": "ponytail"}]}
     ctx.run = lambda argv, **kw: pytest.fail(f"unexpected command: {argv}")
     r = only(d.check_plugins(ctx))
-    assert r.status == "warn" and r.label == "plugin DietrichGebert/ponytail is not installed"
-    assert r.fix == "hermes polytropos install --only ponytail"
+    assert r.status == "info" and r.label == "plugin DietrichGebert/ponytail is not installed"
+    assert r.fix == "" and "does not accept ponytail's plugin.json" in r.detail  # a fix would end in the same refusal
     (ctx.hermes_home / "plugins" / "ponytail" / ".git").mkdir(parents=True)  # as Polytropos 0.1.1 cloned it
     r = only(d.check_plugins(ctx))
     assert r.status == "info" and r.label == "plugin ponytail was installed without Hermes's installer"
@@ -108,7 +108,14 @@ def test_ponytail_without_an_install_record_is_no_failure(ctx):
 def test_freellmapi_not_running(ctx):
     ctx.http_get = lambda url, headers: (0, b"")
     r = only(d.check_freellmapi(ctx))
-    assert r.status == "fail" and "not running" in r.label and r.fix == "hermes polytropos install"
+    assert r.status == "fail" and "not running" in r.label and r.fix == "hermes polytropos install --only freellmapi"
+    state = State()
+    set_mode(state, "freellmapi", "external")
+    save_state(state)
+    r = only(d.check_freellmapi(ctx))  # an install would put a managed FreeLLMAPI in place of the user's own
+    assert r.fix == "" and "external mode" in r.detail
+    ctx.platform = "win32"
+    assert "desktop app" in only(d.check_freellmapi(ctx)).detail
 
 
 def test_freellmapi_port_taken_by_another_program(ctx):
@@ -166,7 +173,7 @@ def test_node_outside_freellmapis_range_fails_unless_freellmapi_is_external(ctx)
     node = {"version": "v18.20.0"}
     ctx.run = lambda argv, **kw: SimpleNamespace(returncode=0, stdout=node["version"] + "\n", stderr="")
     r = only(d.check_node(ctx))  # FreeLLMAPI is not installed yet
-    assert r.status == "fail" and "v18.20.0" in r.label and "https://nodejs.org" in r.fix
+    assert r.status == "fail" and "v18.20.0" in r.label and "https://nodejs.org" in r.detail and r.fix == ""
     state = State()
     set_mode(state, "freellmapi", "managed")
     save_state(state)
@@ -372,11 +379,14 @@ def test_profiles(ctx):
     assert len(d.check_profiles(ctx)) == 2
 
 
-def test_ponytail_and_superpowers_only_when_installed(ctx):
+def test_ponytail_and_superpowers_only_when_installed(ctx, monkeypatch):
+    for name in ("PONYTAIL_DEFAULT_MODE", "XDG_CONFIG_HOME"):  # the level from the test's own home only
+        monkeypatch.delenv(name, raising=False)
     assert d.check_ponytail(ctx) == [] and d.check_superpowers(ctx) == []
     (ctx.hermes_home / "plugins" / "ponytail").mkdir()
     (ctx.hermes_home / "plugins" / "superpowers").mkdir()
-    assert "PONYTAIL_DEFAULT_MODE=off" in only(d.check_ponytail(ctx)).detail
+    r = only(d.check_ponytail(ctx))
+    assert "about 700 tokens" in r.label and "PONYTAIL_DEFAULT_MODE" in r.detail and "config.json" in r.detail
     assert "not verified" in only(d.check_superpowers(ctx)).label
 
 

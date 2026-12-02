@@ -6,13 +6,13 @@ The handlers are plain functions, so Hermes runs them on its thread pool: they r
 
 import importlib
 import importlib.util
-import os
 import shutil
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query
 
@@ -45,7 +45,6 @@ recall = importlib.import_module(_pkg.__name__ + ".recall")
 programs = importlib.import_module(_pkg.__name__ + ".programs")
 _reindex: dict[str, subprocess.Popen] = {}  # profile -> qmd indexing its notes folder
 router = APIRouter()
-_jobs: dict[str, subprocess.Popen] = {}  # profile -> its running doctor
 _jobs_lock = threading.Lock()
 _own_lock = threading.RLock()
 
@@ -230,40 +229,80 @@ def put_settings(section: str, values: dict = Body(...)):
     return {"saved": [key for key, _, _ in planned], "view": _settings_view(home)}
 
 
-def _doctor_command() -> list[str]:
-    """`hermes polytropos doctor` with the Hermes that runs this dashboard, started as Hermes starts its own."""
-    args = ["polytropos", "doctor"]
-    try:
-        import hermes_cli
-        from hermes_cli._launchers import runtime_command
-        return runtime_command(Path(hermes_cli.__file__).resolve().parent.parent, args)
-    except Exception:  # a Hermes without it: its own interpreter and module
-        return [sys.executable, "-m", "hermes_cli.main", *args]
+# --- cli work package: the doctor as a job, the actions, the jobs, attention and the parts (docs/dev/actions.md)
+
+actions = importlib.import_module(_pkg.__name__ + ".actions")
+jobs = importlib.import_module(_pkg.__name__ + ".jobs")
+attention = importlib.import_module(_pkg.__name__ + ".attention")
+parts = importlib.import_module(_pkg.__name__ + ".parts")
 
 
 @router.get("/doctor")
 def doctor():
+    """The doctor's last saved run, and its newest job in this dashboard: whether it runs, its exit code, and why it
+    failed with its last lines of output."""
     home = _home()
-    with _jobs_lock:
-        job = _jobs.get(str(home))
-        running = job is not None and job.poll() is None
-        code = None if job is None or running else job.returncode
-    return {"running": running, "exit_code": code, "last": board.last_doctor(home)}
+    job = jobs.latest(home, "doctor.run")
+    view = job.view() if job else {}
+    return {"running": view.get("state") == "running", "exit_code": job.code if job else None,
+            "last": board.last_doctor(home), "job": view.get("id"), "error": view.get("error"),
+            "lines": view.get("lines", [])}
 
 
 @router.post("/doctor")
 def run_doctor():
-    """Run `hermes polytropos doctor` for this profile in its own process, which keeps the profile; it saves its
-    results where GET /doctor reads them. One run per profile at a time."""
-    home = _home()
-    with _jobs_lock:
-        job = _jobs.get(str(home))
-        if job is not None and job.poll() is None:
-            raise HTTPException(status_code=409, detail="The doctor is already running for this profile")
-        try:
-            _jobs[str(home)] = subprocess.Popen(
-                _doctor_command(), env={**os.environ, "HERMES_HOME": str(home)},
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError as error:
-            raise HTTPException(status_code=500, detail=f"The doctor could not start: {type(error).__name__}")
-    return {"running": True}
+    """Run `hermes polytropos doctor` for this profile as a job, in a process with this profile's environment. It
+    saves its results where GET /doctor reads them. One run per profile at a time."""
+    try:
+        started = actions.start("doctor.run", {}, _home())
+    except jobs.Busy:
+        raise HTTPException(status_code=409, detail="The doctor is already running for this profile")
+    except OSError as error:
+        raise HTTPException(status_code=500, detail=f"The doctor could not start: {type(error).__name__}")
+    return {"running": True, "job": started["job"]}
+
+
+@router.get("/actions")
+def list_actions():
+    return actions.listing(_home())
+
+
+@router.post("/actions/{action_id}")
+def run_action(action_id: str, body: Any = Body(default=None)):
+    """Start an action for this profile: {"job": id} for a slow one, {"result": ...} for an instant one."""
+    body = {} if body is None else body
+    if not isinstance(body, dict) or set(body) - {"args"}:
+        raise HTTPException(status_code=400, detail='The body must be {"args": {...}}')
+    try:
+        return actions.start(action_id, body.get("args", {}), _home())
+    except LookupError:
+        raise HTTPException(status_code=404, detail="There is no such action")
+    except actions.BadArgs as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except (actions.Unavailable, jobs.JobError) as error:  # JobError: an instant action that failed
+        raise HTTPException(status_code=409, detail=str(error))
+    except jobs.Busy:
+        raise HTTPException(status_code=409, detail="This action is already running for this profile")
+    except OSError as error:
+        raise HTTPException(status_code=500, detail=f"The action could not start: {type(error).__name__}")
+
+
+@router.get("/jobs/{job_id}")
+def get_job(job_id: str):
+    try:
+        found = jobs.get(_home(), job_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="That is not a job id")
+    if found is None:
+        raise HTTPException(status_code=404, detail="This profile has no such job")
+    return found
+
+
+@router.get("/attention")
+def get_attention():
+    return attention.view(_home(), _hermes_version())
+
+
+@router.get("/parts")
+def get_parts():
+    return parts.view(_home())

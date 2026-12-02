@@ -69,6 +69,7 @@ class Effects:
     http_get: Callable[[str, dict], tuple[int, bytes]] = _default_get
     download: Callable[[str, Path], None] | None = None
     freellm: FreeLLM | None = None
+    yes: bool = False  # --yes: no question waits for a terminal, as when the dashboard runs a command
 
     def fl(self) -> FreeLLM:
         if self.freellm is None:
@@ -77,22 +78,31 @@ class Effects:
 
 
 def _answer(fx: Effects, prompt: str) -> str:
+    """What the user typed; with --yes the default, which an empty answer stands for."""
+    if fx.yes:
+        print(f"{prompt}(--yes: the default)")
+        return ""
     try:
         return fx.ask(prompt).strip()
     except EOFError:
         return ""
 
 
-def _yes(fx: Effects, question: str) -> bool | None:
-    """True on y or yes. None when there is no terminal to ask, which callers may take as no."""
+def _yes(fx: Effects, question: str, needs: str | None = None) -> bool | None:
+    """True on y or yes. None when there is no terminal to ask, which callers may take as no. --yes answers yes,
+    except to a question that names in needs the flag it takes instead: a large download, a system program or deleted
+    data never follows from --yes alone."""
+    if fx.yes:
+        print(f"{question} " + ("Yes (--yes)." if needs is None else f"No: --yes does not answer this. Use {needs}."))
+        return needs is None
     try:
         return fx.ask(f"{question} [y/N] ").strip().lower() in ("y", "yes")
     except EOFError:
         return None
 
 
-def _ask_router_default(fx: Effects) -> bool | None:
-    return _yes(fx, "Make the Polytropos router the default model (provider polytropos-router, model auto)?")
+def _ask_router_default(fx: Effects, needs: str | None = None) -> bool | None:
+    return _yes(fx, "Make the Polytropos router the default model (provider polytropos-router, model auto)?", needs)
 
 
 def _repo_file(name: str) -> Path | None:
@@ -172,28 +182,36 @@ def _expected_plugins(home: Path, lock: dict) -> dict:
                for name, entry in lock.get("plugins", {}).items()]}
 
 
+def doctor_context(home: Path, lock: dict, fx: Effects, hermes_version: str | None) -> doctor.DoctorContext:
+    return doctor.DoctorContext(home, Path.home(), sys.platform, lock, _expected_plugins(home, lock), fx.run,
+                                fx.http_get, hermes_version)
+
+
 def _doctor(args, fx: Effects) -> int:
     lock = _lock()
     if lock is None:
         return 1
-    home = hermes_home()
-    ctx = doctor.DoctorContext(home, Path.home(), sys.platform, lock, _expected_plugins(home, lock), fx.run,
-                               fx.http_get, _hermes_version(fx))
-    results = doctor.run_checks(ctx)
-    print(doctor.format_report(results))
+    home, as_json = hermes_home(), getattr(args, "json", False)
+    results = doctor.run_checks(doctor_context(home, lock, fx, _hermes_version(fx)))
+    if not as_json:
+        print(doctor.format_report(results))
     try:  # the dashboard shows the last run
         board.save_doctor(home, [asdict(r) for r in results])
     except OSError as err:
-        print(f"The doctor's results were not saved for the dashboard: {err.strerror or type(err).__name__}")
+        print(f"The doctor's results were not saved for the dashboard: {err.strerror or type(err).__name__}",
+              file=sys.stderr if as_json else sys.stdout)
+    if as_json:  # only JSON on stdout, and no question after it
+        from . import actions  # here only: every Hermes process that loads the plugin loads this module
+        print(json.dumps(actions.report(home, [asdict(r) for r in results]), indent=2))
     if any(r.status == "fail" for r in results):
         return 1
-    if _get(_read_config(home), "model.provider") == "polytropos-router":
+    if as_json or _get(_read_config(home), "model.provider") == "polytropos-router":
         return 0
     if not doctor.api_key():  # without the key the router cannot answer
         print("To use the Polytropos router, store FreeLLMAPI's unified API key with: "
               "hermes config set FREELLMAPI_API_KEY <key>")
         return 0
-    answer = _ask_router_default(fx)
+    answer = _ask_router_default(fx, needs="hermes polytropos setup")  # a check changes no model on --yes
     if answer is None:
         print("To make the Polytropos router the default model, run: hermes polytropos setup")
     elif answer:
@@ -414,12 +432,15 @@ def _install(args, fx: Effects) -> int:
         save_state(state)
     if not only or "ponytail" in only:
         _ponytail(home, lock, fx, asked="ponytail" in only)
-    for p in progs:
-        chosen = p.name in only if only else not p.optional or args.all_optional or _yes(fx, f"Install {p.name}?")
+    for p in progs:  # an optional program is a download or a system program: named, never --yes alone
+        chosen = p.name in only if only else not p.optional or args.all_optional or _yes(
+            fx, f"Install {p.name}?", needs=f"--only {p.name} or --all-optional")
         if chosen and not _install_program(p, state, profile, fx):
             failed += 1
-    # memory only when named or answered: never with --all-optional, it changes how the agent remembers
-    if ("memory" in only if only else _yes(fx, "Set up memory (Holographic, local embeddings, a notes folder)?")) \
+    # memory only when named or answered: never with --all-optional, it changes how the agent remembers, and it pulls
+    # an embedding model
+    if ("memory" in only if only else _yes(fx, "Set up memory (Holographic, local embeddings, a notes folder)?",
+                                           needs="--only memory")) \
             and not _install_memory(args, home, state, fx, lock):
         failed += 1
     if failed:
@@ -547,12 +568,13 @@ def _install_vault(folder: Path, home: Path, state: State, fx: Effects) -> bool:
                          again="hermes polytropos install --only memory")
 
 
-def _remove_embedding_model(entry: dict, fx: Effects) -> None:
-    """Delete the embedding model the memory part pulled, after a yes: another program may use it too."""
+def _remove_embedding_model(entry: dict, fx: Effects, remove: bool = False) -> None:
+    """Delete the embedding model the memory part pulled, after a yes or --remove-embedding-model: another program may
+    use it too."""
     model, root = entry.get("version"), entry.get("ollama")
     if not model or not root:
         return
-    if not _yes(fx, f"Delete the embedding model {model} from Ollama?"):
+    if not (remove or _yes(fx, f"Delete the embedding model {model} from Ollama?", needs="--remove-embedding-model")):
         print(f"The embedding model {model} stays in Ollama. Remove it with ollama rm {model}.")
         return
     if _ollama(root, "/api/delete", {"model": model}, method="DELETE", timeout=30) is None:
@@ -593,9 +615,17 @@ def _adopt(args, fx: Effects) -> int:
 # --- update and rollback ---
 
 def _update_programs(lock: dict, state: State, profile: str, fx: Effects) -> int:
-    """Default programs, plus the optional ones this profile installed, at the new pins."""
-    chosen = [p for p in _programs(lock)
-              if not p.optional or profile in state.shared.get(p.name, {}).get("profiles", [])]
+    """Default programs, plus the optional ones this profile installed, at the new pins. A program that was there
+    before Polytropos installed anything stays as its owner keeps it."""
+    chosen = []
+    for p in _programs(lock):
+        entry = state.shared.get(p.name, {})
+        if p.optional and profile not in entry.get("profiles", []):
+            continue
+        if entry.get("installed_by_us") is False:
+            print(f"{p.name} was installed outside Polytropos, so update leaves it as it is.")
+            continue
+        chosen.append(p)
     return sum(not _install_program(p, state, profile, fx, add_integrations=False) for p in chosen)
 
 
@@ -674,8 +704,9 @@ def _update(args, fx: Effects) -> int:
 
 
 def _rollback(args, fx: Effects) -> int:
-    if not _yes(fx, "Restore FreeLLMAPI from the backup of its last update? The database and keys go back to "
-                    "that backup, so changes made since the update are lost."):
+    if not (args.discard_changes or _yes(fx, "Restore FreeLLMAPI from the backup of its last update? The database and "
+                                             "keys go back to that backup, so changes made since the update are lost.",
+                                         needs="--discard-changes")):
         print("Nothing changed.")
         return 0
     result = fx.fl().rollback()
@@ -816,7 +847,7 @@ def _uninstall(args, fx: Effects) -> int:
                 elif part in progs:
                     _remove_program(progs[part], fx)
                 elif part == "embedding-model":
-                    _remove_embedding_model(entry, fx)
+                    _remove_embedding_model(entry, fx, args.remove_embedding_model)
                 else:
                     print(f"Polytropos cannot remove {part} without versions.lock. Remove it yourself.")
         except (subprocess.CalledProcessError, OSError, RuntimeError) as err:
@@ -829,7 +860,8 @@ def _uninstall(args, fx: Effects) -> int:
     if args.purge_data:
         if "freellmapi" in state.shared:
             print(f"FreeLLMAPI is still in use or was not removed, so {fl.root} stays.")
-        elif _answer(fx, f"Type yes to delete {fl.root} with FreeLLMAPI's database, keys and backups: ") == "yes":
+        elif fx.yes or _answer(fx, f"Type yes to delete {fl.root} with FreeLLMAPI's database, keys and backups: ") \
+                == "yes":  # --purge-data is the flag that deleting the data takes; --yes then answers for it
             shutil.rmtree(fl.root, ignore_errors=True)
             print(f"Deleted {fl.root}.")
         else:
@@ -932,7 +964,8 @@ _COMMANDS = {"doctor": _doctor, "setup": _setup, "install": _install, "adopt": _
 def setup_parser(parser: argparse.ArgumentParser) -> None:
     # The dest must differ from Hermes's own `command`, which names `polytropos` itself.
     sub = parser.add_subparsers(dest="polytropos_command", required=True, metavar="<command>")
-    sub.add_parser("doctor", help="check the Polytropos setup")
+    p = sub.add_parser("doctor", help="check the Polytropos setup")
+    p.add_argument("--json", action="store_true", help="print the results as JSON")
     sub.add_parser("setup", help="write the router settings for FreeLLMAPI")
     p = sub.add_parser("install", help="install FreeLLMAPI, ponytail and the pinned programs")
     p.add_argument("--all-optional", action="store_true", help="also install every optional program")
@@ -945,13 +978,23 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     p.add_argument("component", nargs="?", choices=("freellmapi", "programs", "all"), default="all")
     p = sub.add_parser("rollback", help="restore FreeLLMAPI from the backup of its last update")
     p.add_argument("part", choices=("freellmapi",))
+    p.add_argument("--discard-changes", action="store_true",
+                   help="restore without asking, and lose what changed in FreeLLMAPI since the update")
     p = sub.add_parser("canary", help="run the stack-canary tool checks on the cloud models")
     p.add_argument("canary_command", choices=("run",))
     sub.add_parser("status", help="show FreeLLMAPI health, the guard verdict and the last router decision")
     p = sub.add_parser("uninstall", help="remove what Polytropos installed and restore the config")
     p.add_argument("--purge-data", action="store_true",
-                   help="also delete FreeLLMAPI's database and keys after you type yes")
+                   help="also delete FreeLLMAPI's database and keys after you type yes, or with --yes")
+    p.add_argument("--remove-embedding-model", action="store_true",
+                   help="also delete the embedding model that the memory part pulled into Ollama, without asking")
+    for p in sub.choices.values():  # every command takes it, so the dashboard can run any of them
+        p.add_argument("--yes", action="store_true",
+                       help="answer yes to the questions that are safe to answer so; a large download, a system "
+                            "program or deleting data still takes its own flag")
 
 
 def handle(args: argparse.Namespace, fx: Effects | None = None) -> int:
-    return _COMMANDS[args.polytropos_command](args, fx or Effects())
+    fx = fx or Effects()
+    fx.yes = fx.yes or getattr(args, "yes", False)
+    return _COMMANDS[args.polytropos_command](args, fx)
