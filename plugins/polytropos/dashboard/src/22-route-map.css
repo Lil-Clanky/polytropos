@@ -1,0 +1,39 @@
+/* the route map: the request's path, drawn left to right; passed-over models branch off below */
+.poly-map { overflow-x: auto; padding: 10px 2px 4px; }
+.poly-map-cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); }
+.poly-map-col { position: relative; padding: 0 6px; }
+.poly-map-branched .poly-map-col { min-height: 158px; }
+.poly-map-line {
+  position: absolute; top: 27px; left: 0; right: 0; height: 2px; background: var(--poly-strong);
+  transform: scaleX(0); transform-origin: left center; animation: poly-draw 0.22s ease-out forwards;
+  animation-delay: calc(var(--poly-i) * 120ms);
+}
+.poly-map-first .poly-map-line { left: 50%; }
+.poly-map-last .poly-map-line { right: 50%; }
+.poly-map-junction {
+  position: absolute; top: 22px; left: calc(50% - 6px); width: 12px; height: 12px; border-radius: 50%; z-index: 1;
+  background: var(--poly-card); border: 2px solid var(--poly-strong); transform: scale(0);
+  animation: poly-pop 0.2s var(--poly-ease) forwards; animation-delay: calc(var(--poly-i) * 120ms + 100ms);
+}
+.poly-map-drop {
+  position: absolute; top: 34px; left: calc(50% - 1px); width: 2px; height: 42px; transform: scaleY(0); transform-origin: top center;
+  animation: poly-drop 0.2s ease-out forwards; animation-delay: calc(var(--poly-i) * 120ms + 150ms);
+}
+.poly-map-drop-skip { background: repeating-linear-gradient(to bottom, var(--poly-muted) 0 4px, transparent 4px 8px); }
+.poly-map-drop-fail { background: var(--poly-bad); }
+.poly-node {
+  position: relative; z-index: 1; background: var(--poly-card); border: 1px solid var(--poly-line); border-radius: var(--poly-radius);
+  padding: 8px 10px; font-size: 0.8rem; min-height: 54px; opacity: 0;
+  animation: poly-node-in 0.3s var(--poly-ease) forwards; animation-delay: calc(var(--poly-i) * 120ms + 60ms);
+}
+.poly-map-branch .poly-node { margin-top: 76px; }
+.poly-node-title { font-weight: 600; font-size: 0.86rem; overflow-wrap: anywhere; }
+.poly-node-up { color: var(--poly-muted); font-family: var(--poly-mono); font-size: 0.72rem; }
+.poly-node-sub { color: var(--poly-muted); margin-top: 3px; line-height: 1.35; overflow-wrap: anywhere; }
+.poly-node-sub strong { color: var(--poly-text); font-weight: 500; }
+.poly-node-skip { border-style: dashed; }
+.poly-node-fail { border-color: color-mix(in srgb, var(--poly-bad) 55%, var(--poly-line)); }
+.poly-node-error { border-color: var(--poly-bad); }
+.poly-node-answer { border-color: var(--poly-local); animation: poly-node-in 0.3s var(--poly-ease) forwards, poly-glow 1.4s ease-out forwards; animation-delay: calc(var(--poly-i) * 120ms + 60ms), calc(var(--poly-i) * 120ms + 200ms); }
+.poly-node-memory { color: var(--poly-ok-text); margin-top: 3px; }
+.poly-node-dropped { color: var(--poly-warn-text); }

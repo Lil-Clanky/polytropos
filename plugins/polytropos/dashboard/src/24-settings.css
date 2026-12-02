@@ -1,0 +1,39 @@
+/* settings */
+.poly-settings-card { transition: border-color 0.25s; }
+.poly-dirty { border-color: var(--poly-strong); }
+.poly-applies { color: var(--poly-muted); font-size: 0.78rem; }
+.poly-unsaved { color: var(--poly-warn-text); font-weight: 600; }
+.poly-form { display: flex; flex-direction: column; }
+.poly-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 8px 24px; padding: 12px 0; border-bottom: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent); }
+.poly-field:last-child { border-bottom: 0; }
+.poly-field-label { font-size: 0.9rem; font-weight: 500; }
+.poly-field-help { color: var(--poly-muted); font-size: 0.8rem; margin-top: 3px; }
+.poly-field-error { color: var(--poly-bad-text); font-size: 0.8rem; margin-top: 4px; }
+.poly-field-control { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; min-width: 0; }
+.poly-input-num { width: 8.5rem; font-variant-numeric: tabular-nums; }
+.poly-inline-label { display: inline-flex; align-items: center; gap: 6px; color: var(--poly-muted); font-size: 0.8rem; }
+.poly-save-done { border-color: color-mix(in srgb, var(--poly-local) 60%, transparent); }
+
+/* routes: rows slide to their new place (FLIP: JS sets --poly-flip and poly-flip-from, this transition takes them home) */
+.poly-routes { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); margin-bottom: 6px; }
+.poly-route { background: var(--poly-sunk); border: 1px solid var(--poly-line); padding: 10px 12px; }
+.poly-route-head { font-size: 0.88rem; margin-bottom: 8px; }
+.poly-route-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.poly-route-item { display: flex; align-items: center; gap: 8px; background: var(--poly-card); border: 1px solid var(--poly-line); padding: 6px 8px; transform: translateY(0); transition: transform 0.3s var(--poly-ease); }
+.poly-route-item.poly-flip-from { transform: translateY(var(--poly-flip, 0)); transition: none; }
+.poly-route-n { width: 18px; text-align: center; color: var(--poly-muted); font-size: 0.76rem; font-variant-numeric: tabular-nums; }
+.poly-route-slot { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.poly-route-buttons { display: inline-flex; gap: 2px; }
+.poly-route-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+.poly-hints { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.poly-hint { display: flex; align-items: center; gap: 8px; }
+.poly-hint .poly-mono { min-width: 7rem; }
+.poly-chipedit { width: 100%; }
+.poly-chiplist { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.poly-chipedit-item { display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; padding: 2px 4px 2px 9px; border: 1px solid var(--poly-line); background: var(--poly-sunk); animation: poly-pop-in 0.25s var(--poly-ease); }
+.poly-chipedit-item button { font: inherit; background: none; border: 0; color: var(--poly-muted); cursor: pointer; width: 20px; height: 20px; }
+.poly-chipedit-item button:hover { color: var(--poly-text); background: var(--poly-card); }
+
+@media (max-width: 720px) {
+  .poly-field { grid-template-columns: 1fr; }
+}

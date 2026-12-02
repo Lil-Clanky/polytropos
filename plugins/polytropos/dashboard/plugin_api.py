@@ -92,8 +92,14 @@ def status():
     def make():
         data = board.status(home, _key(), hermes_version=_hermes_version())
         data["memory"] = recall.status(home, board.config(home))
+        data["api_version"] = _API_VERSION  # foundation
         return data
     return board.cached(("status", str(home)), make)
+
+
+# --- foundation: the plugin version this process imported. After an update the browser loads the new page while the
+# dashboard runs this code until it restarts; the page compares the two and asks for the restart.
+_API_VERSION = board.plugin_version(_PACKAGE)
 
 
 @router.get("/memory")

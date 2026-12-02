@@ -316,7 +316,7 @@ The call uses free quota and adds its latency to the start of every turn. There 
 
 ## Dashboard
 
-The polytropos plugin adds a tab to Hermes's web dashboard (`hermes dashboard`), through Hermes's dashboard plugin system. The files are in `plugins/polytropos/dashboard/`: `manifest.json`, the page in `dist/index.js` and `dist/style.css`, and the server side in `plugin_api.py`, which uses `plugins/polytropos/board.py`. Hermes shows the tab when the plugin is enabled in the profile, which the pack install does. On Hermes v0.23.2 the manifest's `name` must equal the plugin's name, `polytropos`.
+The polytropos plugin adds a tab to Hermes's web dashboard (`hermes dashboard`), through Hermes's dashboard plugin system. The files are in `plugins/polytropos/dashboard/`: `manifest.json`, the page in `dist/index.js` and `dist/style.css` (built from `src/`, see [dev/dashboard.md](dev/dashboard.md)), and the server side in `plugin_api.py`, which uses `plugins/polytropos/board.py`. Hermes shows the tab when the plugin is enabled in the profile, which the pack install does. On Hermes v0.23.2 the manifest's `name` must equal the plugin's name, `polytropos`.
 
 The tab works on the profile the dashboard shows. Its server side runs in the dashboard's process, or in the profile's plugin host when Hermes runs one, never in the gateway. So it sees files and the services on this machine:
 
@@ -340,7 +340,11 @@ A save writes the changed keys into the profile's `config.yaml` with Hermes's ow
 
 ### Cards and theme
 
-The tab's cards on Hermes's own pages use the slots `analytics:top` (local against cloud over 7 days), `skills:top` (Polymetis) and `header-right` (a status dot). The page uses only Hermes's theme variables, so it follows the theme, light themes included, and every animation stops when the system asks for reduced motion. Hermes's desktop app and TUI show a settings form for `guard_hook` and `awake` from the `config_schema` in the plugin's `plugin.yaml`.
+The tab's cards on Hermes's own pages use the slots `analytics:top` (where the router's requests went, local or cloud, over 7 or 30 days), `skills:top` (Polymetis) and `header-right` (a status dot). The page uses only Hermes's theme variables, so it follows the theme, light themes included, and every animation stops when the system asks for reduced motion. Hermes's desktop app and TUI show a settings form for `guard_hook` and `awake` from the `config_schema` in the plugin's `plugin.yaml`.
+
+<!-- foundation: views in the URL, what needs attention, the restart banner -->
+Each view has its own address, such as `/polytropos?view=log`, so reload, Back and Forward keep the view; links in the tab move within the dashboard without loading it again, under a base path too. When the server side has `/attention`, the Overview starts with what needs attention, worst first, each with a button for a fix the server runs or a command to copy, and the status dot shows the worst of them, or a warning when the list cannot be read. A fix's button runs only an action the server lists as available, after the confirmation the server asks for. Without `/attention`, the Overview shows the router notes and the dot follows the health. `GET /status` names `api_version`, the plugin version the dashboard process imported at its start. After an update the browser loads the new page at once while the dashboard runs the old server side until it restarts, so when the two versions differ the tab says "Restart hermes dashboard to finish the update". A part of the tab that fails shows its error with a Reload button, and a card on Hermes's own pages that fails shows nothing. On a plugin SDK of another major version than 1 the tab shows a notice and adds no cards.
+<!-- /foundation -->
 
 ## Settings
 
