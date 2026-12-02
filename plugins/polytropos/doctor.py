@@ -599,7 +599,8 @@ def check_memory(ctx: DoctorContext) -> list[CheckResult]:
             continue
         if redact is not None and redact(text) != text:  # the file name only, never what was found
             out.append(CheckResult("warn", f"{name} may hold a secret, and it goes to every model with each turn",
-                                   f"{path}. Remove the secret: ask Hermes to forget it, or edit the file"))
+                                   f"{path}. Remove the secret: ask Hermes to forget it, or edit the file",
+                                   part="polytropos"))  # Hermes's own memory, with the key warnings: not Holographic
     memory = data.get("memory") if isinstance(data.get("memory"), dict) else {}
     provider = memory.get("provider")
     if provider != "holographic":
