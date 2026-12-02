@@ -358,6 +358,8 @@ python scripts/dashboard_demo.py --hermes /path/to/hermes --port 9200
 
 It starts two stand-in servers that play FreeLLMAPI and Ollama, links the pack's plugin folders and Polymetis into the sandbox, writes a week of made-up router traces, and sends a real turn through Hermes and the router every 30 seconds. Open `http://localhost:9200/polytropos`. Edits to the tab's JavaScript and CSS show after a reload of the page; edits to Python need a restart of the script. Nothing reaches the machine's own Hermes home, FreeLLMAPI or Ollama. Ctrl+C stops it all. The memory part is not set up there; with the script running, `HERMES_HOME=<root>/hermes hermes polytropos install --only memory --vault <folder>` adds it, and the stand-in Ollama plays the embedding model. The prompt about where you live then searches the notes through Hermes's tool search.
 
+With `--webapp` the script also serves Hermes's Desktop in a browser on the port + 12 (`http://127.0.0.1:9212` for the command above), so the Desktop half can be tried: it prints the `hermes webapp` command that opens a one-use sign-in link, and Polytropos is turned on in Capabilities, Plugins. The first run builds the Webapp, which needs node and the network; `--webapp-dist <folder>` serves a prebuilt one. See [Trying the half in a browser](docs/dev/desktop.md#trying-the-half-in-a-browser).
+
 How a release is made and how the weekly update job works is described in the maintainer section of the reference.
 
 ## License

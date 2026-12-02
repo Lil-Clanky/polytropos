@@ -355,6 +355,31 @@ included. No network: FreeLLMAPI's quota, the router's config and Hermes's spawn
 
 CI runs `python scripts/build_desktop.py --check` (`.github/workflows/test.yml`).
 
+## Trying the half in a browser
+
+Hermes v0.23.2, v0.23.3 and main serve the Desktop in a browser too: `hermes webapp`, from the gateway when
+`webapp.enabled` is set in config.yaml. It loads plugin halves the same way (`desktop_plugin_halves.py`), so the
+half can be tried without Electron:
+
+- `scripts/dashboard_demo.py --hermes PATH --port N --webapp` sets `webapp: {enabled: true, host: 127.0.0.1, port:
+  N + 12}` in the sandbox home, builds the bundle once with `hermes webapp --build-only`, starts `hermes gateway run`
+  beside the dashboard, and keeps that gateway running between its turns. Without `--webapp` it removes the block
+  again. The first build needs node and the network (pnpm) and writes `.build/webapp-workspace` and
+  `apps/desktop/dist-webapp` into the Hermes checkout; `--webapp-dist DIR` serves a prebuilt bundle instead
+  (`HERMES_WEBAPP_DIST`, which Hermes never builds).
+- The demo never runs `hermes webapp` itself, so the one-use sign-in link stays out of its log. It prints the command
+  that opens one: `env HERMES_HOME=<sandbox home> HOME=<sandbox HOME> <hermes> webapp`.
+- Polytropos's half is an opt-in package half (`defaultEnabled: false` for a half with a Python marker), so turn it on
+  in Capabilities, Plugins. The browser keeps that choice in its localStorage (`hermes.desktop.pluginDecisions.v2`),
+  so the server cannot turn it on.
+- After an edit in `desktop/src`, run `scripts/build_desktop.py`, then Rescan in Capabilities, Plugins or the
+  palette's Reload desktop plugins.
+
+Seen with Hermes v0.23.2 and a stub bundle (`--webapp-dist` with a bare `index.html`): the gateway served on the
+port + 12 beside the dashboard, the demo's turns ran with that gateway left running, `GET /desktop/dashboard` on the
+`--isolated` demo dashboard answered its own address from the spawn ledger, and Ctrl+C stopped both. The half itself
+has not yet run in the real Webapp bundle, which needs the first build (see Not confirmed).
+
 ## v0.23.3 and main
 
 We build for v0.23.3 and keep main working. What differs for a runtime plugin:
@@ -373,7 +398,8 @@ pages, `api/plugins.ts` (`ctx.rest`, `ctx.socket`), events and their names, `des
 
 ## Not confirmed
 
-Nothing here ran in a real Desktop, a real `hermes serve` or a browser. In particular:
+Nothing here ran in a real Desktop, a real `hermes serve` or a browser; `dashboard_demo.py --webapp` can now show
+the half in the browser-hosted Desktop, but its first run has yet to be done. In particular:
 
 - that the page, the status bar item and its menu look right and fit (the menu is `w-56`), and that keyboard focus
   moves through the menu's three items as in the Desktop's own menus;
@@ -400,9 +426,7 @@ Nothing here ran in a real Desktop, a real `hermes serve` or a browser. In parti
   menu's (the smoke test has a stand-in), and that the chat's next `session.info` names the new model;
 - that `session.info` names the provider of a chat on the router `polytropos-router`, as the router's config names
   it (read from the config, not seen); the pill and Keep on this machine go by it;
-- that the web dashboard opens the right view and profile from `?view=<id>&profile=<name>`, and that a real
-  `hermes dashboard` lands in the spawn ledger with the fields `GET /desktop/dashboard` reads (read from
-  `web_server.py` and `process_identity.py` of v0.23.2, v0.23.3 and main);
+- that the web dashboard opens the right view and profile from `?view=<id>&profile=<name>`;
 - the chat lineage against a real `state.db`: its rule, cap and order are read from v0.23.3's `_CHAIN_STEP_SQL`,
   `_CHAIN_CAP` and `_sql_session_last_active`, and the columns it reads from v0.23.3's DDL; main was not compared.
   With another layout each chat counts its own session only;

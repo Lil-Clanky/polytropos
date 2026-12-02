@@ -65,6 +65,30 @@ def test_run_oneshot_isolates_the_run(tmp_path, monkeypatch):
     assert kw["timeout"] == 5 and kw["stdin"] == subprocess.DEVNULL
 
 
+def test_run_oneshot_can_leave_a_running_gateway_alone(tmp_path, monkeypatch):
+    stopped = []
+    monkeypatch.setattr(hermes_sandbox, "stop_gateway", lambda home: stopped.append(home))
+    monkeypatch.setattr(hermes_sandbox.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="hi\n", stderr=""))
+    home = hermes_sandbox.make_home(tmp_path, {}, [])
+
+    hermes_sandbox.run_oneshot(home, "hi", provider="p", model="m", keep_gateway=True)  # one that serves the Webapp
+    assert stopped == []
+    hermes_sandbox.run_oneshot(home, "hi", provider="p", model="m")
+    assert stopped == [home, home]
+
+
+def test_the_demo_home_serves_the_webapp_only_when_asked(tmp_path):
+    import dashboard_demo
+    polymetis = tmp_path / "polymetis"  # a checkout, so nothing is cloned
+    polymetis.mkdir()
+    home = dashboard_demo.make_home(tmp_path, "http://f", "http://o", polymetis, webapp_port=9212)
+    config = yaml.safe_load((home / "config.yaml").read_text())
+    assert config["webapp"] == {"enabled": True, "host": "127.0.0.1", "port": 9212}
+    home = dashboard_demo.make_home(tmp_path, "http://f", "http://o", polymetis)  # the kept config drops it again
+    assert "webapp" not in yaml.safe_load((home / "config.yaml").read_text())
+
+
 def test_launch_snapshot_filters_labels_and_lists_agents(tmp_home, monkeypatch):
     listing = "PID\tStatus\tLabel\n12\t0\tai.hermes.gateway\n-\t0\tcom.apple.Finder\n-\t0\tio.github.lil-clanky.polytropos.x\n"
     monkeypatch.setattr(hermes_sandbox.sys, "platform", "darwin")

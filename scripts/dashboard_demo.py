@@ -1,12 +1,14 @@
 """A Hermes dashboard with the Polytropos tab and made-up data, to try the tab on this machine.
 
-    python scripts/dashboard_demo.py --hermes PATH_TO_HERMES [--root .sandbox/dashboard] [--port 9200]
+    python scripts/dashboard_demo.py --hermes PATH_TO_HERMES [--root .sandbox/dashboard] [--port 9200] [--webapp]
 
 It starts two stand-in servers that play FreeLLMAPI and Ollama, builds a sandbox Hermes home with the pack's plugins
 linked from this checkout (edits to the tab's JavaScript and CSS show after a browser reload; Python edits need a
 restart of this script), writes a week of made-up router traces, and starts `hermes dashboard`. Every --every seconds
 it sends a real turn through Hermes and the router to the stand-ins, so the routing log moves. Nothing reaches the
 machine's own Hermes home, FreeLLMAPI or Ollama: the sandbox has its own HOME and HERMES_HOME. Ctrl+C stops it all.
+With --webapp it also serves Hermes's Desktop in a browser (`hermes webapp`, on the port + 12), so the Desktop half
+can be tried there.
 """
 
 import argparse
@@ -480,8 +482,10 @@ def polymetis(root: Path) -> Path | None:
     return folder
 
 
-def make_home(root: Path, freellmapi: str, ollama: str, polymetis_checkout: Path | None = None) -> Path:
-    """The sandbox home with the plugins linked from this checkout, so the tab's files are the ones you edit."""
+def make_home(root: Path, freellmapi: str, ollama: str, polymetis_checkout: Path | None = None, *,
+              webapp_port: int | None = None) -> Path:
+    """The sandbox home with the plugins linked from this checkout, so the tab's files are the ones you edit. With
+    ``webapp_port`` the home's gateway also serves the Desktop in a browser there."""
     home = root / "hermes"
     (home / "plugins").mkdir(parents=True, exist_ok=True)
     (root / "home").mkdir(exist_ok=True)
@@ -509,6 +513,10 @@ def make_home(root: Path, freellmapi: str, ollama: str, polymetis_checkout: Path
         old.setdefault("plugins", {}).setdefault("entries", {}).setdefault("polytropos-router", {})
         old["plugins"]["entries"]["polytropos-router"]["upstreams"] = router_settings(freellmapi, ollama)["upstreams"]
         config = old
+    if webapp_port:
+        config["webapp"] = {"enabled": True, "host": "127.0.0.1", "port": webapp_port}
+    else:
+        config.pop("webapp", None)  # a demo without --webapp leaves no listener on a fixed port
     path.write_text(yaml.safe_dump(config, sort_keys=False))
     (home / ".env").write_text("FREELLMAPI_API_KEY=sandbox-fake-key\n")
     return home
@@ -617,17 +625,34 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=9200)
     parser.add_argument("--every", type=float, default=30, help="seconds between real turns; 0 for none")
     parser.add_argument("--polymetis", type=Path, help="a Polymetis checkout to link instead of the pack's pin")
+    parser.add_argument("--webapp", action="store_true",
+                        help="also serve Hermes's Desktop in a browser (the first build needs node and the network)")
+    parser.add_argument("--webapp-dist", type=Path, help="a prebuilt Webapp bundle to serve instead of building one")
     args = parser.parse_args()
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     stand_ins = StandIns(args.port + 10, args.port + 11)
     home = make_home(root, f"http://127.0.0.1:{args.port + 10}", f"http://127.0.0.1:{args.port + 11}",
-                     args.polymetis.resolve() if args.polymetis else None)
+                     args.polymetis.resolve() if args.polymetis else None,
+                     webapp_port=args.port + 12 if args.webapp else None)
     env = sandbox_env(home)
     env["PATH"] = f"{wrapper(root, args.hermes.resolve())}{os.pathsep}{env.get('PATH', '')}"
     seed_traces(Path(env["HOME"]) / ".local" / "state" / "polytropos" / "router-traces.jsonl", str(home), time.time())
     (root / "logs").mkdir(exist_ok=True)
     log = open(root / "logs" / "dashboard.log", "ab")
+    gateway = None
+    if args.webapp:
+        if args.webapp_dist:
+            env["HERMES_WEBAPP_DIST"] = str(args.webapp_dist.resolve())  # Hermes serves it as is and never builds
+        built = subprocess.run([str(args.hermes), "webapp", "--build-only"], env=env, stdin=subprocess.DEVNULL,
+                               stdout=log, stderr=subprocess.STDOUT)
+        if built.returncode:
+            print(f"The Webapp bundle could not be built; see {root / 'logs' / 'dashboard.log'}.")
+            log.close()
+            stand_ins.stop()
+            return 1
+        gateway = subprocess.Popen([str(args.hermes), "gateway", "run"], env=env, stdout=log, stderr=subprocess.STDOUT,
+                                   stdin=subprocess.DEVNULL, start_new_session=True)
     dashboard = subprocess.Popen([str(args.hermes), "dashboard", "--isolated", "--no-open", "--port", str(args.port)],
                                  env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                  start_new_session=True)
@@ -638,6 +663,11 @@ def main() -> int:
           f"Ollama stand-in: http://127.0.0.1:{args.port + 11}\n"
           f"Dashboard (when it says ready in {root / 'logs' / 'dashboard.log'}): "
           f"http://localhost:{args.port}/polytropos", flush=True)
+    if args.webapp:  # never `hermes webapp` here: its one-use sign-in link must not land in the demo's log
+        dist = f" HERMES_WEBAPP_DIST={env['HERMES_WEBAPP_DIST']}" if args.webapp_dist else ""
+        print(f"Desktop in a browser: http://127.0.0.1:{args.port + 12}. Sign in with a one-use link that\n"
+              f"  env HERMES_HOME={home} HOME={env['HOME']}{dist} {args.hermes} webapp\n"
+              "opens, then turn Polytropos on in Capabilities, Plugins (the browser keeps that choice).", flush=True)
 
     def traffic() -> None:  # a real turn now and then, on its own thread so that a stop never waits for one
         prompts, seeded = itertools.cycle(PROMPTS), False
@@ -645,7 +675,7 @@ def main() -> int:
             prompt = next(prompts)
             try:
                 done = run_oneshot(home, prompt, provider="polytropos-router", model="auto", hermes=args.hermes,
-                                   env=env, timeout_s=300)
+                                   env=env, timeout_s=300, keep_gateway=args.webapp)
                 print(f"turn: {prompt!r} -> exit {done.returncode}", flush=True)
             except Exception as error:  # a slow or broken turn must not end the demo
                 print(f"turn: {prompt!r} -> {type(error).__name__}", flush=True)
@@ -658,12 +688,16 @@ def main() -> int:
             if dashboard.poll() is not None:
                 print(f"The dashboard stopped with exit code {dashboard.returncode}; see the log.")
                 return 1
+            if gateway and gateway.poll() is not None:
+                print(f"The gateway stopped with exit code {gateway.returncode}; see the log.")
+                return 1
     finally:
-        os.killpg(dashboard.pid, signal.SIGTERM)
-        try:
-            dashboard.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            os.killpg(dashboard.pid, signal.SIGKILL)
+        for process in filter(None, (dashboard, gateway)):
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
         stand_ins.stop()
         log.close()
     return 0
