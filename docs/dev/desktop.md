@@ -334,3 +334,8 @@ Nothing here ran in a real Desktop, a real `hermes serve` or a browser. In parti
   profile, and the next poll, at most 30 seconds later, corrects it;
 - the install-time scan of a real `hermes plugins install` (a copy of main's scanner found nothing in `desktop/`);
 - Rescan or Reload picking up an updated half after `hermes plugins update`, as read from the reconcile code.
+
+## Added before phase 2
+
+- `POLY.menuRows`: `{ id, order, Component }`. Each `Component({ view })` renders one line in the status bar item's
+  menu, under the last route, inside its own Guard. `view` is what `useFull()` returns.

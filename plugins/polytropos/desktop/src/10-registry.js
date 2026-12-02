@@ -9,6 +9,7 @@ const POLY = {
   keybinds: [],     // { id, label, category, defaults, run(ctx) }: a keyboard shortcut
   panes: [],        // { id, title, render, data: { placement, dock, width, height } }: a pane
   composer: [],     // { id, area: "composer.top", render } or a data area such as "composer.modelPill"
+  menuRows: [],     // { id, order, Component({ view }) }: a line in the status bar item's menu, under the last route
   areas: [],        // anything else, as ctx.register takes it: { id, area, order, title, render, data }
   setup: [],        // (ctx) => void, run first: timers and listeners through ctx, so they stop with the plugin
 };

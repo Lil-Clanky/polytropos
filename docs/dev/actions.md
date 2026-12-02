@@ -236,3 +236,9 @@ On a Hermes that a package manager manages (`HERMES_MANAGED`, or a `.managed` ma
 ## Tests
 
 `tests/test_cli_yes.py`, `test_cli_jobs.py`, `test_cli_actions.py` (with the routes, and the jobs that run alone), `test_cli_attention.py`, `test_cli_parts.py`, `test_cli_doctor.py` and `test_cli_lock.py` (the lock on `state.json`, held by another process). They use no network: jobs that run a command start the test's own Python, and the update check gets its answers from a fake. The actions of part 2 have theirs in `test_cli_setup.py` (`router.make_default`), `test_cli_ponytail.py`, `test_cli_purge.py` (`traces.clear`) and `test_cli_managed.py` (Settings on a managed install and while a command holds the lock). `test_cli_freellmapi_address.py` covers a FreeLLMAPI on another machine and the key that never follows a redirect.
+
+## Adding actions from a new module
+
+Name the module `plugins/polytropos/actions_<name>.py`. `actions.py` imports every `actions_*.py` in the package
+after its own, in name order, so its `@actions.action(...)` functions join the registry without an edit to
+`MODULES`. Action ids must be unique: `GET /actions` lists the ones that exist.

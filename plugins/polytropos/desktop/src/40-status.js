@@ -25,7 +25,9 @@ function StatusMenu() {
       s ? checks(s).map((c) => h("div", { key: c.title, style: ROW }, h(SDK.StatusDot, { tone: c.tone }),
         h("span", null, c.title + ": " + c.line))) : null,
       s ? h("div", null, "Today: " + todayText(v)) : null,
-      s ? h("div", null, "Last route: " + lastText(v)) : null),
+      s ? h("div", null, "Last route: " + lastText(v)) : null,
+      POLY.menuRows.slice().sort((a, b) => (a.order || 0) - (b.order || 0))
+        .map((r) => h(Guard, { key: r.id, fallback: null }, h(r.Component, { view: v })))),
     h(SDK.DropdownMenuSeparator),
     h(SDK.DropdownMenuItem, { onSelect: () => SDK.host.navigate(PAGE) }, "Open Polytropos"),
     h(SDK.DropdownMenuItem, { onSelect: () => live && runDoctor(live) }, "Run Polytropos doctor"));

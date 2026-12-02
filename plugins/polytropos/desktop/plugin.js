@@ -30,6 +30,7 @@ const POLY = {
   keybinds: [],     // { id, label, category, defaults, run(ctx) }: a keyboard shortcut
   panes: [],        // { id, title, render, data: { placement, dock, width, height } }: a pane
   composer: [],     // { id, area: "composer.top", render } or a data area such as "composer.modelPill"
+  menuRows: [],     // { id, order, Component({ view }) }: a line in the status bar item's menu, under the last route
   areas: [],        // anything else, as ctx.register takes it: { id, area, order, title, render, data }
   setup: [],        // (ctx) => void, run first: timers and listeners through ctx, so they stop with the plugin
 };
@@ -280,7 +281,9 @@ function StatusMenu() {
       s ? checks(s).map((c) => h("div", { key: c.title, style: ROW }, h(SDK.StatusDot, { tone: c.tone }),
         h("span", null, c.title + ": " + c.line))) : null,
       s ? h("div", null, "Today: " + todayText(v)) : null,
-      s ? h("div", null, "Last route: " + lastText(v)) : null),
+      s ? h("div", null, "Last route: " + lastText(v)) : null,
+      POLY.menuRows.slice().sort((a, b) => (a.order || 0) - (b.order || 0))
+        .map((r) => h(Guard, { key: r.id, fallback: null }, h(r.Component, { view: v })))),
     h(SDK.DropdownMenuSeparator),
     h(SDK.DropdownMenuItem, { onSelect: () => SDK.host.navigate(PAGE) }, "Open Polytropos"),
     h(SDK.DropdownMenuItem, { onSelect: () => live && runDoctor(live) }, "Run Polytropos doctor"));

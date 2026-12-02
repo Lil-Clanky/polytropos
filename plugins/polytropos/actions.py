@@ -285,5 +285,7 @@ def _doctor(args: dict, job: jobs.Job) -> dict:
 
 
 MODULES = ("parts", "freellmapi_api")  # modules whose actions join the registry, imported once this has loaded
-for _module in MODULES:
+# A package adds plugins/polytropos/actions_<name>.py and its actions join too, with no edit here.
+EXTRA = tuple(sorted(p.stem for p in Path(__file__).resolve().parent.glob("actions_*.py")))
+for _module in MODULES + EXTRA:
     importlib.import_module(f"{__package__}.{_module}")
