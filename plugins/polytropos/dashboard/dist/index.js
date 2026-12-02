@@ -2932,6 +2932,14 @@ function PtTests(props) {
   const tone = { pass: "ok", fail: "bad", stale: "warn" }[state] || "plain";
   return h(Badge, { tone: tone, title: state === "stale" ? "Code changed after the last test run" : undefined }, PtTestsText(props.tests));
 }
+/** Calls left to a definition the chat removed or renamed, as ponytail's band counts them. */
+function PtOpen(props) {
+  return props.open > 0 ? h(Badge, { tone: "warn" }, PtCount(props.open) + (props.open === 1 ? " caller open" : " callers open")) : null;
+}
+/** The button that shows a chart's numbers as a table, for anyone who cannot read the chart. */
+function PtAsTable(props) {
+  return h(Button, { variant: "ghost", "aria-pressed": props.on, onClick: function () { props.set(!props.on); } }, "Show as a table");
+}
 function PtLevel(props) {
   const on = props.level === "lite" || props.level === "full" || props.level === "ultra";
   return h(Badge, { tone: on ? "local" : "plain" }, props.level === "none" ? "no marker" : props.level || "unknown");
@@ -2964,8 +2972,9 @@ function PtKpi(props) {
 }
 
 /** The period per day: a bar per day, stacked by project, with the measure picked above it. Screen readers get every
-    day with activity in words. */
+    day with activity in words; a button shows the same as a table. */
 function PtPerDay(props) {
+  const [table, setTable] = useState(false);
   const M = PtMetrics[props.metric], keys = props.keys;
   const layers = props.projects.filter(function (p) { return !props.project || p.id === props.project; }).map(function (p) {
     return { p: p, values: PtSums(props.daily, p.id, keys, M.pick) };
@@ -2985,20 +2994,30 @@ function PtPerDay(props) {
   });
   const active = keys.map(function (k, i) { return [k, i]; }).filter(function (x) { return totals[x[1]] > 0; });
   const mid = keys[Math.floor((keys.length - 1) / 2)];
+  const parts = function (i) {
+    return layers.filter(function (l) { return l.values[i] > 0; }).map(function (l) { return l.p.label + " " + M.fmt(l.values[i]); }).join(", ");
+  };
   return h("div", { className: "poly-pt-perday" },
-    h("svg", { className: "poly-pt-bars", viewBox: "0 0 " + W + " 100", preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" },
-      h("g", { className: "poly-pt-bars-grow" }, bars)),
-    h("div", { className: "poly-pt-axis", "aria-hidden": "true" },
-      h("span", null, PtDate(keys[0])), keys.length > 2 ? h("span", null, PtDate(mid)) : null, h("span", null, PtDate(keys[keys.length - 1]))),
-    h("ul", { className: "poly-sr" }, active.map(function (x) {
-      const parts = layers.filter(function (l) { return l.values[x[1]] > 0; }).map(function (l) { return l.p.label + " " + M.fmt(l.values[x[1]]); });
-      return h("li", { key: x[0] }, PtDate(x[0], { weekday: "long", day: "numeric", month: "long" }) + ": " + M.fmt(totals[x[1]]) +
-        (layers.length > 1 ? ", " + parts.join(", ") : ""));
-    })),
-    h("ul", { className: "poly-legend poly-pt-legend" }, layers.map(function (l) {
-      return h("li", { key: l.p.id }, h("i", { className: "poly-key " + PtColor(props.projects, l.p.id) }), l.p.label + " ",
-        h("strong", null, M.fmt(PtTotal(l.values))));
-    })));
+    table ? h(Table, { columns: layers.length > 1 ? ["Day", M.label, "Per project"] : ["Day", M.label], caption: M.label + " per day, newest first" },
+      active.slice().reverse().map(function (x) {
+        return h("tr", { key: x[0] }, h("td", null, PtDate(x[0], { weekday: "short", day: "numeric", month: "short" })),
+          h("td", { className: "poly-mono" }, M.fmt(totals[x[1]])), layers.length > 1 ? h("td", null, parts(x[1])) : null);
+      }))
+      : h("div", null,
+        h("svg", { className: "poly-pt-bars", viewBox: "0 0 " + W + " 100", preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" },
+          h("g", { className: "poly-pt-bars-grow" }, bars)),
+        h("div", { className: "poly-pt-axis", "aria-hidden": "true" },
+          h("span", null, PtDate(keys[0])), keys.length > 2 ? h("span", null, PtDate(mid)) : null, h("span", null, PtDate(keys[keys.length - 1]))),
+        h("ul", { className: "poly-sr" }, active.map(function (x) {
+          return h("li", { key: x[0] }, PtDate(x[0], { weekday: "long", day: "numeric", month: "long" }) + ": " + M.fmt(totals[x[1]]) +
+            (layers.length > 1 ? ", " + parts(x[1]) : ""));
+        }))),
+    h("div", { className: "poly-pt-chart-foot" },
+      h("ul", { className: "poly-legend poly-pt-legend" }, layers.map(function (l) {
+        return h("li", { key: l.p.id }, h("i", { className: "poly-key " + PtColor(props.projects, l.p.id) }), l.p.label + " ",
+          h("strong", null, M.fmt(PtTotal(l.values))));
+      })),
+      h(PtAsTable, { on: table, set: setTable })));
 }
 
 /** The chats of the period, newest first, as ponytail's board lists its sessions. */
@@ -3025,7 +3044,7 @@ function PtChats(props) {
           h("td", { className: "poly-mono" }, PtTokens(r.tokens_in) + " / " + PtTokens(r.tokens_out)),
           h("td", { className: "poly-mono" }, PtCount(r.turns)),
           h("td", null, h(PtLevel, { level: r.level })),
-          h("td", null, h(PtTests, { tests: r.tests })),
+          h("td", null, h(PtTests, { tests: r.tests }), r.open > 0 ? " " : null, h(PtOpen, { open: r.open })),
           h("td", { className: "poly-mono", title: r.reuse == null ? undefined : r.reused + " reused, " + r.created + " new" }, PtReuse(r)));
       }))
       : h(EmptyState, null, q ? "No chat matches." : "No chats in this period."),
@@ -3047,6 +3066,7 @@ function PtHex(cx, cy, r) {
 /** The last twelve weeks as ponytail's honeycomb: a column per week, a row per weekday, darker for more busy time.
     The active days and the streak count from it; the facts are of the period. */
 function PtActivity(props) {
+  const [table, setTable] = useState(false);
   const keys = PtDays(PtShift(props.today, 1 - PtHeatDays), props.today);
   const vals = PtSums(props.daily, props.project, keys, function (d) { return d.busy_s; });
   const max = Math.max.apply(null, vals.concat([0]));
@@ -3073,9 +3093,14 @@ function PtActivity(props) {
     ["Average per chat", f.avg_busy_s != null ? PtDuration(f.avg_busy_s) : "none"],
     ["Average cost per chat", f.avg_cost != null ? PtMoney(f.avg_cost) + " (" + plural(f.priced, "priced chat") + ")" : "no priced chat"],
   ];
-  return h(Card, { title: "Activity", className: "poly-pt-activity" },
+  return h(Card, { title: "Activity", className: "poly-pt-activity", extra: h(PtAsTable, { on: table, set: setTable }) },
     h("p", { className: "poly-muted poly-pt-sub" }, "Busy time per day, last 12 weeks"),
-    h("svg", { className: "poly-pt-honey", viewBox: "0 0 " + Math.ceil(right + 2) + " " + Math.ceil(ly + 10), role: "img",
+    table ? (active ? h(Table, { columns: ["Day", "Busy time"], caption: "Busy time per active day, last 12 weeks, newest first" },
+      keys.map(function (k, i) { return [k, vals[i]]; }).filter(function (x) { return x[1] > 0; }).reverse().map(function (x) {
+        return h("tr", { key: x[0] }, h("td", null, PtDate(x[0], { weekday: "short", day: "numeric", month: "short" })),
+          h("td", { className: "poly-mono" }, PtDuration(x[1])));
+      })) : h(Empty, null, "No active day in the last 12 weeks."))
+    : h("svg", { className: "poly-pt-honey", viewBox: "0 0 " + Math.ceil(right + 2) + " " + Math.ceil(ly + 10), role: "img",
       "aria-label": "Busy time per day, last 12 weeks: " + plural(active, "active day") +
         (max > 0 ? ", the most on " + PtDate(keys[best]) + " with " + PtDuration(max) : "") },
       cells,
@@ -3120,6 +3145,8 @@ function PtClaudeCode(props) {
   return h(Card, { title: "Claude Code (read only, from ponytail's band files)", label: "Claude Code, read only", className: "poly-pt-lane" },
     h("p", { className: "poly-muted poly-small" }, "ponytail's band writes these in Claude Code; Polytropos only reads them, from " +
       plural(lane.files, "file") + " in " + lane.folder + ". Cost is the API price Claude Code reports, not a bill."),
+    lane.skipped ? h("p", { className: "poly-pt-warn poly-small" }, plural(lane.skipped, "file") + " could not be read as a band file, so " +
+      (lane.skipped === 1 ? "its" : "their") + " sessions are missing here.") : null,
     rows.length ? h("div", { className: "poly-stats poly-pt-lane-stats" },
       h(Stat, { value: rows.length, label: "sessions" }),
       h(Stat, { value: PtDuration(sum(function (r) { return r.busy_s; })), label: "agent time" }),
@@ -3136,10 +3163,119 @@ function PtClaudeCode(props) {
           h("td", { className: "poly-mono" }, PtMoney(r.cost)),
           h("td", { className: "poly-mono" }, PtTokens(r.tokens)),
           h("td", { className: "poly-mono" }, PtCount(r.turns)),
-          h("td", null, r.tests || (r.level === "import" ? "not recorded" : "not run")),
+          h("td", null, r.tests || (r.level === "import" ? "not recorded" : "not run"), r.open > 0 ? " " : null, h(PtOpen, { open: r.open })),
           h("td", null, r.level || "unknown"));
       })) : h(EmptyState, null, "No Claude Code session in this period."),
     rows.length > PtShownRows ? h("p", { className: "poly-muted poly-small" }, "The newest " + PtShownRows + " of " + plural(rows.length, "session") + " are listed.") : null);
+}
+
+/** Text for the card's XML: escaped, so a project's name cannot break the image. */
+function PtXml(s) {
+  return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&apos;" }[c]; });
+}
+
+/** The theme's colours where the card shows, resolved through a hidden probe as the graph reads them, so the saved
+    image looks like the page. A see-through card takes the first solid background behind it; CSS system colours when
+    the page gives none. */
+function PtThemeColors(probe) {
+  const out = { bg: "Canvas", text: "CanvasText", muted: "GrayText", accent: "Highlight" };
+  if (!probe || !probe.style || typeof window.getComputedStyle !== "function") return out;
+  const cs = window.getComputedStyle(probe);
+  const read = function (name) { probe.style.color = "var(" + name + ")"; return cs.color; };
+  const seen = function (c) { return c && c !== "transparent" && !/^rgba\([^)]*,\s*0\)$/.test(c) ? c : null; };
+  const solid = function (c) { return seen(c) && c.indexOf("rgba(") < 0 && c.indexOf("/") < 0 ? c : null; };  // no alpha at all
+  out.text = seen(read("--poly-text")) || out.text;
+  out.muted = seen(read("--poly-muted")) || out.muted;
+  out.accent = seen(read("--poly-local")) || out.accent;
+  let bg = solid(read("--poly-card"));
+  probe.style.color = "";
+  for (let el = probe.parentElement; !bg && el; el = el.parentElement) bg = solid(window.getComputedStyle(el).backgroundColor);
+  out.bg = bg || out.bg;
+  return out;
+}
+
+/** The share card as an SVG of 1200 by 630, as ponytail's board makes it: the scope, busy time large, cost, tokens and
+    chats, and a bar per day of busy time. */
+function PtCardSvg(n, c) {
+  const W = 1200, x0 = 72, base = 560, high = 180, bw = n.bars.length ? (W - 2 * x0) / n.bars.length : 0, fill = PtXml;
+  const bars = n.bars.map(function (v, i) {
+    const height = Math.max(0, v) * high;
+    return height > 0 ? "<rect x=\"" + (x0 + i * bw + bw * 0.15).toFixed(1) + "\" y=\"" + (base - height).toFixed(1) + "\" width=\"" +
+      Math.max(1, bw * 0.7).toFixed(1) + "\" height=\"" + height.toFixed(1) + "\" fill=\"" + fill(c.accent) + "\"/>" : "";
+  }).join("");
+  const stat = function (y, label, value) {
+    return "<text x=\"760\" y=\"" + y + "\" font-size=\"22\" fill=\"" + fill(c.muted) + "\">" + PtXml(label) + "</text><text x=\"1128\" y=\"" + y +
+      "\" text-anchor=\"end\" font-size=\"30\" font-family=\"ui-monospace, monospace\" fill=\"" + fill(c.text) + "\">" + PtXml(value) + "</text>";
+  };
+  return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1200 630\" width=\"1200\" height=\"630\" font-family=\"system-ui, sans-serif\">" +
+    "<rect width=\"1200\" height=\"630\" fill=\"" + fill(c.bg) + "\"/>" +
+    "<text x=\"72\" y=\"98\" font-size=\"30\" font-weight=\"600\" fill=\"" + fill(c.text) + "\">ponytail in Hermes</text>" +
+    "<text x=\"1128\" y=\"98\" text-anchor=\"end\" font-size=\"22\" fill=\"" + fill(c.muted) + "\">" + PtXml(n.scope) + "</text>" +
+    "<text x=\"72\" y=\"196\" font-size=\"24\" fill=\"" + fill(c.muted) + "\">Busy time</text>" +
+    "<text x=\"68\" y=\"292\" font-size=\"96\" font-weight=\"600\" font-family=\"ui-monospace, monospace\" fill=\"" + fill(c.text) + "\">" + PtXml(n.busy) + "</text>" +
+    stat(172, "Cost", n.cost) + stat(228, "Tokens", n.tokens) + stat(284, "Chats", n.chats) + bars +
+    "<text x=\"72\" y=\"606\" font-size=\"16\" fill=\"" + fill(c.muted) + "\">Measured in Hermes by Polytropos</text></svg>";
+}
+
+/** [45] The share card of the scope and period on screen, to save as PNG or SVG. It names the project, no chat. */
+function PtShare(props) {
+  const probe = useRef(null);
+  const [colors, setColors] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(function () {  // Hermes rewrites its colour variables on <html> when the theme changes; the graph follows it so too
+    const read = function () { setColors(PtThemeColors(probe.current)); };
+    const mo = typeof MutationObserver === "function" ? new MutationObserver(read) : null;
+    if (mo) mo.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-theme"] });
+    read();
+    return function () { if (mo) mo.disconnect(); };
+  }, []);
+  const d = props.d, keys = props.keys, project = props.project;
+  const sum = function (pick) { return PtTotal(PtSums(d.daily, project, keys, pick)); };
+  const perDay = PtSums(d.daily, project, keys, PtMetrics.busy.pick), top = Math.max.apply(null, perDay.concat([0]));
+  const n = { scope: props.label + " · last " + props.days + " days", busy: PtDuration(PtTotal(perDay)),
+    cost: (sum(function (x) { return x.estimated || 0; }) > 0 ? "about " : "") + PtMoney(sum(PtMetrics.cost.pick)),
+    tokens: PtTokens(sum(PtMetrics.tokens.pick)), chats: PtCount(sum(PtMetrics.chats.pick)),
+    bars: perDay.map(function (v) { return top > 0 ? v / top : 0; }) };
+  const svg = PtCardSvg(n, colors || PtThemeColors(null));
+  const files = typeof Blob === "function" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function" &&
+    typeof document.createElement === "function";
+  const png = files && typeof Image === "function";
+  function download(blob, name) {
+    const a = document.createElement("a"), url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = name;
+    a.hidden = true;
+    document.body.appendChild(a);  // a link outside the page does not download in every browser
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+  }
+  function asSvg() { download(new Blob([svg], { type: "image/svg+xml" }), "ponytail-card.svg"); }
+  function asPng() {  // drawn from the SVG on a canvas; the SVG when this browser cannot
+    setBusy(true);
+    const img = new Image();
+    const fallback = function () { setBusy(false); asSvg(); notify("Saved as SVG: this browser could not draw the PNG", "error"); };
+    img.onload = function () {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1200;
+        canvas.height = 630;
+        canvas.getContext("2d").drawImage(img, 0, 0);
+        canvas.toBlob(function (blob) { if (!blob) { fallback(); return; } setBusy(false); download(blob, "ponytail-card.png"); });
+      } catch (e) { fallback(); }
+    };
+    img.onerror = fallback;
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+  return h(Card, { title: "Share card", className: "poly-pt-share", label: "Share card" },
+    h("span", { ref: probe, hidden: true }),
+    h("img", { className: "poly-pt-share-img", src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg), width: 1200, height: 630,
+      alt: "Share card: " + n.scope + ", busy time " + n.busy + ", cost " + n.cost + ", " + n.tokens + " tokens, " + n.chats + " chats" }),
+    files ? h("div", { className: "poly-inline poly-pt-share-save" },
+      png ? h(Button, { disabled: busy, "aria-busy": busy, onClick: asPng }, busy ? "Saving…" : "Save PNG") : null,
+      h(Button, { variant: png ? "ghost" : undefined, onClick: asSvg }, "Save SVG"))
+      : h("p", { className: "poly-muted poly-small" }, "This browser cannot save a file from the page."),
+    h("p", { className: "poly-muted poly-small" }, "In this theme's colours, with busy time per day along the bottom. It names the project shown and no chat."));
 }
 
 function PtBoard() {
@@ -3147,6 +3283,7 @@ function PtBoard() {
   const [scope, setScope] = useState("");
   const [metric, setMetric] = useState("busy");
   const [query, setQuery] = useState("");
+  const [share, setShare] = useState(false);
   const b = usePoll("/ponytail/board?days=" + days, 60000);
   const d = b.data && b.data.days === days ? b.data : null;
   const projects = (d && d.projects) || [];
@@ -3169,7 +3306,8 @@ function PtBoard() {
       h("div", null,
         h("h2", { className: "poly-pt-title" }, project ? PtProjectLabel(projects, project) : "All projects"),
         h("p", { className: "poly-muted poly-pt-sub" }, keys ? plural(chatsOf(project), "chat") + " in the last " + days + " days" : "Chats in Hermes, from its session store")),
-      periods),
+      h("div", { className: "poly-pt-actions" }, periods,
+        keys ? h(Button, { variant: "ghost", "aria-expanded": share, onClick: function () { setShare(!share); } }, "Share card") : null)),
     keys && projects.length ? h("div", { className: "poly-chips poly-pt-projects", role: "group", "aria-label": "Project" },
       [{ id: "", label: "All projects" }].concat(projects).map(function (p) {
         const on = p.id === project;
@@ -3179,6 +3317,7 @@ function PtBoard() {
           p.label + " ", h("span", { className: "poly-muted" }, PtCount(chatsOf(p.id))));
       })) : null,
     d && b.error ? h(Problem, { text: "Could not refresh the board: " + b.error }) : null,
+    share && keys ? h(PtShare, { d: d, keys: keys, project: project, days: days, label: project ? PtProjectLabel(projects, project) : "All projects" }) : null,
     body,
     d ? h(PtClaudeCode, { lane: d.claude_code, first: d.period_since }) : null);
 }
@@ -3186,28 +3325,32 @@ function PtBoard() {
 function PtBoardBody(props) {
   const d = props.d, days = props.days, project = props.project;
   const keys = PtDays(d.period_since, d.today), before = PtDays(PtShift(d.period_since, -days), PtShift(d.period_since, -1));
+  const sum = function (pick) { return PtTotal(PtSums(d.daily, project, keys, pick)); };
+  const tokensIn = sum(function (x) { return x.tokens_in; }), tokensOut = sum(function (x) { return x.tokens_out; });
+  const unpriced = sum(function (x) { return x.unpriced; }), estimated = sum(function (x) { return x.estimated || 0; });
+  const cost = sum(PtMetrics.cost.pick);
+  // An estimate in the sum makes the sum an estimate; $0 is explained only when it is all there is.
+  const about = function (id) { return id === "cost" && estimated > 0 ? "about " : ""; };
+  const costNote = [estimated ? plural(estimated, "session") + " estimated" : null, unpriced ? plural(unpriced, "session") + " without a price" : null]
+    .filter(Boolean).join(", ") || (cost === 0 && sum(PtMetrics.chats.pick) > 0 ? "$0: FreeLLMAPI, Ollama or a plan" : null);
   function kpi(id, note) {
     const M = PtMetrics[id], values = PtSums(d.daily, project, keys, M.pick);
     const now = PtTotal(values), was = PtTotal(PtSums(d.daily, project, before, M.pick));
-    return h(PtKpi, { key: id, id: id, label: M.label, value: M.fmt(now), values: values, days: days, note: note,
+    return h(PtKpi, { key: id, id: id, label: M.label, value: about(id) + M.fmt(now), values: values, days: days, note: note,
       delta: was > 0 ? Math.round((100 * (now - was)) / was) : null });
   }
-  const tokensIn = PtTotal(PtSums(d.daily, project, keys, function (x) { return x.tokens_in; }));
-  const tokensOut = PtTotal(PtSums(d.daily, project, keys, function (x) { return x.tokens_out; }));
-  const unpriced = PtTotal(PtSums(d.daily, project, keys, function (x) { return x.unpriced; }));
   const M = PtMetrics[props.metric];
-  const total = PtTotal(PtSums(d.daily, project, keys, M.pick));
+  const total = sum(M.pick);
   return h("div", { className: "poly-stack" },
     h("div", { className: "poly-pt-kpis" },
-      kpi("chats"), kpi("busy"),
-      kpi("cost", unpriced ? plural(unpriced, "session") + " without a price" : "$0 for FreeLLMAPI and Ollama"),
+      kpi("chats"), kpi("busy"), kpi("cost", costNote),
       kpi("tokens", PtTokens(tokensIn) + " in, " + PtTokens(tokensOut) + " out")),
     h(Card, { className: "poly-pt-chart", title: M.label + " per day",
       extra: h("div", { className: "poly-chips", role: "group", "aria-label": "Measure" }, Object.keys(PtMetrics).map(function (id) {
         return h("button", { key: id, type: "button", className: "poly-chip" + (props.metric === id ? " poly-chip-on" : ""),
           "aria-pressed": props.metric === id, onClick: function () { props.setMetric(id); } }, PtMetrics[id].label);
       })) },
-      h("div", { className: "poly-pt-big" }, M.fmt(total), h("span", { className: "poly-muted poly-pt-sub" }, " in the last " + days + " days")),
+      h("div", { className: "poly-pt-big" }, about(props.metric) + M.fmt(total), h("span", { className: "poly-muted poly-pt-sub" }, " in the last " + days + " days")),
       h(PtPerDay, { keys: keys, daily: d.daily, projects: d.projects, project: project, metric: props.metric })),
     h("div", { className: "poly-pt-grid" },
       h(PtChats, { rows: d.sessions, more: d.more, projects: d.projects, project: project, query: props.query, onQuery: props.setQuery }),
@@ -3215,9 +3358,9 @@ function PtBoardBody(props) {
         h(PtActivity, { daily: d.daily, project: project, today: d.today, facts: (d.facts || {})[project || "*all"] }),
         h(PtLevels, { levels: d.levels || {} }))),
     h("p", { className: "poly-muted poly-small" }, "From Hermes's session store, read only. Busy time is the agent's time from a message to its last " +
-      "reply, at most two hours a turn. Cost is $0 for FreeLLMAPI, Ollama and plan turns, else the cost Hermes recorded; a turn " +
-      "without one has no price, never an invented one. Tests and reuse come from Polytropos's ponytail hook, which keeps no " +
-      "command output and no file content."));
+      "reply, at most two hours a turn. Cost is $0 for FreeLLMAPI, Ollama and plan turns, else the cost Hermes recorded, with " +
+      "\"about\" when Hermes estimated it; a turn without one has no price, never an invented one. Tests, reuse and callers left " +
+      "open come from Polytropos's ponytail hook, which keeps no command output and no file content."));
 }
 
 // --- src/58-view-ponytail-card.js
@@ -3237,6 +3380,40 @@ const PtStatusTone = { ok: "ok", info: "plain", warn: "warn", fail: "bad" };
 
 function PtShort(commit) { return commit ? String(commit).slice(0, 7) : "unknown"; }
 
+/** [44] ponytail on or off in this profile. Hermes's own plugin switch (its SDK's api.enableAgentPlugin and
+    disableAgentPlugin) writes the profile the dashboard was started with, so the button shows only when that is the
+    profile on screen (install.switch); otherwise, or on a Hermes without the switch, the command for this profile. */
+function PtOnOff(props) {
+  const i = props.install;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const hermes = SDK.api || {}, name = i.enabled ? "disableAgentPlugin" : "enableAgentPlugin";
+  const can = i.switch === true && typeof hermes[name] === "function";
+  function flip() {
+    setBusy(true);
+    setError(null);
+    Promise.resolve().then(function () { return hermes[name]("ponytail"); }).then(function (res) {
+      setBusy(false);
+      if (res && res.ok === false) { setError(res.error || "Hermes did not change it."); return; }
+      const now = i.enabled ? "off" : "on";
+      notify("ponytail is turned " + now + (res && res.restart_required ? ". Restart Hermes so its chats " +
+        (now === "on" ? "load it." : "stop using it.") : "."));
+      props.onDone();
+    }, function (e) { setBusy(false); setError(problem(e)); });
+  }
+  return h("div", { className: "poly-pt-onoff" },
+    h("p", { className: "poly-pt-onoff-state" }, h(Badge, { tone: i.enabled ? "ok" : "warn" }, i.enabled ? "On" : "Off"), " ",
+      i.enabled ? "Hermes loads ponytail in this profile." : "Hermes does not load ponytail in this profile: its config.yaml does not turn it on."),
+    can ? h(Button, { variant: i.enabled ? "ghost" : undefined, disabled: busy, "aria-busy": busy, onClick: flip },
+      busy ? (i.enabled ? "Turning off…" : "Turning on…") : i.enabled ? "Turn off" : "Turn on")
+      : i.command ? h("div", null,
+        h("p", { className: "poly-muted poly-small" }, (i.switch === false
+          ? "Hermes's plugin switch changes the profile this dashboard was started with, not the one shown. "
+          : "This Hermes has no plugin switch for the dashboard. ") + "Turn it " + (i.enabled ? "off" : "on") + " for this profile with:"),
+        h(CopyCommand, { command: i.command })) : null,
+    error ? h("p", { className: "poly-problem", role: "alert" }, error) : null);
+}
+
 function PtInstall(props) {
   const i = props.install;
   if (!i.installed) {
@@ -3245,13 +3422,14 @@ function PtInstall(props) {
   }
   const pin = i.at_pin === true ? h(Badge, { tone: "ok" }, "at the pin") : i.at_pin === false ? h(Badge, { tone: "warn" }, "not at the pin")
     : h(Badge, { tone: "plain" }, "unknown");
-  return h(KeyValue, { items: [
-    ["Installed", (i.version ? "ponytail " + i.version : "ponytail") + ", commit " + PtShort(i.commit)],
-    ["Pinned", (i.pin.tag || "no pin") + (i.pin.commit ? ", commit " + PtShort(i.pin.commit) : "")],
-    ["Against the pin", pin],
-    ["Installed by", PtHow[i.how] || "unknown"],
-    ["Turned on", i.enabled ? "yes" : "no: it is not in plugins.enabled of this profile"],
-  ] });
+  return h("div", null,
+    h(KeyValue, { items: [
+      ["Installed", (i.version ? "ponytail " + i.version : "ponytail") + ", commit " + PtShort(i.commit)],
+      ["Pinned", (i.pin.tag || "no pin") + (i.pin.commit ? ", commit " + PtShort(i.pin.commit) : "")],
+      ["Against the pin", pin],
+      ["Installed by", PtHow[i.how] || "unknown"],
+    ] }),
+    h(PtOnOff, { install: i, onDone: props.onDone }));
 }
 
 /** The default level and its switch. Only the server's entry of ponytail.set_level runs it. Without the entry the
@@ -3447,34 +3625,52 @@ function PtMarker(props) {
     error ? h("p", { className: "poly-problem", role: "alert" }, error) : null);
 }
 
+/** Hermes's chat page on a chat of this profile, as its Sessions page opens one: a real link, followed in-app. */
+function PtChatLink(props) {
+  const now = new URLSearchParams(location.search), query = new URLSearchParams({ resume: props.id });
+  if (now.get("profile")) query.set("profile", now.get("profile"));
+  const href = basePath() + "/chat?" + query.toString();
+  return h("a", { href: href, className: "poly-link", "aria-label": props.label, onClick: function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    navigate(href);
+  } }, props.children);
+}
+
+/** The last review or audit of a project, its chat, and the command to run it again. The dashboard's chat is a
+    terminal, so the command is copied, not sent. */
 function PtVerdict(props) {
   const v = props.v;
-  if (!v) {
-    return h("div", { className: "poly-pt-verdict" }, h("strong", null, props.name + ": "), "none in the last year. Run it in a chat in this project:",
-      h(CopyCommand, { command: props.command }));
-  }
+  const again = h("div", { className: "poly-pt-again" },
+    h("span", { className: "poly-muted poly-small" }, v ? "Run it again in a chat in this project:" : "In Chat, pick this project's folder as the workspace, then run:"),
+    h(CopyCommand, { command: props.command }));
+  if (!v) return h("div", { className: "poly-pt-verdict" }, h("div", null, h("strong", null, props.name + ": "), "none in the last year."), again);
   const found = [[v.must, "must fix"], [v.should, "should fix"], [v.nice, "nice to have"]].filter(function (x) { return x[0]; })
     .map(function (x) { return PtCount(x[0]) + " " + x[1]; }).join(", ");
   return h("div", { className: "poly-pt-verdict" },
-    h("strong", null, props.name + ", " + ago(v.time) + ": "),
-    !v.answered ? "no answer yet" : v.verdict ? "“" + v.verdict + "”" : "no verdict line in the answer",
-    found ? " (" + found + ")" : "",
-    v.title ? h("span", { className: "poly-muted" }, " in " + v.title) : null);
+    h("div", null,
+      h("strong", null, props.name + ", " + ago(v.time) + ": "),
+      !v.answered ? "no answer yet" : v.verdict ? "“" + v.verdict + "”" : "no verdict line in the answer",
+      found ? " (" + found + ")" : "",
+      v.title ? h("span", { className: "poly-muted" }, " in " + v.title) : null, " ",
+      v.chat ? h(PtChatLink, { id: v.chat, label: "Open the chat of the last " + props.name.toLowerCase() }, "Open the chat") : null),
+    again);
 }
 
 function PtProject(props) {
   const p = props.p, debt = p.debt || {}, rows = debt.rows || [];
   const [all, setAll] = useState(false);
   const trend = (p.trend || []).map(function (t) { return t.count; });
-  return h(Section, { title: p.label, className: "poly-pt-project", extra: h("span", { className: "poly-muted" }, plural(p.chats, "chat")) },
+  return h(Section, { title: p.label, className: "poly-pt-project",
+    extra: h("span", { className: "poly-muted" }, (p.hermes ? "Project in Hermes · " : "") + plural(p.chats, "chat")) },
     h("p", { className: "poly-muted poly-mono poly-pt-root", title: p.root }, p.root),
     debt.error ? h(Problem, { text: debt.error }) : h("div", { className: "poly-stats" },
       h(Stat, { value: debt.count, label: "shortcuts in the code", trend: trend.length >= 2 ? trend : null, trendLabel: "Shortcuts per day" }),
       h(Stat, { value: debt.no_trigger, label: "without a trigger to upgrade" })),
-    rows.length ? h(Table, { columns: ["Where", "Limit", "Upgrade"], caption: "Shortcuts in " + p.label },
+    rows.length ? h(Table, { columns: ["Where, as a prompt for a chat", "Limit", "Upgrade"], caption: "Shortcuts in " + p.label },
       (all ? rows : rows.slice(0, PtDebtShown)).map(function (r, i) {
         return h("tr", { key: r.file + ":" + r.line + ":" + i },
-          h("td", { className: "poly-mono" }, r.file + ":" + r.line),
+          h("td", { className: "poly-pt-where" }, h(CopyCommand, { command: "Fix the shortcut at " + r.file + ":" + r.line })),
           h("td", null, r.ceiling || r.text),
           h("td", null, r.upgrade || (r.no_trigger ? h(Badge, { tone: "warn" }, "no trigger") : "in the comment")));
       })) : debt.error ? null : h(Empty, null, "No shortcut comments."),
@@ -3505,13 +3701,15 @@ function PtProjects() {
   const d = p.data;
   return h(Card, { title: "Shortcut debt and reviews", className: "poly-pt-debt", label: "Shortcut debt and reviews",
     extra: h(Button, { onClick: again, disabled: scanning, "aria-busy": scanning }, scanning ? "Scanning…" : "Scan again") },
-    h("p", { className: "poly-muted poly-small" }, "Deliberate shortcuts in the code, as /ponytail-debt lists them, in the git projects this profile's chats " +
-      "worked in over the last 90 days. git grep finds them; no model reads the code. Each scan adds its count to a trend of " + d.keep_days + " days."),
+    h("p", { className: "poly-muted poly-small" }, "Deliberate shortcuts in the code, as /ponytail-debt lists them, in this profile's projects in Hermes and " +
+      "the git projects its chats worked in over the last 90 days. git grep finds them; no model reads the code. Each scan adds its count " +
+      "to a trend of " + d.keep_days + " days. Copy a row's prompt into a chat in that project to have it fixed."),
     h(PtMarker, { marker: d.marker, defaultMarker: d.default_marker, onSaved: function () { refresh("/ponytail/projects", true); } }),
     p.error ? h(Problem, { text: "Could not refresh: " + p.error }) : null,
     d.problem ? h(Problem, { text: d.problem }) : null,
     d.projects.length ? h("div", { className: "poly-stack" }, d.projects.map(function (x) { return h(PtProject, { key: x.root, p: x }); }))
-      : h(EmptyState, null, "No git project yet. The ledger lists the git projects on this computer that this profile's chats worked in over the last 90 days."));
+      : h(EmptyState, null, "No git project yet. The ledger lists this profile's projects in Hermes and the git projects on this computer " +
+        "that its chats worked in over the last 90 days."));
 }
 
 // --- src/58-view-ponytail.js

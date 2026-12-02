@@ -32,13 +32,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+[p2-ponytail]
 ------------------------------------------------------------------------------
 ponytail
 https://github.com/DietrichGebert/ponytail
 
 Used in: plugins/polytropos/ponytail_ledger.py (the rules of hooks/band/metrics.ts
-that find test commands, test counts, definitions and skipped files, ported to
-Python), plugins/polytropos/ponytail_card.py (the level filter of its rules, and
+and register.tsx that find test commands, test counts, definitions, skipped files
+and callers left open, ported to Python), plugins/polytropos/ponytail_card.py (the level filter of its rules, and
 the words for its levels, its commands and its published benchmark) and
 plugins/polytropos/ponytail_debt.py (the scan of its ponytail-debt skill), all
 from the pinned release v5.3.3.
@@ -64,3 +65,4 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+[end p2-ponytail]

@@ -1,6 +1,7 @@
 """p2-ponytail: the ponytail band above the Desktop's chat input (desktop/src/75-ponytail-band.js), in node with the
 stand-ins for React and the SDK of test_desktop_build.py. Three Desktops: one with the composer's own session and its
-submit, one with only the focused session, and an older one with neither. Skips without node on PATH."""
+submit, one with only the focused session, and an older one with neither. Also ponytail turned off in the profile and
+the calls a chat left open. Skips without node on PATH."""
 
 import os
 import shutil
@@ -162,6 +163,15 @@ assert.ok(!v.shown.includes("Tests:"), v.shown);
 says((await shows({ ...BAND, found: false, session: null })).shown, "No session store yet");
 says((await shows({ ...BAND, problem: "database is locked" })).shown, "Could not read the session store: database is locked");
 assert.equal((await shows({ ...BAND, installed: false })).shown, "");
+
+// Installed but turned off in the profile: one line that says how to turn it on, and no buttons that would do nothing.
+v = await shows({ ...BAND, enabled: false });
+says(v.shown, "Turned off in this profile, so its chats get no rules.", "hermes plugins enable ponytail");
+assert.deepEqual(v.clicks, []);
+// Calls left open to a definition the chat removed, beside its tests; today's tokens are of the chats active today.
+says((await shows({ ...BAND, enabled: true, open: 2 })).shown, "2 callers open", "Chats active today:", "Tests: 12 passed");
+says((await shows({ ...BAND, open: 1 })).shown, "1 caller open");
+assert.ok(!(await shows({ ...BAND, open: 0 })).shown.includes("caller"));
 
 // No Polytropos API (404) and no backend: the status bar says so, the band shows nothing. Another error shows.
 assert.equal((await shows(new Error('404: {"detail":"Not Found"}'))).shown, "");

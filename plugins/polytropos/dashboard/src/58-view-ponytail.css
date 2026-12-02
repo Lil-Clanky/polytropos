@@ -14,6 +14,11 @@
 .poly-pt-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; }
 .poly-pt-title { margin: 0; font-family: var(--poly-display); font-size: 1.35rem; font-weight: 600; line-height: 1.2; }
 .poly-pt-sub { margin: 2px 0 0; font-size: 0.78rem; }
+.poly-pt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* the share card: a still image, so nothing in it moves */
+.poly-pt-share-img { display: block; width: 100%; max-width: 720px; height: auto; border: 1px solid var(--poly-line); }
+.poly-pt-share-save { margin-top: 10px; }
 .poly-pt-projects .poly-key, .poly-pt-legend .poly-key { background: var(--poly-pt-c); }
 
 /* four numbers, each with its line per day */
@@ -38,6 +43,8 @@
 .poly-pt-bars-grow { transform-box: fill-box; transform-origin: bottom; animation: poly-grow-y 0.7s var(--poly-ease); }
 .poly-pt-axis { display: flex; justify-content: space-between; margin-top: 6px; color: var(--poly-muted); font-size: 0.72rem; font-variant-numeric: tabular-nums; }
 .poly-pt-legend { margin-top: 10px; }
+.poly-pt-chart-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; }
+.poly-pt-chart-foot .poly-pt-legend { margin-top: 0; }
 
 /* the chats beside the activity */
 .poly-pt-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -67,6 +74,8 @@
 .poly-pt-lv-none { background: var(--poly-sunk); box-shadow: inset 0 0 0 1px var(--poly-line); }
 
 /* the ponytail card */
+.poly-pt-onoff { display: grid; gap: 8px; justify-items: start; margin-top: 12px; }
+.poly-pt-onoff-state { margin: 0; }
 .poly-pt-levelset .poly-chip { min-width: 3.5rem; }
 .poly-pt-levelset .poly-chip:disabled { cursor: not-allowed; opacity: 0.6; }
 .poly-pt-override { margin: 10px 0 0; padding: 8px 10px; border-left: 3px solid var(--poly-warn); background: color-mix(in srgb, var(--poly-warn) 10%, transparent); font-size: 0.85rem; }
@@ -83,7 +92,9 @@
 .poly-pt-marker-input { width: 12rem; max-width: 100%; }
 .poly-pt-root { margin: 0 0 8px; white-space: normal; overflow-wrap: anywhere; }
 .poly-pt-project + .poly-pt-project { padding-top: 14px; border-top: 1px solid var(--poly-line); }
-.poly-pt-verdicts { display: grid; gap: 8px; margin-top: 10px; font-size: 0.85rem; }
+.poly-pt-verdicts { display: grid; gap: 12px; margin-top: 10px; font-size: 0.85rem; }
+.poly-pt-again { display: grid; gap: 4px; margin-top: 4px; }
+.poly-pt-where { min-width: 14rem; }
 
 @media (max-width: 1100px) {
   .poly-pt-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }

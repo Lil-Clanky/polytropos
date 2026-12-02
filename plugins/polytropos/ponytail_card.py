@@ -143,19 +143,42 @@ def _lock() -> dict:
         return {}
 
 
-def _listed(cfg: dict, key: str) -> bool:
-    value = board.dig(cfg, f"plugins.{key}")
-    return isinstance(value, list) and ponytail.NAME in value
+def _process_home() -> Path:
+    """The profile of the dashboard's own process. Hermes's plugin switch (POST /api/dashboard/agent-plugins/<name>/
+    enable) writes that profile's config.yaml, whichever profile the page shows."""
+    try:
+        from hermes_constants import get_process_hermes_home
+        return Path(get_process_hermes_home())
+    except Exception:  # outside Hermes, or a Hermes without it: the process's own HERMES_HOME
+        from ._shared import paths
+        return paths.hermes_home()
+
+
+def _same(a: Path, b: Path) -> bool:
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return False
+
+
+def profile_name(hermes_home: Path) -> str:
+    """The name `hermes -p` takes for a profile's home."""
+    # shortcut: a home outside <root>/profiles/ counts as the default profile; a custom HERMES_HOME is not named.
+    home = Path(hermes_home)
+    return home.name if home.parent.name == "profiles" else "default"
 
 
 def install(hermes_home: Path, lock: dict | None = None) -> dict:
     """ponytail in this profile against the pin: its version and commit, and who installed it (polytropos for the
-    clone Polytropos made and recorded, hermes for Hermes's installer, unrecorded for neither)."""
+    clone Polytropos made and recorded, hermes for Hermes's installer, unrecorded for neither); whether Hermes loads it
+    here (enabled), whether Hermes's own plugin switch writes this profile (switch), and the command that turns it on or
+    off for this profile."""
     home = Path(hermes_home)
     pin = ((_lock() if lock is None else lock).get("plugins") or {}).get(ponytail.NAME) or {}
     folder = ponytail.folder(home)
     out = {"installed": folder.is_dir(), "version": None, "commit": None, "how": None, "enabled": None,
-           "pin": {"tag": pin.get("tag"), "commit": pin.get("commit")}, "at_pin": None}
+           "switch": None, "command": None, "pin": {"tag": pin.get("tag"), "commit": pin.get("commit")},
+           "at_pin": None}
     if not out["installed"]:
         return out
     out["version"] = board.plugin_version(folder)
@@ -171,8 +194,9 @@ def install(hermes_home: Path, lock: dict | None = None) -> dict:
         out["how"], out["commit"] = "unrecorded", ponytail.head(folder)
     pinned = str(pin.get("commit") or "").lower()
     out["at_pin"] = out["commit"] == pinned if out["commit"] and pinned else None
-    cfg = board.config(home)
-    out["enabled"] = _listed(cfg, "enabled") and not _listed(cfg, "disabled")
+    out["enabled"] = ponytail_board.enabled(home)
+    out["switch"] = _same(home, _process_home())
+    out["command"] = f"hermes -p {profile_name(home)} plugins {'disable' if out['enabled'] else 'enable'} ponytail"
     return out
 
 

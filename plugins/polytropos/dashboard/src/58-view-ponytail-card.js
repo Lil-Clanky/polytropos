@@ -14,6 +14,40 @@ const PtStatusTone = { ok: "ok", info: "plain", warn: "warn", fail: "bad" };
 
 function PtShort(commit) { return commit ? String(commit).slice(0, 7) : "unknown"; }
 
+/** [44] ponytail on or off in this profile. Hermes's own plugin switch (its SDK's api.enableAgentPlugin and
+    disableAgentPlugin) writes the profile the dashboard was started with, so the button shows only when that is the
+    profile on screen (install.switch); otherwise, or on a Hermes without the switch, the command for this profile. */
+function PtOnOff(props) {
+  const i = props.install;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const hermes = SDK.api || {}, name = i.enabled ? "disableAgentPlugin" : "enableAgentPlugin";
+  const can = i.switch === true && typeof hermes[name] === "function";
+  function flip() {
+    setBusy(true);
+    setError(null);
+    Promise.resolve().then(function () { return hermes[name]("ponytail"); }).then(function (res) {
+      setBusy(false);
+      if (res && res.ok === false) { setError(res.error || "Hermes did not change it."); return; }
+      const now = i.enabled ? "off" : "on";
+      notify("ponytail is turned " + now + (res && res.restart_required ? ". Restart Hermes so its chats " +
+        (now === "on" ? "load it." : "stop using it.") : "."));
+      props.onDone();
+    }, function (e) { setBusy(false); setError(problem(e)); });
+  }
+  return h("div", { className: "poly-pt-onoff" },
+    h("p", { className: "poly-pt-onoff-state" }, h(Badge, { tone: i.enabled ? "ok" : "warn" }, i.enabled ? "On" : "Off"), " ",
+      i.enabled ? "Hermes loads ponytail in this profile." : "Hermes does not load ponytail in this profile: its config.yaml does not turn it on."),
+    can ? h(Button, { variant: i.enabled ? "ghost" : undefined, disabled: busy, "aria-busy": busy, onClick: flip },
+      busy ? (i.enabled ? "Turning off…" : "Turning on…") : i.enabled ? "Turn off" : "Turn on")
+      : i.command ? h("div", null,
+        h("p", { className: "poly-muted poly-small" }, (i.switch === false
+          ? "Hermes's plugin switch changes the profile this dashboard was started with, not the one shown. "
+          : "This Hermes has no plugin switch for the dashboard. ") + "Turn it " + (i.enabled ? "off" : "on") + " for this profile with:"),
+        h(CopyCommand, { command: i.command })) : null,
+    error ? h("p", { className: "poly-problem", role: "alert" }, error) : null);
+}
+
 function PtInstall(props) {
   const i = props.install;
   if (!i.installed) {
@@ -22,13 +56,14 @@ function PtInstall(props) {
   }
   const pin = i.at_pin === true ? h(Badge, { tone: "ok" }, "at the pin") : i.at_pin === false ? h(Badge, { tone: "warn" }, "not at the pin")
     : h(Badge, { tone: "plain" }, "unknown");
-  return h(KeyValue, { items: [
-    ["Installed", (i.version ? "ponytail " + i.version : "ponytail") + ", commit " + PtShort(i.commit)],
-    ["Pinned", (i.pin.tag || "no pin") + (i.pin.commit ? ", commit " + PtShort(i.pin.commit) : "")],
-    ["Against the pin", pin],
-    ["Installed by", PtHow[i.how] || "unknown"],
-    ["Turned on", i.enabled ? "yes" : "no: it is not in plugins.enabled of this profile"],
-  ] });
+  return h("div", null,
+    h(KeyValue, { items: [
+      ["Installed", (i.version ? "ponytail " + i.version : "ponytail") + ", commit " + PtShort(i.commit)],
+      ["Pinned", (i.pin.tag || "no pin") + (i.pin.commit ? ", commit " + PtShort(i.pin.commit) : "")],
+      ["Against the pin", pin],
+      ["Installed by", PtHow[i.how] || "unknown"],
+    ] }),
+    h(PtOnOff, { install: i, onDone: props.onDone }));
 }
 
 /** The default level and its switch. Only the server's entry of ponytail.set_level runs it. Without the entry the

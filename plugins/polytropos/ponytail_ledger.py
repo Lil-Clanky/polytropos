@@ -1,9 +1,11 @@
-"""Tests after the last change and reuse %, for the Ponytail view [45]. docs/dev/ponytail.md is the contract.
+"""Tests after the last change, reuse % and callers left open, for the Ponytail view [45]. docs/dev/ponytail.md is the
+contract.
 
 A post_tool_call hook, registered in __init__.py, counts what ponytail's band counts in Claude Code (ponytail's
 hooks/band/metrics.ts and register.tsx, ported): a terminal command that runs tests, with its pass and fail counts,
 and each write_file or patch of a code file. It never stores command output or file content. A test run keeps its exit
-state and counts; a change keeps short hashes of the names it defined and of the known names it called. The lines go to
+state and counts; a change keeps short hashes of the names it defined and of the known names it called, and the number
+of calls left to definitions the chat removed or renamed. The lines go to
 <profile>/plugin-data/polytropos/ponytail-ledger.jsonl; ponytail_board.py reads them."""
 
 import hashlib
@@ -169,7 +171,7 @@ def by_chat(rows: list[dict], chat_of=None) -> dict[str, dict]:
         if chat is None:
             continue
         c = chats.setdefault(chat, {"state": "none", "passed": None, "failed": None, "time": None,
-                                    "new": set(), "used": set()})
+                                    "new": set(), "used": set(), "open": None})
         if row.get("k") == "test":
             c.update(state="pass" if row.get("ok") is True else "fail", passed=_count(row.get("passed")),
                      failed=_count(row.get("failed")), time=row["t"])
@@ -178,11 +180,14 @@ def by_chat(rows: list[dict], chat_of=None) -> dict[str, dict]:
                 c["state"] = "stale"
             c["new"] |= _names(row.get("new"))
             c["used"] |= _names(row.get("used"))
+            if "open" in row:  # the last change says how many calls are left open
+                c["open"] = _count(row.get("open"))
     out = {}
     for chat, c in chats.items():
         used = c["used"] - c["new"]  # a name the chat defined itself is no reuse
         out[chat] = {"tests": {"state": c["state"], "passed": c["passed"], "failed": c["failed"], "time": c["time"]},
-                     "reused": len(used), "created": len(c["new"]), "reuse": percent(len(used), len(c["new"]))}
+                     "reused": len(used), "created": len(c["new"]), "reuse": percent(len(used), len(c["new"])),
+                     "open": c["open"]}
     return out
 
 
@@ -227,6 +232,10 @@ def _test_run(session: str, args: dict, result) -> None:
     if not isinstance(command, str) or not TEST_CMD.search(command):
         return
     data = _json(result)
+    # A command that did not run: denied (blocked), waiting for approval, or refused by the terminal (disabled, error,
+    # degraded). Those answers carry exit_code -1 and a status; a run that finished has no status.
+    if data.get("status") not in (None, "ok") or data.get("approval_pending"):
+        return
     code = data.get("exit_code")
     if isinstance(code, bool) or not isinstance(code, int):  # a background run has no exit code yet
         return
@@ -318,6 +327,8 @@ _work: "queue.Queue" = queue.Queue(maxsize=256)
 _worker: threading.Thread | None = None
 _worker_lock = threading.Lock()
 _known: "OrderedDict[tuple[str, str], set[str]]" = OrderedDict()  # the worker's own: (session, root) -> names
+_removed: "OrderedDict[tuple[str, str], set[str]]" = OrderedDict()  # (session, root) -> names the chat took away
+MAX_REMOVED = 20  # removed names checked per chat and project: one git grep each
 
 
 def _submit(job) -> None:
@@ -387,6 +398,28 @@ def _known_names(session: str, root: Path) -> set[str]:
     return names
 
 
+def open_calls(root: Path, names: set[str]) -> tuple[set[str], int]:
+    """ponytail's callers left open: of the names a chat removed or renamed, those that nothing defines again but
+    something still calls, and the number of lines that call them (ponytail's refs, file:line). A name git cannot answer
+    for stays, uncounted."""
+    # shortcut: names matched with git grep, as ponytail does, so a same-named call in another module counts too.
+    still, calls = set(), 0
+    for name in sorted(names)[:MAX_REMOVED]:
+        done = _git(root, "grep", "--untracked", "-n", "-I", "-w", "-e", name)
+        if done is None or done.returncode not in (0, 1):
+            still.add(name)
+            continue
+        rows = [hit for hit in map(HIT.match, done.stdout.decode("utf-8", "replace").split("\n")) if hit]
+        if any(name in defs_in(hit.group(1), hit.group(3).lstrip()) for hit in rows):
+            continue  # defined again: moved, not removed
+        call = re.compile(rf"(?<![\w$]){re.escape(name)}\s*\(", re.A)
+        found = sum(1 for hit in rows if call.search(hit.group(3)))
+        if found:
+            still.add(name)
+            calls += found
+    return still, calls
+
+
 def _record(home: Path, session: str, when: float, files: list) -> None:
     new, used, changed = set(), set(), False
     for path, before, after in files:
@@ -403,9 +436,20 @@ def _record(home: Path, session: str, when: float, files: list) -> None:
             before = _head_text(root, rel)
             if before is None:
                 continue
-        own = defs_in(rel, after)
-        new |= own - defs_in(rel, before)
+        own, had = defs_in(rel, after), defs_in(rel, before)
+        new |= own - had
         used |= calls_in(added_lines(before, after), _known_names(session, root), own)
+        if had - own:
+            key = (session, str(root))
+            _removed[key] = _removed.pop(key, set()) | (had - own)
+            while len(_removed) > 32:
+                _removed.popitem(last=False)
     if changed:
-        _append(home, {"t": when, "s": session, "k": "edit", "new": sorted(map(digest, new)),
-                       "used": sorted(map(digest, used))})
+        line = {"t": when, "s": session, "k": "edit", "new": sorted(map(digest, new)), "used": sorted(map(digest, used))}
+        mine = [key for key in _removed if key[0] == session]
+        if mine:  # every project the chat took a name from: a call fixed since no longer counts
+            line["open"] = 0
+            for key in mine:
+                _removed[key], calls = open_calls(Path(key[1]), _removed[key])
+                line["open"] += calls
+        _append(home, line)

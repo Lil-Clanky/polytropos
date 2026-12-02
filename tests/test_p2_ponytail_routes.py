@@ -56,6 +56,10 @@ def test_the_card_and_the_level_switch(client, tmp_home):
     entry = next(a for a in http.get(f"{BASE}/actions").json()["actions"] if a["id"] == "ponytail.set_level")
     assert entry["available"] is False and entry["why"] == "ponytail is not installed in this profile"
     (home / "plugins" / "ponytail").mkdir(parents=True)
+    install = http.get(f"{BASE}/ponytail/card").json()["install"]  # read for every request, not cached
+    # a Hermes without get_process_hermes_home: the process's own HERMES_HOME, which is this profile here
+    assert (install["enabled"], install["switch"], install["command"]) == (
+        False, True, "hermes -p default plugins enable ponytail")
     done = http.post(f"{BASE}/actions/ponytail.set_level", json={"args": {"level": "lite"}})
     assert done.status_code == 200 and done.json()["result"]["level"] == "lite"
     path = tmp_home / ".config" / "ponytail" / "config.json"
@@ -89,6 +93,7 @@ def test_the_band_takes_a_session_id_only(client):
     body = got.json()
     assert body["session"] == "s1" and body["level"] == "none" and body["installed"] is False
     assert body["default"] == "full" and body["tokens_today"] == {"in": 10, "out": 2}
+    assert body["enabled"] is None and body["open"] is None
     assert http.get(f"{BASE}/ponytail/band").json()["session"] is None
 
 

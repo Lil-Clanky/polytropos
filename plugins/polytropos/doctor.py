@@ -481,18 +481,14 @@ def ponytail_config(platform: str, environ=os.environ, home: Path | None = None)
     return home / ".config" / "ponytail" / "config.json"
 
 
-def ponytail_mode(platform: str, environ=os.environ, home: Path | None = None) -> tuple[str, str]:
-    """ponytail's default level and where it comes from: PONYTAIL_DEFAULT_MODE, then defaultMode in its config.json,
-    then full."""
-    mode = str(environ.get("PONYTAIL_DEFAULT_MODE") or "").strip().lower()
-    if mode in PONYTAIL_MODES:
-        return mode, "PONYTAIL_DEFAULT_MODE"
-    path = ponytail_config(platform, environ, home)
-    try:
-        mode = str(json.loads(path.read_text(encoding="utf-8-sig")).get("defaultMode") or "").strip().lower()
-    except (OSError, ValueError, AttributeError):
-        mode = ""
-    return (mode, str(path)) if mode in PONYTAIL_MODES else ("full", "ponytail's default")
+def ponytail_mode(platform: str, environ=os.environ, home: Path | None = None,
+                  hermes_home: Path | None = None) -> tuple[str, str]:
+    """ponytail's default level and where it comes from: PONYTAIL_DEFAULT_MODE (in the profile's .env or the
+    environment), then defaultMode in its config.json, then full."""
+    from . import cli, ponytail_card  # [50] p2-ponytail: one reading of the level, the Ponytail view's
+    level = ponytail_card.level(hermes_home or cli.hermes_home(), platform, environ, home)
+    return level["mode"], {"env": "PONYTAIL_DEFAULT_MODE", "file": level["file"]["path"]}.get(level["source"],
+                                                                                              "ponytail's default")
 
 
 def check_ponytail(ctx: DoctorContext) -> list[CheckResult]:

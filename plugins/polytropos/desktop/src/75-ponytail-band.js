@@ -1,8 +1,10 @@
 /* p2-ponytail: the ponytail band above the chat input, as ponytail's band in Claude Code: the chat's level with a
-   button per level, today's tokens of the profile, the chat's last test run, and Review and Audit. A button sends its
+   button per level, the tokens of the profile's chats active today, the chat's last test run and the calls it left
+   open to a definition it removed, and Review and Audit. A button sends its
    command to this chat as if the user typed it (/ponytail <level>), through the Desktop's composer. ponytail keeps a
    level picked so in a global of the Hermes process, so it holds for every chat of that process until it restarts. Each composer, a tile's too, shows its own chat. Nothing shows
-   while ponytail is not installed or the Polytropos API is not loaded (the status bar item says so already).
+   while ponytail is not installed or the Polytropos API is not loaded (the status bar item says so already); while
+   it is installed but turned off in the profile, one line says so.
    GET /ponytail/band; docs/dev/ponytail.md. */
 
 const PtBandStore = SDK.atom({});  // "<connection> <profile> <session>" -> { data, problem }: the newest answer per chat
@@ -106,6 +108,11 @@ function PtBandView() {
       h("span", { style: PtBandStyle.name }, "ponytail"), "Could not read this chat's numbers: " + p.text);
   }
   if (!d.installed) return null;
+  if (d.enabled === false) {  // installed but not loaded: its buttons would do nothing
+    return h("div", { role: "status", style: PtBandStyle.band },
+      h("span", { style: PtBandStyle.name }, "ponytail"),
+      "Turned off in this profile, so its chats get no rules. Turn it on in the dashboard's Ponytail view, or with hermes plugins enable ponytail.");
+  }
   const address = own ? own.sessionId || "new" : null;  // without the composer's own session: the active composer
   const marked = Boolean(d.level && d.level !== "none");
   const level = marked ? d.level : d.default;
@@ -119,9 +126,11 @@ function PtBandView() {
     d.problem ? h("span", null, "Could not read the session store: " + d.problem)
       : !d.found ? h("span", null, "No session store yet")
       : h("span", { style: PtBandStyle.fact },
-          "Today: " + PtBandCount(d.tokens_today.in) + " tokens in, " + PtBandCount(d.tokens_today.out) + " out"),
+          "Chats active today: " + PtBandCount(d.tokens_today.in) + " tokens in, " + PtBandCount(d.tokens_today.out) + " out"),
     d.session ? h("span", { style: PtBandStyle.fact },
       h(SDK.StatusDot, { tone: PtBandTone[d.tests && d.tests.state] || "muted" }), "Tests: " + PtBandTests(d.tests)) : null,
+    d.open > 0 ? h("span", { style: PtBandStyle.fact }, h(SDK.StatusDot, { tone: "warn" }),
+      PtBandCount(d.open) + (d.open === 1 ? " caller open" : " callers open")) : null,
     h("span", { style: PtBandStyle.end },
       h(SDK.Button, { size: "xs", variant: "outline", onClick: () => run("/ponytail-review") }, "Review"),
       h(SDK.Button, { size: "xs", variant: "outline", onClick: () => run("/ponytail-audit") }, "Audit")),

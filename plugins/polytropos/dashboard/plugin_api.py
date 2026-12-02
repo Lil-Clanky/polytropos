@@ -630,9 +630,9 @@ def pt_card_view():
     _pkg._stub_router()
     home = _home()
 
-    def make():  # the level and the router's setting are cheap, and a change must show at once
+    def make():  # the install, the level and the router's setting are cheap, and a change must show at once
         out = dict(board.cached(("ponytail-card", str(home)), lambda: pt_card.card(home, _hermes_version())))
-        return {**out, "level": pt_card.level(home), "local": pt_card.local(home)}
+        return {**out, "install": pt_card.install(home), "level": pt_card.level(home), "local": pt_card.local(home)}
     return _pt("ponytail's state", make)
 
 

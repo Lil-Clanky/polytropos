@@ -35,34 +35,52 @@ function PtMarker(props) {
     error ? h("p", { className: "poly-problem", role: "alert" }, error) : null);
 }
 
+/** Hermes's chat page on a chat of this profile, as its Sessions page opens one: a real link, followed in-app. */
+function PtChatLink(props) {
+  const now = new URLSearchParams(location.search), query = new URLSearchParams({ resume: props.id });
+  if (now.get("profile")) query.set("profile", now.get("profile"));
+  const href = basePath() + "/chat?" + query.toString();
+  return h("a", { href: href, className: "poly-link", "aria-label": props.label, onClick: function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    navigate(href);
+  } }, props.children);
+}
+
+/** The last review or audit of a project, its chat, and the command to run it again. The dashboard's chat is a
+    terminal, so the command is copied, not sent. */
 function PtVerdict(props) {
   const v = props.v;
-  if (!v) {
-    return h("div", { className: "poly-pt-verdict" }, h("strong", null, props.name + ": "), "none in the last year. Run it in a chat in this project:",
-      h(CopyCommand, { command: props.command }));
-  }
+  const again = h("div", { className: "poly-pt-again" },
+    h("span", { className: "poly-muted poly-small" }, v ? "Run it again in a chat in this project:" : "In Chat, pick this project's folder as the workspace, then run:"),
+    h(CopyCommand, { command: props.command }));
+  if (!v) return h("div", { className: "poly-pt-verdict" }, h("div", null, h("strong", null, props.name + ": "), "none in the last year."), again);
   const found = [[v.must, "must fix"], [v.should, "should fix"], [v.nice, "nice to have"]].filter(function (x) { return x[0]; })
     .map(function (x) { return PtCount(x[0]) + " " + x[1]; }).join(", ");
   return h("div", { className: "poly-pt-verdict" },
-    h("strong", null, props.name + ", " + ago(v.time) + ": "),
-    !v.answered ? "no answer yet" : v.verdict ? "“" + v.verdict + "”" : "no verdict line in the answer",
-    found ? " (" + found + ")" : "",
-    v.title ? h("span", { className: "poly-muted" }, " in " + v.title) : null);
+    h("div", null,
+      h("strong", null, props.name + ", " + ago(v.time) + ": "),
+      !v.answered ? "no answer yet" : v.verdict ? "“" + v.verdict + "”" : "no verdict line in the answer",
+      found ? " (" + found + ")" : "",
+      v.title ? h("span", { className: "poly-muted" }, " in " + v.title) : null, " ",
+      v.chat ? h(PtChatLink, { id: v.chat, label: "Open the chat of the last " + props.name.toLowerCase() }, "Open the chat") : null),
+    again);
 }
 
 function PtProject(props) {
   const p = props.p, debt = p.debt || {}, rows = debt.rows || [];
   const [all, setAll] = useState(false);
   const trend = (p.trend || []).map(function (t) { return t.count; });
-  return h(Section, { title: p.label, className: "poly-pt-project", extra: h("span", { className: "poly-muted" }, plural(p.chats, "chat")) },
+  return h(Section, { title: p.label, className: "poly-pt-project",
+    extra: h("span", { className: "poly-muted" }, (p.hermes ? "Project in Hermes · " : "") + plural(p.chats, "chat")) },
     h("p", { className: "poly-muted poly-mono poly-pt-root", title: p.root }, p.root),
     debt.error ? h(Problem, { text: debt.error }) : h("div", { className: "poly-stats" },
       h(Stat, { value: debt.count, label: "shortcuts in the code", trend: trend.length >= 2 ? trend : null, trendLabel: "Shortcuts per day" }),
       h(Stat, { value: debt.no_trigger, label: "without a trigger to upgrade" })),
-    rows.length ? h(Table, { columns: ["Where", "Limit", "Upgrade"], caption: "Shortcuts in " + p.label },
+    rows.length ? h(Table, { columns: ["Where, as a prompt for a chat", "Limit", "Upgrade"], caption: "Shortcuts in " + p.label },
       (all ? rows : rows.slice(0, PtDebtShown)).map(function (r, i) {
         return h("tr", { key: r.file + ":" + r.line + ":" + i },
-          h("td", { className: "poly-mono" }, r.file + ":" + r.line),
+          h("td", { className: "poly-pt-where" }, h(CopyCommand, { command: "Fix the shortcut at " + r.file + ":" + r.line })),
           h("td", null, r.ceiling || r.text),
           h("td", null, r.upgrade || (r.no_trigger ? h(Badge, { tone: "warn" }, "no trigger") : "in the comment")));
       })) : debt.error ? null : h(Empty, null, "No shortcut comments."),
@@ -93,11 +111,13 @@ function PtProjects() {
   const d = p.data;
   return h(Card, { title: "Shortcut debt and reviews", className: "poly-pt-debt", label: "Shortcut debt and reviews",
     extra: h(Button, { onClick: again, disabled: scanning, "aria-busy": scanning }, scanning ? "Scanning…" : "Scan again") },
-    h("p", { className: "poly-muted poly-small" }, "Deliberate shortcuts in the code, as /ponytail-debt lists them, in the git projects this profile's chats " +
-      "worked in over the last 90 days. git grep finds them; no model reads the code. Each scan adds its count to a trend of " + d.keep_days + " days."),
+    h("p", { className: "poly-muted poly-small" }, "Deliberate shortcuts in the code, as /ponytail-debt lists them, in this profile's projects in Hermes and " +
+      "the git projects its chats worked in over the last 90 days. git grep finds them; no model reads the code. Each scan adds its count " +
+      "to a trend of " + d.keep_days + " days. Copy a row's prompt into a chat in that project to have it fixed."),
     h(PtMarker, { marker: d.marker, defaultMarker: d.default_marker, onSaved: function () { refresh("/ponytail/projects", true); } }),
     p.error ? h(Problem, { text: "Could not refresh: " + p.error }) : null,
     d.problem ? h(Problem, { text: d.problem }) : null,
     d.projects.length ? h("div", { className: "poly-stack" }, d.projects.map(function (x) { return h(PtProject, { key: x.root, p: x }); }))
-      : h(EmptyState, null, "No git project yet. The ledger lists the git projects on this computer that this profile's chats worked in over the last 90 days."));
+      : h(EmptyState, null, "No git project yet. The ledger lists this profile's projects in Hermes and the git projects on this computer " +
+        "that its chats worked in over the last 90 days."));
 }

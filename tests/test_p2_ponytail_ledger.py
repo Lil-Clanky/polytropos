@@ -79,6 +79,24 @@ def test_a_test_run_is_counted_without_its_output(tmp_home):
     assert row["s"] == "s1" and row["k"] == "test" and row["ok"] is True and row["passed"] == 4
 
 
+@pytest.mark.parametrize("answer", [
+    {"output": "", "exit_code": -1, "error": "Command denied by the user", "status": "blocked"},
+    {"output": "", "exit_code": -1, "error": "Waiting for approval", "status": "pending_approval", "approval_pending": True},
+    {"output": "", "exit_code": -1, "error": "The terminal is turned off", "status": "disabled"},
+    {"output": "", "exit_code": -1, "error": "No terminal backend", "status": "error"},
+    {"output": "", "exit_code": -1, "status": "degraded"},
+    {"output": "", "exit_code": None, "status": "yielded_to_background"},
+])
+def test_a_test_command_that_did_not_run_is_no_test_run(tmp_home, answer):
+    """Denied, waiting for approval or refused by the terminal: those answers carry exit code -1, not a failed run."""
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    pl.on_post_tool_call(tool_name="terminal", args={"command": "pytest -q"}, session_id="s1", result=json.dumps(answer))
+    pl.on_post_tool_call(tool_name="terminal", args={"command": "pytest -q"}, session_id="s1", status="blocked",
+                         result=json.dumps({"output": "1 passed", "exit_code": 0}))
+    assert pl.read(home) == []
+
+
 def test_the_hook_never_raises():
     pl.on_post_tool_call(tool_name="terminal", args="not a dict", session_id="s")
     pl.on_post_tool_call(tool_name="patch", args={"mode": "patch", "patch": 7}, session_id="s")
@@ -116,6 +134,36 @@ def test_a_change_records_hashed_names_only(tmp_home, monkeypatch):
     assert last["new"] == [pl.digest("report")] and last["used"] == [pl.digest("load_rows")]
     got = pl.by_chat(pl.read(home))["s2"]
     assert (got["created"], got["reused"]) == (2, 1)
+
+
+@git
+def test_calls_left_open_to_a_removed_definition(tmp_home):
+    """ponytail's callers left open: a chat renames a definition another file still calls, a call site per line;
+    fixing the caller closes them. Only names count, never the code."""
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    repo = tmp_home / "repo"
+    (repo / "src").mkdir(parents=True)
+    lib, report = repo / "src" / "lib.py", repo / "src" / "report.py"
+    lib.write_text("def load_rows():\n    return []\n", encoding="utf-8")
+    report.write_text("from src.lib import load_rows\n\ndef report():\n    rows = load_rows()\n    return rows + load_rows()\n",
+                      encoding="utf-8")
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@example.com", "HOME": str(tmp_home), "PATH": __import__("os").environ["PATH"]}
+    for argv in (["init", "-q"], ["add", "."], ["commit", "-qm", "start"]):
+        subprocess.run(["git", "-C", str(repo), *argv], check=True, env=env)
+    pl._removed.clear()
+    for path, content in ((lib, "def read_rows():\n    return []\n"),
+                          (report, "from src.lib import read_rows\n\ndef report():\n    return read_rows()\n")):
+        path.write_text(content, encoding="utf-8")  # the tool wrote the file; its hook runs after
+        pl.on_post_tool_call(tool_name="write_file", session_id="s-open", status="ok", task_id="t",
+                             args={"path": str(path), "content": content})
+        pl.wait()
+    renamed, fixed = pl.read(home)
+    assert renamed["open"] == 2 and fixed["open"] == 0
+    assert "load_rows" not in pl.ledger_path(home).read_text(encoding="utf-8")
+    assert pl.by_chat([renamed])["s-open"]["open"] == 2 and pl.by_chat([renamed, fixed])["s-open"]["open"] == 0
+    assert pl.by_chat([{"t": 1, "s": "x", "k": "edit", "new": [], "used": []}])["x"]["open"] is None  # before any count
 
 
 def test_the_ledger_rotates(tmp_home, monkeypatch):

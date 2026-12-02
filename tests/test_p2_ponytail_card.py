@@ -90,6 +90,36 @@ def test_the_install_against_the_pin_and_who_made_it(home):
     assert pc.install(home, LOCK)["enabled"] is True
 
 
+def test_on_and_off_through_hermess_switch_or_its_command(home, tmp_home, monkeypatch):
+    """[44] Hermes's plugin switch writes the profile the dashboard was started with, so the card offers it for that
+    profile only; for any other it gives the command that turns ponytail on or off there."""
+    cloned([str(ponytail.folder(home))], SHA_OLD)
+    monkeypatch.setattr(pc, "_process_home", lambda: home)
+    got = pc.install(home, LOCK)
+    assert (got["enabled"], got["switch"], got["command"]) == (False, True, "hermes -p default plugins enable ponytail")
+    (home / "config.yaml").write_text("plugins:\n  enabled: [ponytail]\n", encoding="utf-8")
+    assert pc.install(home, LOCK)["command"] == "hermes -p default plugins disable ponytail"
+    work = home / "profiles" / "work"
+    cloned([str(ponytail.folder(work))], SHA_OLD)
+    got = pc.install(work, LOCK)
+    assert (got["enabled"], got["switch"], got["command"]) == (False, False, "hermes -p work plugins enable ponytail")
+    assert pc.install(tmp_home / "nothing", LOCK)["command"] is None  # not installed: nothing to turn on
+
+
+def test_the_doctor_reads_the_level_as_the_card_does(home, tmp_home):
+    """[50] One reading of the level: the profile's .env, the environment, ponytail's config.json, then full."""
+    assert doctor.ponytail_mode("linux", {}, tmp_home, home) == ("full", "ponytail's default")
+    path = config_file(tmp_home)
+    path.parent.mkdir(parents=True)
+    path.write_text('{"defaultMode": "lite"}', encoding="utf-8")
+    assert doctor.ponytail_mode("linux", {}, tmp_home, home) == ("lite", str(path))
+    assert doctor.ponytail_mode("linux", {"PONYTAIL_DEFAULT_MODE": "ultra"}, tmp_home, home) == (
+        "ultra", "PONYTAIL_DEFAULT_MODE")
+    (home / ".env").write_text("PONYTAIL_DEFAULT_MODE=off\n", encoding="utf-8")
+    assert doctor.ponytail_mode("linux", {"PONYTAIL_DEFAULT_MODE": "ultra"}, tmp_home, home) == (
+        "off", "PONYTAIL_DEFAULT_MODE")
+
+
 def test_turns_left_without_the_rules_today(home, monkeypatch):
     from polytropos import tally
     monkeypatch.setattr(tally, "tally", lambda profile, days: {"totals": {"ponytail_stripped": 4}})

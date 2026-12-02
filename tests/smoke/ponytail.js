@@ -2,7 +2,8 @@
 /* p2-ponytail: the Ponytail view in the dashboard smoke test (docs/dev/dashboard.md, Smoke tests; docs/dev/ponytail.md).
    Realistic answers of GET /ponytail/board, /ponytail/card and /ponytail/projects, and checks of the view's states:
    loaded, loading, failed, missing (an older server), empty, the level switch with and without the server's entry and
-   under PONYTAIL_DEFAULT_MODE, the router's ponytail_local, the marker word, the period, a project and the search. */
+   under PONYTAIL_DEFAULT_MODE, the router's ponytail_local, the marker word, the period, a project and the search, on
+   and off through Hermes's plugin switch, the charts as tables, the ledger's prompts and chat link, and the share card. */
 
 const ROOT = "/home/x/code/polytropos";
 const PIN = "7801d061243d7b753bad0e0b3c057cd250b11755";
@@ -15,8 +16,8 @@ function board(rest, NOW) {
   const days = Number(new URLSearchParams(rest.split("?")[1] || "").get("days")) || 30;
   const daily = [0, 1, 3, 9, 40, 70].map(function (n, i) {
     return { day: day(n), project: ROOT, chats: 1 + (i % 2), busy_s: 1800 + i * 600, turns: 4 + i, tokens_in: 12000 + i * 1000,
-      tokens_out: 900 + i * 50, cost: i % 2 ? 0.12 : 0, unpriced: i === 3 ? 1 : 0 };
-  }).concat([{ day: day(2), project: "*none", chats: 1, busy_s: 300, turns: 2, tokens_in: 4000, tokens_out: 200, cost: 0, unpriced: 0 }])
+      tokens_out: 900 + i * 50, cost: i % 2 ? 0.12 : 0, unpriced: i === 3 ? 1 : 0, estimated: i === 1 ? 1 : 0 };
+  }).concat([{ day: day(2), project: "*none", chats: 1, busy_s: 300, turns: 2, tokens_in: 4000, tokens_out: 200, cost: 0, unpriced: 0, estimated: 0 }])
     .sort(function (a, b) { return a.day < b.day ? -1 : 1; });
   const facts = { chats: 2, busiest_day: { day: day(3), busy_s: 3600 }, longest: { id: "s3", title: "Fix the quota card", busy_s: 3600 },
     avg_busy_s: 3000, avg_cost: 0.06, priced: 2 };
@@ -27,7 +28,7 @@ function board(rest, NOW) {
     sessions: [
       { id: "s1", title: "Route long prompts to the cloud", project: ROOT, started: NOW - 3600, last: NOW - 600, busy_s: 2400, turns: 6,
         tokens_in: 15000, tokens_out: 1200, cost: 0, cost_kind: "free", model: "qwen3:8b", source: "cli", level: "full",
-        tests: { state: "pass", passed: 42, failed: 0, time: NOW - 700 }, reuse: 60, reused: 3, created: 2 },
+        tests: { state: "pass", passed: 42, failed: 0, time: NOW - 700 }, reuse: 60, reused: 3, created: 2, open: 2 },
       { id: "s2", title: "", project: "*none", started: NOW - 2 * 86400, last: NOW - 2 * 86400 + 300, busy_s: 300, turns: 2,
         tokens_in: 4000, tokens_out: 200, cost: null, cost_kind: "unknown", model: null, source: "telegram", level: "none",
         tests: null, reuse: null, reused: 0, created: 0 },
@@ -39,15 +40,16 @@ function board(rest, NOW) {
     facts: { "*all": Object.assign({}, facts, { chats: 3 }), [ROOT]: facts },
     levels: { chats: { full: 1, lite: 1, none: 1 }, turns: { full: 6, lite: 7, none: 2 } },
     cost: { known: 0.12, chats: 3, free: 1, estimated: 1, actual: 0, unpriced: 1 },
-    claude_code: { folder: "/home/x/.config/ponytail/band", files: 1, rows: [
+    claude_code: { folder: "/home/x/.config/ponytail/band", files: 2, skipped: 1, rows: [
       { day: day(1), time: "10:15", project: "web", name: "Add the share card", cost: 1.25, turns: 9, busy_s: 1500, tokens: 250000,
-        tokens_out: 9000, reuse: 40, tests: "12 passed", level: "full", model: "claude-opus-5-5" }] },
+        tokens_out: 9000, reuse: 40, tests: "12 passed", open: 1, level: "full", model: "claude-opus-5-5" }] },
   };
 }
 
 function card() {
   return {
-    install: { installed: true, version: "5.3.3", commit: PIN, how: "polytropos", enabled: true, pin: { tag: "v5.3.3", commit: PIN }, at_pin: true },
+    install: { installed: true, version: "5.3.3", commit: PIN, how: "polytropos", enabled: true, pin: { tag: "v5.3.3", commit: PIN }, at_pin: true,
+      switch: true, command: "hermes -p default plugins disable ponytail" },
     level: { mode: "full", source: "file", env: null, default: "full",
       file: { path: "/home/x/.config/ponytail/config.json", exists: true, mode: "full", problem: null },
       scope: "The default level is kept per user of this computer, in ponytail's config.json.",
@@ -76,7 +78,7 @@ function card() {
 function projects(NOW) {
   return {
     marker: "shortcut", default_marker: "shortcut", pattern: "(#|//|/[*]) ?(shortcut|ponytail):", keep_days: 90, problem: null,
-    projects: [{ root: ROOT, label: "polytropos", chats: 4,
+    projects: [{ root: ROOT, label: "polytropos", chats: 4, hermes: true,
       debt: { count: 2, no_trigger: 1, truncated: false, error: null, time: NOW, rows: [
         { file: "plugins/a.py", line: 12, text: "one pass over the file, when it passes 1 MB read it in parts", ceiling: "one pass over the file",
           upgrade: "when it passes 1 MB read it in parts", no_trigger: false },
@@ -124,7 +126,12 @@ module.exports = {
         "Add the share card", "Left out on 3 local turns today.", "Published benchmark, Claude Code + Opus 5.5", "at the pin",
         "Polytropos, and recorded: uninstall removes it", "about 700 tokens", "5 of 5 chats", "/ponytail-review [target or notes]",
         "Shortcut debt and reviews", "no trigger", "“Fix 1 first.”", "1 must fix, 2 should fix", "Audit: none in the last year",
-        "This server does not offer this action."]);
+        "This server does not offer this action.", "This Hermes has no plugin switch for the dashboard. Turn it off for this profile with:",
+        "about $0.24", "1 session estimated, 1 session without a price", "2 callers open", "1 caller open",
+        "1 file could not be read as a band file, so its sessions are missing here.", "Project in Hermes · 4 chats",
+        "Run it again in a chat in this project:", "In Chat, pick this project's folder as the workspace, then run:"]);
+      copy(v, "hermes -p default plugins disable ponytail");
+      copy(v, "Fix the shortcut at plugins/a.py:12");
       A.deepStrictEqual(H.posts(v.env), [], where + ": nothing runs on its own");
     }
     H.ok("ponytail: the board, the card and the ledger render with and without the SDK's components");
@@ -244,5 +251,123 @@ module.exports = {
     H.clean(v.root, v.tree, "ponytail store problem");
     shows(v, "store problem", ["Could not read Hermes's session store", "The session store could not be read (DatabaseError)"]);
     H.ok("ponytail: loading, failed, missing, empty and a broken session store");
+
+    // On and off through Hermes's own plugin switch while the dashboard runs the profile shown; a refusal says why.
+    v = await open({});
+    const flips = [];
+    let answer = { ok: false, error: "Plugin 'ponytail' is not installed." };
+    v.env.window.__HERMES_PLUGIN_SDK__.api = { disableAgentPlugin: function (name) { flips.push(name); return Promise.resolve(answer); } };
+    await v.again();
+    H.click(H.findOne(v.tree, H.button("Turn off"), "Turn off"));
+    await v.again();
+    shows(v, "switch refused", ["Plugin 'ponytail' is not installed."]);
+    answer = { ok: true, name: "ponytail", enabled: false, restart_required: true };
+    const reads = v.env.asked("/ponytail/card");
+    H.click(H.findOne(v.tree, H.button("Turn off"), "Turn off again"));
+    await v.again();
+    H.clean(v.root, v.tree, "ponytail turned off");
+    A.deepStrictEqual(flips, ["ponytail", "ponytail"], "Turn off calls Hermes's switch with ponytail's name");
+    shows(v, "turned off", ["ponytail is turned off. Restart Hermes so its chats stop using it."]);
+    A(v.env.asked("/ponytail/card") > reads, "the card is read again");
+    A.deepStrictEqual(H.posts(v.env), [], "the switch posts nothing to Polytropos");
+    // The dashboard runs another profile, where ponytail is off: Hermes's switch would change the dashboard's own
+    // profile, so only the command shows.
+    const elsewhere = card();
+    elsewhere.install = Object.assign({}, elsewhere.install, { enabled: false, switch: false, command: "hermes -p work plugins enable ponytail" });
+    v = await open({ routes: { "GET /ponytail/card": elsewhere } });
+    v.env.window.__HERMES_PLUGIN_SDK__.api = { enableAgentPlugin: function () { throw new Error("must not run"); } };
+    await v.again();
+    H.clean(v.root, v.tree, "ponytail another profile");
+    shows(v, "another profile", ["Hermes does not load ponytail in this profile: its config.yaml does not turn it on.",
+      "Hermes's plugin switch changes the profile this dashboard was started with, not the one shown. Turn it on for this profile with:"]);
+    copy(v, "hermes -p work plugins enable ponytail");
+    A.strictEqual(H.findAll(v.tree, H.button("Turn on")).length, 0, "another profile: no switch");
+    H.ok("ponytail: on and off through Hermes's plugin switch, or its command for another profile");
+
+    // Both charts as tables, a prompt per shortcut, the command to run a review again, and the review's chat.
+    v = await open({});
+    const toggles = H.findAll(v.tree, H.button("Show as a table"));
+    A.strictEqual(toggles.length, 2, "the period per day and the activity each show as a table");
+    toggles.forEach(function (b) { H.click(b); });
+    await v.again();
+    H.clean(v.root, v.tree, "ponytail as tables");
+    shows(v, "tables", ["Busy time per day, newest first", "Busy time per active day, last 12 weeks, newest first"]);
+    A.strictEqual(H.findAll(v.tree, function (n) { return n.tag === "button" && n.props["aria-pressed"] === true && H.textOf(n) === "Show as a table"; }).length,
+      2, "the toggles say they are on");
+    copy(v, "/ponytail-review");
+    copy(v, "/ponytail-audit");
+    H.click(H.findOne(v.tree, function (n) { return n.tag === "a" && n.props["aria-label"] === "Open the chat of the last review"; }, "the review's chat"));
+    A.strictEqual(v.env.location.pathname + v.env.location.search, "/chat?resume=s1", "the review's chat opens on Hermes's chat page");
+    H.ok("ponytail: the charts as tables, a prompt per shortcut, the command to run again and the review's chat");
+
+    // The share card: the scope and period on screen as an image, in the theme's colours, saved as SVG or PNG.
+    const SHARE = "data:image/svg+xml;charset=utf-8,";
+    function shared() {
+      const img = H.findOne(v.tree, function (n) { return n.tag === "img" && (n.props.className || "").indexOf("poly-pt-share-img") >= 0; }, "the share card");
+      return { alt: img.props.alt, svg: decodeURIComponent(img.props.src.slice(SHARE.length)) };
+    }
+    function has(svg, parts, where) { parts.forEach(function (p) { A(svg.indexOf(p) >= 0, where + ": the card has " + p); }); }
+    v = await open({});
+    const toggle = function () { return H.findOne(v.tree, H.button("Share card"), "Share card"); };
+    A.strictEqual(toggle().props["aria-expanded"], false, "the share card starts closed");
+    H.click(toggle());
+    await v.again();
+    H.clean(v.root, v.tree, "ponytail share card");
+    let shown = shared();
+    A(shown.alt.indexOf("Share card: All projects · last 30 days, busy time ") === 0, "the image says its numbers: " + shown.alt);
+    has(shown.svg, ["ponytail in Hermes", "All projects · last 30 days", "about $0.24", "Measured in Hermes by Polytropos", "fill=\"Canvas\""], "no theme");
+    shows(v, "no files", ["This browser cannot save a file from the page."]);
+    const W = v.env.window, made = [], links = [];
+    class FileURL extends URL {}
+    FileURL.createObjectURL = function (blob) { made.push(blob); return "blob:card-" + made.length; };
+    FileURL.revokeObjectURL = function () {};
+    W.URL = FileURL;
+    W.Blob = function (parts, o) { this.text = parts.join(""); this.type = o.type; };
+    W.document.body = { appendChild: function () {} };
+    W.document.createElement = function (tag) {
+      if (tag === "canvas") return { getContext: function () { return { drawImage: function () {} }; }, toBlob: function (cb) { cb({ type: "image/png" }); } };
+      const a = { click: function () { links.push(a.download); }, remove: function () {} };
+      return a;
+    };
+    const theme = { "var(--poly-text)": "rgb(230, 230, 230)", "var(--poly-muted)": "rgba(230, 230, 230, 0.6)", "var(--poly-local)": "rgb(74, 222, 128)",
+      "var(--poly-card)": "rgba(0, 0, 0, 0)" };
+    W.getComputedStyle = function (el) {
+      return { get color() { return theme[el.style.color] || ""; }, backgroundColor: el.tagName === "ASIDE" ? "rgb(16, 16, 16)" : "rgba(0, 0, 0, 0)" };
+    };
+    H.click(toggle());  // closed, and open again: the card reads the theme as it opens
+    await v.again();
+    H.click(toggle());
+    await v.again();
+    H.clean(v.root, v.tree, "ponytail share card with files");
+    shown = shared();
+    has(shown.svg, ["fill=\"rgb(16, 16, 16)\"", "fill=\"rgb(230, 230, 230)\"", "fill=\"rgba(230, 230, 230, 0.6)\"", "fill=\"rgb(74, 222, 128)\""],
+      "a see-through card on a dark page");
+    A.strictEqual(H.findAll(v.tree, H.button("Save PNG")).length, 0, "no PNG without an image to draw");
+    H.click(H.findOne(v.tree, H.button("Save SVG"), "Save SVG"));
+    A.deepStrictEqual(links, ["ponytail-card.svg"], "Save SVG downloads the card");
+    A.deepStrictEqual([made[0].type, made[0].text], ["image/svg+xml", shown.svg], "the file is the card shown");
+    W.Image = function () { const img = this; Object.defineProperty(img, "src", { set: function () { img.onload(); } }); };
+    await v.again();
+    H.click(H.findOne(v.tree, H.button("Save PNG"), "Save PNG"));
+    await v.again();
+    A.deepStrictEqual(links.slice(1), ["ponytail-card.png"], "Save PNG draws the card and downloads it");
+    W.Image = function () { const img = this; Object.defineProperty(img, "src", { set: function () { img.onerror(); } }); };
+    H.click(H.findOne(v.tree, H.button("Save PNG"), "Save PNG"));
+    await v.again();
+    A.deepStrictEqual(links.slice(2), ["ponytail-card.svg"], "a PNG the browser cannot draw is saved as SVG");
+    shows(v, "PNG failed", ["Saved as SVG: this browser could not draw the PNG"]);
+    // A project's name goes into the image escaped.
+    v = await open({ routes: { "GET /ponytail/board": function (rest) {
+      const b = board(rest, H.NOW);
+      b.projects[0] = Object.assign({}, b.projects[0], { label: "R&D <web>" });
+      return b;
+    } } });
+    H.click(H.findOne(v.tree, function (n) { return n.tag === "button" && n.props["aria-pressed"] === false && H.textOf(n).indexOf("R&D <web>") === 0; }, "the project"));
+    await v.again();
+    H.click(toggle());
+    await v.again();
+    shown = shared();
+    A(shown.svg.indexOf("R&amp;D &lt;web&gt; · last 30 days") >= 0 && shown.svg.indexOf("<web>") < 0, "a project's name is escaped in the card");
+    H.ok("ponytail: the share card, its theme colours, Save SVG and PNG, and a project's name escaped");
   },
 };
