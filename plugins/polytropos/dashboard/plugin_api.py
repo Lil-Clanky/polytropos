@@ -793,7 +793,7 @@ def _rg_error(message: str, status: int) -> JSONResponse:
 
 
 def _rg_days(days: str) -> int | None:
-    return int(days) if days.isdigit() and 1 <= int(days) <= 400 else None
+    return int(days) if days.isascii() and days.isdigit() and 1 <= int(days) <= 400 else None  # int() refuses "²"
 
 
 @router.get("/rtk")
@@ -1073,7 +1073,7 @@ def pt_board_view(response: Response, days: int = Query(30)):
     _pkg._stub_router()  # a router installed after the dashboard started
     home = _home()
     return _pt("The session store", lambda: board.cached(("ponytail-board", str(home), days),
-                                                         lambda: pt_board.view(home, days), ttl=30.0))
+                                                         lambda: pt_board.view(home, days), ttl=180.0))
 
 
 @router.get("/ponytail/card")
@@ -1082,7 +1082,8 @@ def pt_card_view():
     home = _home()
 
     def make():  # the install, the level and the router's setting are cheap, and a change must show at once
-        out = dict(board.cached(("ponytail-card", str(home)), lambda: pt_card.card(home, _hermes_version())))
+        # polled every 30 s: a TTL at the interval would miss about every other poll
+        out = dict(board.cached(("ponytail-card", str(home)), lambda: pt_card.card(home, _hermes_version()), ttl=90.0))
         return {**out, "install": pt_card.install(home), "level": pt_card.level(home), "local": pt_card.local(home)}
     return _pt("ponytail's state", make)
 

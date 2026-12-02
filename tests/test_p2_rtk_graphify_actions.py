@@ -345,13 +345,14 @@ def test_the_routes(tmp_home, monkeypatch):
     app.include_router(api.router, prefix="/api/plugins/polytropos")
     client = TestClient(app)
     base = "/api/plugins/polytropos"
-    for bad in ("0", "401", "x", "-1"):
+    for bad in ("0", "401", "x", "-1", "%C2%B2"):  # the last is "²": a digit to str.isdigit, not to int()
         r = client.get(f"{base}/rtk?days={bad}")
         assert r.status_code == 422 and r.json() == {"error": "days must be a whole number from 1 to 400"}
     view = client.get(f"{base}/rtk?days=7").json()
     assert view["installed"] is False and view["period"]["days"] == 7 and view["scope"] == "machine"
-    for bad in ("0", "x"):
-        assert client.get(f"{base}/rtk/projects?days={bad}").status_code == 422
+    for bad in ("0", "x", "%C2%B2"):
+        r = client.get(f"{base}/rtk/projects?days={bad}")
+        assert r.status_code == 422 and r.json() == {"error": "days must be a whole number from 1 to 400"}
     assert client.get(f"{base}/rtk/projects?days=7").json()["projects"] == []
     assert client.get(f"{base}/graphify").json()["projects"] == []
     for route in ("graph", "report", "explain"):

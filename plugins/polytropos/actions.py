@@ -129,7 +129,7 @@ def busy_text(busy: jobs.Busy) -> str:
 
 def changed(home: Path) -> None:
     """Drop the cached views an action may have changed, so the dashboard shows the change at once."""
-    board.forget(("status", str(home)), ("attention", str(home)), ("program-versions",))
+    board.forget(("status", str(home)), ("attention", str(home)), ("program-versions",), ("ponytail-card", str(home)))
 
 
 # --- doctor results

@@ -112,3 +112,16 @@ def test_the_projects_with_their_debt_trend_and_last_review(tmp_home):
 def test_without_a_session_store_there_are_no_projects(tmp_home):
     got = pd.view(tmp_home / ".hermes")
     assert got["projects"] == [] and got["problem"] is None
+
+
+def test_the_projects_are_read_once_until_refresh(tmp_home, monkeypatch):
+    """A year of messages is read for the roots and the verdicts: kept between polls, read again on Refresh."""
+    home, calls = tmp_home / ".hermes", []
+    monkeypatch.setattr(pd.ponytail_board, "project_roots", lambda h: calls.append("roots") or [])
+    monkeypatch.setattr(pd.ponytail_board, "verdicts", lambda h: calls.append("verdicts") or {})
+    pd.view(home)
+    pd.view(home)
+    assert calls == ["roots", "verdicts"]
+    pd.forget(home)
+    pd.view(home)
+    assert calls.count("verdicts") == 2
