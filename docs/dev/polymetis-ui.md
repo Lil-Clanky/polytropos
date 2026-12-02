@@ -122,11 +122,6 @@ superpowers), not Polymetis, so no warning follows from an unpinned install.
   list is known), and say when a pinned or blocked name is off in Hermes.
 - Numbers and dates use `document.documentElement.lang`, which Hermes sets to the dashboard's language.
 
-## After the merge
-
-README.md keeps the base's Skills bullet next to the new Polymetis bullet, so that a union merge of README.md adds
-the new one cleanly. Delete the old `- **Skills.** What Polymetis chose: ...` bullet once the branches are merged.
-
 ## Tests
 
 `tests/test_p2_polymetis_ui_panel.py` and `_api.py` run against a small stand-in for Polymetis's code;

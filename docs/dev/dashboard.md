@@ -24,12 +24,12 @@ File prefixes give the order:
 |---|---|---|
 | `00` | The head: `SDK`, `React`, `h` (createElement) and the hooks `useState`, `useEffect`, `useRef`, `useMemo`, `useCallback`, `useLayoutEffect`. It returns early when Hermes has no plugin SDK. | `00-head.js` |
 | `10`–`19` | The core: registries, API client, formatting, polling hooks, URLs, the UI kit, error boundaries, the page shell | `10-registry.js`, `11-api.js`, `12-format.js`, `13-hooks.js`, `14-route.js`, `15-ui.js`, `16-ui-poly.js`, `17-boundary.js`, `19-shell.js` |
-| `20`–`29` | Shared components | `21-charts.js`, `22-route-map.js`, `23-attention.js`, `24-settings-kit.js` (and `20-graph.js`, from its own work package) |
-| `50`–`69` | Views, and the settings sections (`57-settings-*`) | `50-view-overview.js` … `56-view-settings.js` |
-| `70`–`79` | Cards on Hermes's own pages (slots) | `70-slot-analytics.js`, `71-slot-skills.js`, `72-slot-header.js` |
+| `20`–`29` | Shared components | `20-graph.js`, `21-charts.js`, `22-route-map.js`, `23-attention.js`, `24-settings-kit.js` |
+| `50`–`69` | Views, and the settings sections (`57-settings-*`) | `50-view-overview.js` … `56-view-settings.js`, the settings sections `57-settings-*`, and from `58` to `67` the views of the part-2 packages with their helpers, such as `58-view-parts.js` and `66-view-achievements.js` |
+| `70`–`79` | Cards on Hermes's own pages (slots) | `70-slot-analytics.js` to `76-slot-achievements.js` |
 | `99` | Registration with Hermes | `99-main.js` |
 
-A `.css` file takes the number of the `.js` file it styles. `10-base.css` holds the tokens and `99-motion.css` all keyframes.
+`ls dashboard/src` is the full list. A `.css` file takes the number of the `.js` file it styles. `10-base.css` holds the tokens and `99-motion.css` all keyframes.
 
 Rules for every file:
 
@@ -75,7 +75,7 @@ POLY.slots.push({ slot: "skills:top", Component: SkillsCard });
 
 ### `POLY.overviewCards`: a card on the Overview
 
-`{ id, order, Component }`. The component gets the view's props plus `{ summary, summaryError, reloadSummary }` from `/summary?days=7`, which the Overview asks once for all cards. Each card has its own error boundary. Orders now: attention 10, health 20, today 30, week 40, latest requests and the doctor 50.
+`{ id, order, Component }`. The component gets the view's props plus `{ summary, summaryError, reloadSummary }` from `/summary?days=7`, which the Overview asks once for all cards. Each card has its own error boundary. Orders now: setup 5 (until setup is finished), attention 10, live-now 15, health 20, Polymetis and the FreeLLMAPI service 25, today 30, week 40, parts 45, latest requests and the doctor 50.
 
 ```js
 function FreeQuotaCard() {
@@ -83,7 +83,7 @@ function FreeQuotaCard() {
   const low = ((q.data && q.data.pools) || []).filter(function (p) { return p.low_balance; });
   return low.length ? h(Card, { title: "Low quota" }, h(KeyValue, { items: low.map(function (p) { return [p.platform, num(p.remaining) + " left"]; }) })) : null;
 }
-POLY.overviewCards.push({ id: "low-quota", order: 25, Component: FreeQuotaCard });
+POLY.overviewCards.push({ id: "low-quota", order: 35, Component: FreeQuotaCard });
 ```
 
 ### `POLY.settingsSections`: a card of the Settings view

@@ -98,7 +98,7 @@ One entry per part, always in the same order: `polytropos`, `polytropos-router`,
 | `actions` | Ids of the actions that fit the part now |
 | `notes` | Sentences to show, such as how a plugin is updated |
 
-`updates_checked` is the time of the last `updates.check` answer that is less than a day old, or `null`. Run `updates.check` when the user asks, or when `updates_checked` is `null`; it is the only part of this API that asks the network.
+`updates_checked` is the time of the last `updates.check` answer that is less than a day old, or `null`. Run `updates.check` when the user asks, or when `updates_checked` is `null`. It and `canary.refresh`, which downloads stack-canary's matrix from GitHub, are the only reads of this API that ask the network; the install, update and download actions run commands that download.
 
 Polytropos updates only what it installed itself: the programs that `state.json` records as its own installs, and FreeLLMAPI when it runs it as a service. A program that was there before Polytropos installed anything, or that `state.json` has no record of, gets no action and a note, and `update` leaves it. The plugins are Hermes's to update, so a plugin that is behind its pin gets a note and no action of its own. The note follows Hermes's install record in `plugins/.install-metadata.json`, because Hermes's update refuses a pinned plugin unless it came from Hermes's catalog:
 
@@ -136,7 +136,7 @@ After an action, `actions.changed(home)` drops the cached status, attention and 
 
 A job offers `job.home` (the profile), `job.say(line)` (a line of output) and `job.cli(argv)`, which runs `hermes polytropos <argv> --yes` for the profile and returns its exit code. Raise `jobs.JobError("<sentence>")` to fail a job with words to show; any other exception fails it with its type and message. Output goes to the browser, so a command must never print a secret.
 
-The actions today:
+The foundation's actions are below. `GET /actions` lists every action: `parts.py`, `freellmapi_api.py` and the `actions_*.py` modules of the part-2 packages register the others, which their pages in `docs/dev/` describe.
 
 | Id | Runs |
 |---|---|
@@ -151,7 +151,7 @@ The actions today:
 | `doctor.run` | `doctor`, then returns the saved run as `doctor --json` prints it, with `exit_code` |
 | `updates.check` | One request to GitHub for the newest Polytropos release, and one for the newest release of each part whose pin `scripts/check_updates.py` moves, to GitHub, PyPI or npm, all with the user agent `polytropos-check` |
 
-`setup`, `adopt`, `uninstall` and `purge` are not actions: setup asks for FreeLLMAPI's address, adopt needs a path on this machine, uninstall removes the dashboard itself, and purge deletes `plugin-data/polytropos/jobs/`, the log of the job that would run it. `traces.clear` does purge's part for the routing log.
+`setup`, `adopt`, `uninstall` and `purge` are not actions: setup asks for FreeLLMAPI's address, adopt needs a path on this machine, uninstall removes the dashboard itself, and purge deletes what the profile's `plugin-data/polytropos/` holds about its use, `jobs/` included, the log of the job that would run it. `traces.clear` does purge's part for the routing log.
 
 ### Adding an action from another module
 
