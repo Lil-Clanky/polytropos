@@ -102,6 +102,16 @@ def other_schema(store_path, **kw):
     return {**SNAP, "schema_version": 2}
 
 
+FIELDS = {"provider", "holographic", "embeddings", "embedding_model", "budget", "meaning", "builtin", "vault", "stores",
+          "store", "total", "searched", "matched", "hidden", "hidden_why", "counts", "made", "facts", "conflicts",
+          "questions", "week"}  # docs/dev/memory.md, "Fields of the answer": the view reads them without checks
+
+
+def test_a_profile_without_a_store_gets_every_field_empty(tmp_path):
+    view = recall.view(tmp_path, {})
+    assert set(view) == FIELDS and view["store"] is None and view["facts"] == view["week"] == []
+
+
 @pytest.mark.parametrize("plugin_yaml, export_map, problem", [
     (None, None, "Holographic is not installed in this profile"),
     ("version: 0.23.2", None, "Holographic 0.23.2 is too old for this view: it needs 0.25.0 or newer. Update it "
@@ -128,6 +138,7 @@ def test_an_older_or_missing_holographic_gets_a_message_that_says_what_to_do(tmp
     monkeypatch.setattr(recall, "holographic", module)
     view = recall.view(home, {})
     assert problem in view["problem"] and view["facts"] == [] and view["store"] == "memory_store.db"
+    assert set(view) == FIELDS | {"problem"} and view["conflicts"] == view["questions"] == []
 
 
 def test_the_view_shows_what_holographic_asks_its_contradictions_and_the_week(tmp_path, monkeypatch):
@@ -136,6 +147,7 @@ def test_the_view_shows_what_holographic_asks_its_contradictions_and_the_week(tm
     snap["CONFLICTS"].append({"id": "C2", "a": 1, "b": 7, "score": 0.5, "shared": [], "relies": {"on": None}})
     holo(monkeypatch, recall, snap)
     view = recall.view(home, config)
+    assert set(view) == FIELDS
     assert view["total"] == 5 and view["matched"] == 5 and [f["id"] for f in view["facts"]] == [5, 4, 3, 2, 1]
     two = next(f for f in view["facts"] if f["id"] == 2)
     assert two["ents"] == ["Project Lisbon", "Ana"] and two["questions"] == ["C1", "D-1"]

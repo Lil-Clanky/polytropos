@@ -103,24 +103,22 @@ def fake_get(responses):
 
 
 def test_quota_keeps_the_key_on_the_server_and_says_why_it_is_missing():
-    cfg = router_cfg()
+    base = "http://127.0.0.1:3001"
     forecast = {"generated_at": "x", "pools": [{"platform": "groq", "pool": "groq::account", "remaining": 5,
                                                 "limit": 100, "low_balance": True}]}
     get = fake_get({"http://127.0.0.1:3001/v1/quota-forecast": (200, forecast),
                     "http://127.0.0.1:3001/v1/providers": (200, {"providers": [{"platform": "groq"}],
                                                                  "counts": {"healthy": 1}})})
-    q = board.quota(cfg, "sk-secret", get=get)
+    q = board.quota(base, "sk-secret", get=get)
     assert q["available"] and q["pools"][0]["low_balance"] and q["add_key"] == "http://127.0.0.1:3001/keys"
     assert "sk-secret" not in json.dumps(q) and {k for _, k in get.seen} == {"sk-secret"}
-    assert board.quota(cfg, None, get=fake_get({}))["reason"] == "FreeLLMAPI is not running"
-    assert board.quota(cfg, None, get=fake_get({"http://127.0.0.1:3001/v1/quota-forecast": (401, None)})
+    assert board.quota(base, None, get=fake_get({}))["reason"] == "FreeLLMAPI is not running"
+    assert board.quota(base, None, get=fake_get({"http://127.0.0.1:3001/v1/quota-forecast": (401, None)})
                        )["reason"] == "No FREELLMAPI_API_KEY in this profile"
-    assert "no such endpoint" in board.quota(cfg, "k", get=fake_get(
+    assert "no such endpoint" in board.quota(base, "k", get=fake_get(
         {"http://127.0.0.1:3001/v1/quota-forecast": (404, None)}))["reason"]
-    from dataclasses import replace
-    odd = replace(cfg.upstreams["freellmapi"], base_url="javascript:alert(1)//")
-    assert board.quota(replace(cfg, upstreams={"freellmapi": odd}), None,
-                       get=fake_get({}))["add_key"] is None  # the tab links to it, so only http and https
+    assert board.quota("javascript:alert(1)", None, get=fake_get({}))["add_key"] is None  # a link: http and https only
+    assert board.quota("https://me:S3cret@nas.example", None, get=fake_get({}))["add_key"] == "https://nas.example/keys"
 
 
 def test_a_keyed_request_never_follows_a_redirect():
@@ -241,6 +239,19 @@ def test_a_probe_is_kept_for_a_few_seconds():
     assert board.cached(("k", "test"), make, ttl=10, now=lambda: clock[0]) == 2
     board.forget(("k", "test"))  # a settings save drops what it changed
     assert board.cached(("k", "test"), make, ttl=10, now=lambda: clock[0]) == 3
+
+
+def test_a_value_made_while_it_was_forgotten_is_not_kept():
+    calls = []
+
+    def make():
+        calls.append(1)
+        if len(calls) == 1:
+            board.forget(("k", "race"))  # an action changed what make() reads, while make() read it
+        return len(calls)
+    assert board.cached(("k", "race"), make) == 1  # its caller still gets an answer
+    assert board.cached(("k", "race"), make) == 2  # made again: the first may predate the change
+    assert board.cached(("k", "race"), make) == 2
 
 
 def test_the_manifest_names_the_plugin_as_hermes_needs():

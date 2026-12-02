@@ -6,6 +6,7 @@ allows only its own dashboard). Secrets stay on this side: the unified key goes 
 Hermes, provider keys go to FreeLLMAPI only, and the dashboard session is held in this process and in a 0600 file in
 Polytropos's data folder. None of them is returned, logged or echoed."""
 
+import contextlib
 import hashlib
 import http.client
 import importlib
@@ -28,6 +29,7 @@ from . import freellmapi_providers as providers
 from . import freellmapi_service as service
 from ._shared import paths
 from .freellmapi_service import Problem, mask
+from .settings import shown_url
 
 log = logging.getLogger(__name__)
 Call = Callable[..., tuple[int | None, Any]]
@@ -37,7 +39,7 @@ SESSION_FILE = "dashboard-session.json"
 REFUSED_FILE = "dashboard-admin-refused.json"
 LOCKOUT_S = 15 * 60  # routes/auth.ts: 5 wrong passwords lock an email for 15 minutes
 KEY_NAME = "FREELLMAPI_API_KEY"
-ROUTER_URL = "plugins.entries.polytropos-router.upstreams.freellmapi.base_url"
+ROUTER_URL = board.FREELLMAPI_ADDRESS
 PLATFORM = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _KEY_SHAPE = re.compile(r"[\x21-\x7e]{8,512}")  # printable, no spaces: what FreeLLMAPI hands out
 PROVIDER_KEY = re.compile(r"[\x21-\x7e]{4,4096}")  # one provider key, as FreeLLMAPI's form takes it (one line)
@@ -288,6 +290,8 @@ def models_get(scope: str, call: Call = call) -> board.Get:
         if hit[0] != mark:
             board.forget(cache)
             hit = board.cached(cache, lambda: (mark, *call("GET", url, key=key, timeout=timeout)), ttl=60.0)
+        if hit[1] is None:  # nothing answered: the next look asks again, so a FreeLLMAPI that starts shows at once
+            board.forget(cache)
         return hit[1], hit[2]
     return get
 
@@ -349,7 +353,7 @@ def health(base: str, key: str | None, *, kind: str | None, models: board.Get, m
     if code is None:
         return {**_down(kind, base, moved_to, call), **extra}
     if not isinstance(live, dict) or "status" not in live:
-        return _state("unhealthy", f"Another program answers at {base}",
+        return _state("unhealthy", f"Another program answers at {shown_url(base)}",
                       "FreeLLMAPI cannot run there while it does. Stop that program or move FreeLLMAPI.", **extra)
     extra["api_version"] = live.get("version")  # set only when FreeLLMAPI itself answers: _fill_card relies on it
     if code != 200 or live.get("status") != "ok":
@@ -421,7 +425,7 @@ def router_replaced(config: dict, base: str) -> dict | None:
     here = _loopback(url) and _port(url) in {_port(base), paths.freellmapi_port()}
     if not here and KEY_NAME not in str(model.get("api_key") or ""):
         return None
-    return {"model": model.get("default"), "base_url": url or None}
+    return {"model": model.get("default"), "base_url": shown_url(url) if url else None}
 
 
 def links(base: str) -> dict | None:
@@ -494,8 +498,9 @@ def _fill_card(card: dict, home: Path, key: str | None, call: Call, now: float) 
     running = state["state"] not in ("not_installed", "not_running", "port_moved")
     low = board.cached(("freellmapi-low", str(home)), lambda: _low_pools(base, key, now, call), ttl=30.0) \
         if key and state.get("unified_key") else []
+    shown = shown_url(base)  # a user, password or query in the address can hold a key: the browser gets none
     state.update(
-        mode=kind, url=base, links=links(base),
+        mode=kind, url=shown, links=links(shown),
         port={"configured": _port(base), "expected": _port(expected), "explicit": explicit},
         lan_access=desktop["lan_access"] if desktop else None,
         login_start=service.login_start(),
@@ -778,7 +783,7 @@ def base_url(home: Path) -> str:
     """FreeLLMAPI's root for this profile: the address config.yaml sets, as the router reads it. Without one, the
     port FreeLLMAPI uses now: the router's default takes the port when its process starts (polytropos_router/
     config.py), so new sessions follow a moved desktop app at once and the gateway after a restart."""
-    return board.freellmapi_url(board.router_config(home) if _explicit(home) else None)
+    return board.freellmapi_base(home)
 
 
 def forget(home: Path) -> None:
@@ -822,13 +827,39 @@ def _config_lock():
     return lock or _own_lock
 
 
+BUSY = "Polytropos is installing, updating or changing settings in another command right now. Try again when it ends."
+
+
+@contextlib.contextmanager
+def _command_lock():
+    """state.lock, which every Polytropos command that changes state.json or the FreeLLMAPI service holds, in a
+    terminal or in any profile's dashboard: refused at once while one runs, before anything changes."""
+    from . import state
+    try:
+        with state.lock():
+            yield
+    except state.Busy:
+        raise Problem(409, BUSY) from None
+
+
+def _refuse_when_managed(action: str) -> None:
+    """On a managed Hermes, save_config writes nothing and says so on stderr only: refuse, as PUT /settings does."""
+    try:
+        from hermes_cli.config import format_managed_message, is_managed
+    except ImportError:  # a Hermes without managed installs
+        return
+    if is_managed():
+        raise Problem(409, " ".join(format_managed_message(action).split()))
+
+
 def repoint(home: Path, params: dict | None = None) -> dict:
     """Point the router's freellmapi upstream at the port FreeLLMAPI uses now. Only that base_url changes, never the
     routes, and uninstall can put the old value back."""
     from hermes_cli.config import load_config, save_config
     from . import settings, state
     port, name = paths.freellmapi_port(), ROUTER_URL
-    with _config_lock():
+    _refuse_when_managed("change the router's FreeLLMAPI address")
+    with _config_lock(), _command_lock():  # a command running meanwhile would write over state.json's record
         old = board.dig(board.config(home), name)
         if not isinstance(old, str):
             raise Problem(409, "This profile sets no FreeLLMAPI address of its own: the router follows FreeLLMAPI's "
@@ -876,6 +907,17 @@ def _with_forget(run: Callable[..., dict]) -> Callable[[Path, dict], dict]:
     return action
 
 
+def _locked(run: Callable[..., dict]) -> Callable[[Path, dict], dict]:
+    """_with_forget for a change to the service, while no Polytropos command holds the lock: an update or a rollback
+    stops the service and copies its database, and a start in between could tear the copy."""
+    action = _with_forget(run)
+
+    def locked(home: Path, params: dict) -> dict:
+        with _command_lock():
+            return action(home, params)
+    return locked
+
+
 @dataclass(frozen=True)
 class Action:
     id: str
@@ -899,12 +941,12 @@ def _moved(home: Path) -> bool:
 ACTIONS = {a.id: a for a in (
     Action("freellmapi.connect", "Connect", connect),
     Action("freellmapi.repoint", "Use FreeLLMAPI's new port", repoint, available=_moved),
-    Action("freellmapi.start", "Start FreeLLMAPI", _with_forget(service.start),
+    Action("freellmapi.start", "Start FreeLLMAPI", _locked(service.start),
            available=lambda home: service.kind() == "managed" or service.windows_app()["kind"] is not None or (
                service.platform_name() == "macos" and service.kind() == "desktop")),
-    Action("freellmapi.stop", "Stop FreeLLMAPI", _with_forget(service.stop),
+    Action("freellmapi.stop", "Stop FreeLLMAPI", _locked(service.stop),
            confirm="Stop FreeLLMAPI? Cloud turns fail until it runs again.", available=_managed),
-    Action("freellmapi.restart", "Restart FreeLLMAPI", _with_forget(service.restart), available=_managed),
+    Action("freellmapi.restart", "Restart FreeLLMAPI", _locked(service.restart), available=_managed),
     Action("freellmapi.install_store", "Install from the Microsoft Store", _with_forget(service.install_store),
            confirm="Install FreeLLMAPI from the Microsoft Store with winget? This accepts the Microsoft Store's terms "
                    "and FreeLLMAPI's license for you.", long=True,
@@ -931,13 +973,16 @@ def describe_actions(home: Path) -> list[dict]:
 
 
 def run_action(action_id: str, home: Path, params: dict | None = None) -> dict:
-    """Run one action by id. One with a confirm question runs only with {"confirm": true}."""
+    """Run one action by id, in the request. One with a confirm question runs only with {"confirm": true}. A long one
+    runs as a job only (POST /actions/<id>), where it cannot run twice or outlast the request."""
     action = ACTIONS.get(action_id)
     if action is None:
         raise Problem(404, f"No action {action_id}.")
     params = params if isinstance(params, dict) else {}
     if action.confirm and params.get("confirm") is not True:
         raise Problem(400, "Confirm this action first.", confirm=action.confirm)
+    if action.long:
+        raise Problem(409, f"{action.label} takes minutes, so it runs as a job: POST /actions/{action_id}.")
     return action.run(home, params)
 
 

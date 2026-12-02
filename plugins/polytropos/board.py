@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ._shared import canary, guard, paths
+from .settings import shown_url
 
 TRACES = "router-traces.jsonl"
 DOCTOR_FILE = "doctor-last.json"
@@ -307,9 +308,8 @@ def matrix_verdicts(cache: Path | None = None) -> Callable[[str, str], str | Non
     return lambda version, model: matrix.verdict(version, model)
 
 
-def cloud_models(cfg: Any, key: str | None, *, get: Get = http_get) -> dict:
+def cloud_models(base: str, key: str | None, *, get: Get = http_get) -> dict:
     """FreeLLMAPI's catalog, as its /v1/models lists it for the unified key."""
-    base = freellmapi_url(cfg)
     status, body = get(f"{base}/v1/models", key, 3.0)
     if status != 200 or not isinstance(body, dict):
         return {"available": False, "reason": _reason(status, key), "models": []}
@@ -330,6 +330,17 @@ def freellmapi_url(cfg: Any) -> str:
     return f"http://127.0.0.1:{paths.freellmapi_port()}"
 
 
+FREELLMAPI_ADDRESS = "plugins.entries.polytropos-router.upstreams.freellmapi.base_url"
+
+
+def freellmapi_base(home: Path) -> str:
+    """FreeLLMAPI's root for this profile in the dashboard: the address config.yaml sets, as the router reads it, else
+    the port FreeLLMAPI uses now. The router's own default keeps the port of the moment it was imported, and the
+    dashboard's process runs for days."""
+    explicit = isinstance(dig(config(home), FREELLMAPI_ADDRESS), str)
+    return freellmapi_url(router_config(home) if explicit else None)
+
+
 def _reason(status: int | None, key: str | None) -> str:
     if status is None:
         return "FreeLLMAPI is not running"
@@ -342,10 +353,9 @@ def _reason(status: int | None, key: str | None) -> str:
 
 # --- quota
 
-def quota(cfg: Any, key: str | None, *, get: Get = http_get) -> dict:
+def quota(base: str, key: str | None, *, get: Get = http_get) -> dict:
     """FreeLLMAPI's quota per pool and its providers. The key stays here: the browser gets the numbers only."""
-    base = freellmapi_url(cfg)
-    add_key = f"{base}/keys" if base.lower().startswith(("http://", "https://")) else None  # the tab links to it
+    add_key = f"{shown_url(base)}/keys" if base.lower().startswith(("http://", "https://")) else None  # a tab link
     status, forecast = get(f"{base}/v1/quota-forecast", key, 3.0)
     if status != 200 or not isinstance(forecast, dict):
         return {"available": False, "reason": _reason(status, key), "add_key": add_key}
@@ -458,6 +468,7 @@ def last_doctor(home: Path) -> dict | None:
 _health: dict[tuple, tuple[float, Any]] = {}
 _health_lock = threading.Lock()
 _making: dict[tuple, threading.Lock] = {}
+_dropped: dict[tuple, int] = {}  # key -> how often forget() dropped it
 
 
 def cached(key: tuple, make: Callable[[], Any], ttl: float = HEALTH_TTL_S, now: Callable[[], float] = time.monotonic):
@@ -473,9 +484,11 @@ def cached(key: tuple, make: Callable[[], Any], ttl: float = HEALTH_TTL_S, now: 
             hit = _health.get(key)
             if hit and now() - hit[0] < ttl:
                 return hit[1]
+            dropped = _dropped.get(key, 0)
         value = make()
         with _health_lock:
-            _health[key] = (now(), value)
+            if _dropped.get(key, 0) == dropped:  # a forget() during make(): the change may be missing from value
+                _health[key] = (now(), value)
     return value
 
 
@@ -484,6 +497,7 @@ def forget(*keys: tuple) -> None:
     with _health_lock:
         for key in keys:
             _health.pop(key, None)
+            _dropped[key] = _dropped.get(key, 0) + 1
 
 
 def status(home: Path, key: str | None, *, get: Get = http_get, now: float | None = None,
@@ -491,10 +505,10 @@ def status(home: Path, key: str | None, *, get: Get = http_get, now: float | Non
     """The health cards: FreeLLMAPI, Ollama, the memory guard, memory, the versions and the doctor's last run."""
     now = time.time() if now is None else now
     cfg, data = router_config(home), config(home)
-    base = freellmapi_url(cfg)
+    base = freellmapi_base(home)
     code, live = get(f"{base}/livez", None, 2.0)
     _, ready = get(f"{base}/readyz", None, 2.0)
-    freellmapi = {"url": base, "running": code is not None, "healthy": code == 200,
+    freellmapi = {"url": shown_url(base), "running": code is not None, "healthy": code == 200,
                   "version": (live or {}).get("version") if isinstance(live, dict) else None,
                   "ready": (ready or {}).get("ready_upstreams") if isinstance(ready, dict) else None,
                   "reason": None if code == 200 else (ready or {}).get("reason") if isinstance(ready, dict) else
@@ -505,7 +519,7 @@ def status(home: Path, key: str | None, *, get: Get = http_get, now: float | Non
         root = guard.ollama_root(up.base_url)
         code, version = get(f"{root}/api/version", None, 2.0)
         _, ps = get(f"{root}/api/ps", None, 2.0)
-        ollama.append({"upstream": up.name, "url": root, "running": code == 200,
+        ollama.append({"upstream": up.name, "url": shown_url(root), "running": code == 200,
                        "version": (version or {}).get("version") if isinstance(version, dict) else None,
                        "loaded": [m.get("name") for m in (ps or {}).get("models") or [] if isinstance(m, dict)]
                        if isinstance(ps, dict) else []})

@@ -104,13 +104,25 @@ def test_when_nothing_answers_the_state_says_what_to_do(fake, monkeypatch):
 
 
 def test_the_status_and_the_models_view_share_one_keyed_models_call(fake, monkeypatch):
-    monkeypatch.setattr(board, "freellmapi_url", lambda cfg: fake.url)
     get = fl.models_get("/p")
-    assert board.cloud_models(None, UNIFIED, get=get)["available"] is True  # the Models view
+    assert board.cloud_models(fake.url, UNIFIED, get=get)["available"] is True  # the Models view
     assert health(fake)["state"] == "healthy"  # the status
     assert len(fake.seen("GET", "/v1/models")) == 1
     assert get(f"{fake.url}/v1/models", CLIENT, 3.0)[0] == 200  # another key: asked again
     assert len(fake.seen("GET", "/v1/models")) == 2
+
+
+def test_a_models_call_that_nothing_answered_is_not_kept():
+    answers, seen = iter([(None, None), (200, {"data": []})]), []
+
+    def call(method, url, **kw):
+        seen.append(url)
+        return next(answers)
+    get = fl.models_get("/p", call)
+    assert get(f"{SILENT}/v1/models", UNIFIED, 3.0) == (None, None)
+    assert get(f"{SILENT}/v1/models", UNIFIED, 3.0) == (200, {"data": []})  # it started: the card shows it at once
+    assert get(f"{SILENT}/v1/models", UNIFIED, 3.0) == (200, {"data": []})
+    assert len(seen) == 2  # an answer is kept
 
 
 def test_add_to_status_fills_in_the_card(fake, tmp_home, monkeypatch):
@@ -167,6 +179,27 @@ def test_a_moved_port_needs_repoint_only_when_the_profile_sets_the_address(fake,
     h = data["freellmapi"]["health"]
     assert h["state"] == "port_moved" and h["fix"]["action"] == "freellmapi.repoint" and h["port"]["explicit"] is True
     assert fl._moved(home) is True and fl.base_url(home) == SILENT
+
+
+def test_no_address_reaches_the_browser_with_its_user_or_password(tmp_home, monkeypatch):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    (home / "config.yaml").write_text(yaml.safe_dump({"plugins": {"entries": {"polytropos-router": {
+        "upstreams": {"freellmapi": {"base_url": "https://poly:S3cret@192.0.2.10:8443/v1"},
+                      "ollama": {"base_url": "http://me:S3cret@192.0.2.11:11434/v1", "local": True,
+                                 "runtime": "ollama"}},
+        "routes": {"simple": ["ollama/qwen3:4b"], "complex": ["freellmapi/auto"]}}}}}))
+    monkeypatch.setattr(fl.service, "kind", lambda: "external")
+    silent = lambda *a, **kw: (None, None)  # noqa: E731
+    data = board.status(home, UNIFIED, get=silent, signals=lambda: board.guard.Signals("normal", 0, 10**12))
+    fl.add_to_status(data, home, UNIFIED, call=silent)
+    assert data["freellmapi"]["url"] == data["freellmapi"]["health"]["url"] == "https://192.0.2.10:8443"
+    assert data["ollama"][0]["url"] == "http://192.0.2.11:11434"
+    other = lambda method, url, **kw: (200, "<html>") if url.endswith("/livez") else (None, None)  # noqa: E731
+    fl.add_to_status(data, home, UNIFIED, call=other)
+    assert data["freellmapi"]["health"]["title"] == "Another program answers at https://192.0.2.10:8443"
+    assert data["freellmapi"]["health"]["links"]["dashboard"] == "https://192.0.2.10:8443"
+    assert "S3cret" not in json.dumps(data)
 
 
 def test_a_status_that_sees_the_managed_service_answer_settles_its_declarative_config(fake, tmp_home, monkeypatch):
@@ -457,6 +490,22 @@ def test_privacy_default_turns_off_only_the_logging_providers(fake, tmp_home, mo
     assert [r["path"] for r in fake.seen("PATCH", "/api/keys/platform/aihorde")] == ["/api/keys/platform/aihorde"]
 
 
+def test_the_service_waits_while_a_polytropos_command_runs(tmp_home, monkeypatch):
+    from polytropos import state
+    from polytropos.services import ServiceManager
+    started = []
+    monkeypatch.setattr(ServiceManager, "start", lambda self: started.append(1))
+    monkeypatch.setattr(fl.service, "kind", lambda: "managed")
+    with state.lock():  # an update in a terminal: it stops the service and copies its database
+        for action_id, params in (("freellmapi.start", {}), ("freellmapi.restart", {}),
+                                  ("freellmapi.stop", {"confirm": True})):
+            with pytest.raises(fl.Problem) as busy:
+                fl.run_action(action_id, tmp_home, params)
+            assert busy.value.status == 409 and str(busy.value) == fl.BUSY
+    assert started == []
+    assert fl.run_action("freellmapi.start", tmp_home, {})["ok"] is True and started == [1]
+
+
 def test_repoint_changes_only_the_upstream_url(tmp_home, monkeypatch):
     home = tmp_home / ".hermes"
     home.mkdir()
@@ -470,6 +519,16 @@ def test_repoint_changes_only_the_upstream_url(tmp_home, monkeypatch):
     monkeypatch.setitem(sys.modules, "hermes_cli", type(sys)("hermes_cli"))
     monkeypatch.setitem(sys.modules, "hermes_cli.config", hc)
     monkeypatch.setattr(fl.paths, "freellmapi_port", lambda: 31416)
+    from polytropos import state
+    with state.lock(), pytest.raises(fl.Problem) as busy:  # a command would write over state.json's record
+        fl.run_action("freellmapi.repoint", home)
+    assert busy.value.status == 409 and yaml.safe_load((home / "config.yaml").read_text()) == config
+    hc.is_managed, hc.format_managed_message = lambda: True, lambda action: f"Cannot {action}: nix has it.\nUse nix."
+    with pytest.raises(fl.Problem) as managed:  # save_config would write nothing
+        fl.run_action("freellmapi.repoint", home)
+    assert managed.value.status == 409 and str(managed.value) == ("Cannot change the router's FreeLLMAPI address: nix "
+                                                                  "has it. Use nix.")
+    hc.is_managed = lambda: False
     assert fl.run_action("freellmapi.repoint", home)["changed"] is True
     written = yaml.safe_load((home / "config.yaml").read_text())
     router = written["plugins"]["entries"]["polytropos-router"]
@@ -498,8 +557,12 @@ def test_actions_are_listed_and_checked(tmp_home):
     with pytest.raises(fl.Problem) as missing:
         fl.run_action("freellmapi.nope", tmp_home)
     assert missing.value.status == 404
-    with pytest.raises(fl.Problem):
-        fl.run_action("freellmapi.install_store", tmp_home, {"confirm": "yes"})  # only true counts
+    with pytest.raises(fl.Problem) as unconfirmed:
+        fl.run_action("freellmapi.stop", tmp_home, {"confirm": "yes"})  # only true counts
+    assert unconfirmed.value.status == 400
+    with pytest.raises(fl.Problem) as long:  # minutes in a request: it runs as a job, which cannot run twice
+        fl.run_action("freellmapi.install_store", tmp_home, {"confirm": True})
+    assert long.value.status == 409 and "POST /actions/freellmapi.install_store" in str(long.value)
 
 
 # --- the routes
@@ -515,7 +578,6 @@ def _api(tmp_home, monkeypatch, fake):
                                                   ROOT / "plugins" / "polytropos" / "dashboard" / "plugin_api.py")
     api = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(api)
-    monkeypatch.setattr(api.board, "freellmapi_url", lambda cfg: fake.url)
     monkeypatch.setattr(api.fl.paths, "freellmapi_port", lambda: int(fake.url.rsplit(":", 1)[1]))  # never 3001
     monkeypatch.setattr(api, "_key", lambda: UNIFIED)
     app = fastapi.FastAPI()
@@ -549,3 +611,32 @@ def test_the_routes_answer_and_validate(fake, tmp_home, monkeypatch):
     service = client.get(f"{url}/service").json()
     assert set(service) >= {"kind", "platform", "installed", "managed", "windows", "desktop"}
     assert client.get(f"{url}/logs").json()["available"] is False  # not a managed install
+    assert client.post(f"{url}/actions/freellmapi.install_store", json={"confirm": True}).status_code == 409
+
+
+def test_the_views_follow_freellmapi_to_a_new_port_while_the_dashboard_runs(fake, tmp_home, monkeypatch):
+    client, api = _api(tmp_home, monkeypatch, fake)
+    root = "/api/plugins/polytropos"
+    monkeypatch.setattr(api.fl.paths, "freellmapi_port", lambda: 9)  # where the desktop app was
+    card = client.get(f"{root}/status").json()["freellmapi"]
+    assert card["url"] == card["health"]["url"] == SILENT and card["running"] is False
+    monkeypatch.setattr(api.fl.paths, "freellmapi_port", lambda: int(fake.url.rsplit(":", 1)[1]))  # it moved
+    api.board._health.clear()  # the views' few seconds went by
+    card = client.get(f"{root}/status").json()["freellmapi"]
+    assert card["url"] == card["health"]["url"] == fake.url and card["health"]["state"] == "healthy"
+    assert client.get(f"{root}/models").json()["cloud"]["available"] is True
+    assert client.get(f"{root}/quota").json()["available"] is True
+
+
+def test_a_client_key_leaves_the_doctors_freellmapi_items(fake, tmp_home, monkeypatch):
+    client, api = _api(tmp_home, monkeypatch, fake)
+    doctor = {"id": "freellmapi.version", "part": "freellmapi", "level": "warn", "title": "t", "detail": "d",
+              "fix": None}
+    monkeypatch.setattr(api.attention, "view", lambda home, version: {"items": [doctor]})
+    monkeypatch.setattr(api, "_key", lambda: CLIENT)  # info: turns work, only quota and usage need the unified key
+    ids = [i["id"] for i in client.get("/api/plugins/polytropos/attention").json()["items"]]
+    assert {"freellmapi.version", "freellmapi.client_profile_key"} <= set(ids)
+    monkeypatch.setattr(api, "_key", lambda: "freellmapi-wrong-key")  # a problem: the doctor's items say it twice
+    api.board._health.clear()
+    ids = [i["id"] for i in client.get("/api/plugins/polytropos/attention").json()["items"]]
+    assert "freellmapi.key_refused" in ids and "freellmapi.version" not in ids

@@ -147,7 +147,8 @@ def reindex():
             raise HTTPException(status_code=409, detail="qmd is indexing the notes already")
         _reindex[str(home)] = subprocess.Popen([qmd, "--index", str(index), "update"], env=programs.child_env(),
                                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                               stderr=subprocess.DEVNULL)
+                                               stderr=subprocess.DEVNULL,
+                                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return {"reindexing": True}
 
 
@@ -274,7 +275,7 @@ def models_view(home: Path) -> dict:
     def make():
         cfg = board.router_config(home)
         return {"local": board.local_models(cfg, verdicts=board.matrix_verdicts()),
-                "cloud": board.cloud_models(cfg, _key(), get=fl.models_get(str(home)))}  # freellmapi work package
+                "cloud": board.cloud_models(fl.base_url(home), _key(), get=fl.models_get(str(home)))}
     return board.cached(("models", str(home)), make, ttl=60.0)  # the view polls every 30 s; models change seldom
 
 
@@ -286,7 +287,7 @@ def models():
 @router.get("/quota")
 def quota():
     home = _home()
-    return board.cached(("quota", str(home)), lambda: board.quota(board.router_config(home), _key()))
+    return board.cached(("quota", str(home)), lambda: board.quota(fl.base_url(home), _key()))
 
 
 @router.get("/skills")
@@ -439,7 +440,7 @@ def get_attention():
         health = (current.get("freellmapi") or {}).get("health") or {}
     except Exception:  # its check failed: the doctor's items stay
         extra, health = [], {}
-    return attention.merge(data, extra, unhealthy=health.get("state") not in (None, "healthy"))
+    return attention.merge(data, extra, unhealthy=health.get("level") in ("fail", "warn"))  # info is no problem
 
 
 @router.get("/parts")
