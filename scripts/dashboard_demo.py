@@ -480,13 +480,13 @@ def polymetis(root: Path) -> Path | None:
     return folder
 
 
-def make_home(root: Path, freellmapi: str, ollama: str) -> Path:
+def make_home(root: Path, freellmapi: str, ollama: str, polymetis_checkout: Path | None = None) -> Path:
     """The sandbox home with the plugins linked from this checkout, so the tab's files are the ones you edit."""
     home = root / "hermes"
     (home / "plugins").mkdir(parents=True, exist_ok=True)
     (root / "home").mkdir(exist_ok=True)
     links = {"polytropos": REPO / "plugins" / "polytropos", "polytropos_router": REPO / "plugins" / "polytropos_router"}
-    if (pm := polymetis(root)) is not None:
+    if (pm := polymetis_checkout or polymetis(root)) is not None:
         links["polymetis"] = pm
     for name, target in links.items():
         link = home / "plugins" / name
@@ -616,11 +616,13 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=REPO / ".sandbox" / "dashboard")
     parser.add_argument("--port", type=int, default=9200)
     parser.add_argument("--every", type=float, default=30, help="seconds between real turns; 0 for none")
+    parser.add_argument("--polymetis", type=Path, help="a Polymetis checkout to link instead of the pack's pin")
     args = parser.parse_args()
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     stand_ins = StandIns(args.port + 10, args.port + 11)
-    home = make_home(root, f"http://127.0.0.1:{args.port + 10}", f"http://127.0.0.1:{args.port + 11}")
+    home = make_home(root, f"http://127.0.0.1:{args.port + 10}", f"http://127.0.0.1:{args.port + 11}",
+                     args.polymetis.resolve() if args.polymetis else None)
     env = sandbox_env(home)
     env["PATH"] = f"{wrapper(root, args.hermes.resolve())}{os.pathsep}{env.get('PATH', '')}"
     seed_traces(Path(env["HOME"]) / ".local" / "state" / "polytropos" / "router-traces.jsonl", str(home), time.time())
