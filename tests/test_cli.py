@@ -113,7 +113,8 @@ def test_register_records_commands_hooks_and_config(tmp_home, restore_hook_confi
                         cli.setup_parser, cli.handle)]
     assert [(name, handler) for name, handler, _ in ctx.commands] == [("polytropos", slash.handle)]
     assert dict(ctx.hooks) == {"pre_llm_call": hooks.on_pre_llm_call, "pre_api_request": hooks.on_pre_api_request,
-                               "post_llm_call": hooks.on_post_llm_call, "on_session_end": hooks.on_session_end}
+                               "post_llm_call": hooks.on_post_llm_call, "on_session_end": hooks.on_session_end,
+                               "post_tool_call": polytropos.ponytail_ledger.on_post_tool_call}  # p2-ponytail
     assert hooks._get_config == ctx.get_config
 
 
