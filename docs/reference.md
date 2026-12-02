@@ -166,15 +166,17 @@ Uninstall exits with status 1 when a restore, an undo or the removal of a shared
 
 ## How the router picks a model
 
-Hermes keeps one model for a whole session, so the router runs as a model provider. A session uses provider `polytropos-router` with model `auto`, and the router sends each request on to a real model.
+Hermes keeps one model for a whole session, so the router runs as a model provider. A session uses provider `polytropos-router` with model `auto`, or one of the models in [Models other than auto](#models-other-than-auto), and the router sends each request on to a real model.
 
 ### One decision per turn
 
 The router makes one decision per user message. The requests of the tool loop that follows reuse it, because decisions are cached under a hash of all user messages so far, and of the Hermes session when the polytropos plugin names it, so two sessions with the same words each get their own. A decision comes from the first rule that applies.
 
-1. **Channel hint.** When the turn came from a gateway platform listed in `channel_hints`, the router takes that route and skips the classifier. The reason is `hint:<platform>`. The polytropos plugin tells the router which platform a turn came from, so channel hints need both plugins.
-2. **No classifier.** With the classifier turned off, the router takes `default_route`. The reason is `default`.
-3. **Classifier.** The classifier answers `simple` or `complex`. When the answer names a route, the router takes it, with the reason `classifier`. Any other answer, an error or a timeout leads to `default_route`, with the reason `classifier_error`.
+1. **Model.** A model other than `auto` sets the route itself, without the classifier. The reason is `model:<name>`. See [Models other than auto](#models-other-than-auto).
+2. **Channel hint.** When the turn came from a gateway platform listed in `channel_hints`, the router takes that route and skips the classifier. The reason is `hint:<platform>`. The polytropos plugin tells the router which platform a turn came from, so channel hints need both plugins.
+3. **No classifier.** With the classifier turned off, the router takes `default_route`. The reason is `default`.
+4. **Routes identical.** When the routes `simple` and `complex`, and `default_route`, all start with the same model and none has a model on a local upstream, the classifier's answer cannot change the model, so the router takes `default_route` without asking it. The reason is `default`, and the trace's `classifier_why` is `routes identical`.
+5. **Classifier.** The classifier answers `simple` or `complex`. When the answer names a route, the router takes it, with the reason `classifier`. Any other answer, an error or a timeout leads to `default_route`, with the reason `classifier_error`.
 
 ### The chain
 
@@ -249,11 +251,11 @@ While a request to a local upstream runs, the router reads the memory signals ev
 
 ### Context window reported to Hermes
 
-Hermes refuses a model whose context window is below 64,000 tokens. The router reports the smallest window among the cloud models in its routes, and never less than 64,000. A cloud upstream without `context_window` counts as `cloud_window_default`, which is 128,000. The doctor warns about cloud models below 64,000. A `model.context_length` in `config.yaml` takes the place of this window in Hermes, so `setup` and the doctor remove that key when they make the router the default model.
+Hermes refuses a model whose context window is below 64,000 tokens. For `auto` and `cloud` the router reports the smallest window among the cloud models in its routes, and never less than 64,000; for its other models see [Models other than auto](#models-other-than-auto). A cloud upstream without `context_window` counts as `cloud_window_default`, which is 128,000. The doctor warns about cloud models below 64,000. A `model.context_length` in `config.yaml` takes the place of this window in Hermes, so `setup` and the doctor remove that key when they make the router the default model.
 
 ### Hermes's asynchronous calls
 
-Hermes runs some auxiliary tasks asynchronously, such as vision analysis and plugins that use Hermes's plugin LLM API asynchronously. With the router as the main provider, such a call runs one full routed request, classifier included, and then fails, and Hermes moves on to its next provider. Setting `auxiliary.vision.provider` to another provider avoids this for vision analysis. Hermes reads such a setting per task, as `auxiliary.<task>.provider`. This was read from Hermes's source and has not been tried.
+Hermes runs some auxiliary tasks asynchronously, such as vision analysis and plugins that use Hermes's plugin LLM API asynchronously, and awaits the router's `chat.completions.create` there (`async_call_llm` in Hermes's `agent/auxiliary_client.py`). On a thread with a running event loop, the router's `create` returns a coroutine that routes the request on a worker thread, so the event loop never waits on an upstream, and a stream comes back for `async for`, with `close()`. The router has chat completions only: a call to another endpoint, such as image generation or embeddings, fails at once, before any request. Whether the model that gets an image can read it depends on the route, so set `auxiliary.vision.provider` to a provider with a vision model to be sure. Hermes reads such a setting per task, as `auxiliary.<task>.provider`. This was tested with fakes, not in Hermes.
 
 ### Keys
 
@@ -287,7 +289,7 @@ With `save_traces: true`, the default, the router appends one JSON line per requ
 
 At 5 MB the file moves to `router-traces.jsonl.1`, which replaces the older one, so the traces take at most about 10 MB. `status` and `/polytropos` show this profile's last line. Set `save_traces: false` to stop writing them.
 
-<!-- router WP: how a request ended, its timing, and the live turns -->
+<!-- router WP: how a request ended, its timing, the live turns, the router's models, ponytail, FreeLLMAPI's fallback and the daily tally -->
 A line also says how the request ended and when things happened, in fields that older lines lack:
 
 | Field | Meaning |
@@ -297,11 +299,68 @@ A line also says how the request ended and when things happened, in fields that 
 | `pressure` | The memory reading at which the memory guard stopped the local model in mid-answer |
 | `ttft_ms` | From the start of the request to the first text or tool call of a stream |
 | `thinking_ms` | How long a stream reasoned before its first text or tool call |
-| `classifier_why` | Why the classifier gave no route: `ambiguous`, `guard`, `fit`, `guard_stop`, or its failure |
+| `classifier_why` | Why the classifier gave no route: `ambiguous`, `guard`, `fit`, `guard_stop`, or its failure; `routes identical` when the router did not ask it |
+| `model` | The model Hermes asked for: `auto`, `local`, `cloud` or a route name. Any other name counts as `auto` |
+| `local` | Whether the model that answered runs on this machine, when one answered. Ollama's `-cloud` models do not |
+| `ponytail` | `stripped` when ponytail's rules stayed out of the answering model's request, see [Ponytail and local models](#ponytail-and-local-models) |
+| `hops` | FreeLLMAPI's failed attempts before its answer, at most 10, each with `model`, `key` and `why`, and `t` and `ms` when FreeLLMAPI sends them, see [FreeLLMAPI's own fallback](#freellmapis-own-fallback) |
+| `hops_total` | How many of FreeLLMAPI's attempts failed before its answer |
 
 Each `failed` entry also has `t`, when the router tried that model in ms from the start of the request, and `ms`, how long the try took; when the memory guard stopped a local model, `why` is `guard_stop` and `pressure` holds the reading. Each `skipped` entry has `t`. A request that no model answered has no `slot`, also a stream that broke off before any text, and its `error` says why. The session, platform and turn come from headers that the polytropos plugin adds to each request to the router, which the router takes out before it forwards the request.
 
-While a turn runs, the router also keeps a record of it next to the traces, in the folder `live`, and sends it to the Desktop app: see [Live routing](dev/live.md). The dashboard reads it at `/api/plugins/polytropos/live`.
+While a turn runs, the router also keeps a record of it next to the traces, in the folder `live`, and sends it to the Desktop app: see [Live routing](dev/live.md). The dashboard reads it at `/api/plugins/polytropos/live`, and at `/api/plugins/polytropos/sessions/models?ids=<id>,<id>` which models answered each of up to 100 chats, from the traces.
+
+### The daily tally
+
+With `save_traces: true` the router also keeps a daily tally for each profile, in the folder `tally` next to the traces. For each local day it counts the requests, the answers from this machine and from the cloud, the failures, the tokens in and out on each side, the models that answered and their providers, the router's models that Hermes asked for, the classifier's calls and skips, what stayed out of the requests, and the longest run of answers from this machine. It keeps 400 days, so the numbers outlive the traces. The dashboard reads it at `/api/plugins/polytropos/tally?days=<1 to 400>`, 30 days by default. The format, for anything that builds on it, is in [The daily tally](dev/tally.md).
+
+### Models other than auto
+
+Next to `auto` the router offers the models `local`, `cloud`, `simple` and `complex`, and one for each route of your own. It names them when Hermes asks the provider for its models (`fetch_models`, and the provider profile's `fallback_models`), so they can be picked like the models of any provider. This was not tried in Hermes.
+
+| Model | Which models get the turn |
+|---|---|
+| `auto` | The route that [One decision per turn](#one-decision-per-turn) picks |
+| `local` | Only models on this machine: the local models of every route, those of `default_route` first, each once. Ollama's `-cloud` models are not among them. |
+| `cloud` | Only cloud models: the cloud models of every route, those of `default_route` first, Ollama's `-cloud` models included |
+| `simple`, `complex` or another route | That route's chain, without the classifier. `simple` still continues with the models of `complex`. |
+
+Any other name counts as `auto`. Each model makes its own decision for a turn, so the same turn on another model gets a new one. The reason is `model:<name>`, and the first step says `Model local: models on this machine only`, `Model cloud: cloud models only` or `Model <route>: the <route> route, no classifier`. The memory guard, the window fit, the fit check and the tool checks work as for `auto`.
+
+With `local` a request never goes to a cloud model. When no model on this machine can take it, it fails with a message that starts with `polytropos-router: `:
+
+- No local model in the routes: `the model local needs a model on this machine in the routes, and there is none. Add one to the router settings, or pick another model.`
+- Too big for every local window: `this request needs about <n>k tokens, more than the largest local window (<n>k). Compress the conversation, or pick another model.` The router tells Hermes that the context overflowed, so Hermes compresses the conversation and tries again.
+- The memory guard or the fit check left every local model out: `no model on this machine can take this request now (<reasons>). Try again later, or pick another model.`
+- Every local model failed: the last model's error.
+
+For each of these the router tells Hermes, through its `classify_api_error`, not to move the turn to a fallback provider, which can be a cloud one, and apart from the overflow not to retry. With the other models Hermes's fallback works as before.
+
+Hermes asks the provider for the window of each model (`get_model_context_length`). For `auto` and `cloud` the router reports the smallest window among the cloud models of all routes. For `local` it reports the largest local window, because a request that is too big for the others goes to that model. For a route it reports the smallest cloud window in the route's chain, or the largest local window when the chain has no cloud model. It never reports less than 64,000, which Hermes requires, so with only small local windows a long conversation on `local` fails as too big until Hermes has compressed it.
+
+### Ponytail and local models
+
+[ponytail](https://github.com/DietrichGebert/ponytail) adds its rules to the user message of each turn through Hermes's `pre_llm_call` hook: a line `PONYTAIL MODE ACTIVE` with its level, then its `SKILL.md` for that level, or a short text when that file is missing, and `PONYTAIL MODE OFF` once the mode is off. Hermes sends the message again with every later request of the session. With `ponytail_local: strip`, the default, a request to a model on this machine gets its user messages without these blocks. On a small local model ponytail's own benchmark found no stable gain from the rules, only their tokens (llama3.2 through Ollama, `benchmarks/results/2026-06-15-llama3.2-local.md` in ponytail's repository). The router builds new messages and leaves the ones Hermes keeps unchanged. Only a whole block goes: a block whose end the router does not recognize stays as it is. Cloud models, Ollama's `-cloud` models included, get the rules as Hermes sent them, and so does every model with `ponytail_local: keep`.
+
+The window fit counts the request without the rules. The steps then say `Ponytail rules left out for the local model`, the trace's `ponytail` is `stripped`, the live turn's `trying` step has `"ponytail": "stripped"`, and the daily tally counts it. A local model that rejects the request without the rules (HTTP 400 or 422) passes the turn to the next model, as after a request hook.
+
+### FreeLLMAPI's own fallback
+
+FreeLLMAPI's `auto` tries its own providers and models until one answers. Its answer names the model that answered in `X-Routed-Via`, and the attempts that failed before it in three headers (`setFallbackHeaders` in FreeLLMAPI's `server/src/lib/fallback-loop.ts`):
+
+| Header | What it holds |
+|---|---|
+| `X-Fallback-Attempts` | How many attempts failed; only when any did |
+| `X-Fallback-Trail` | Each failed attempt as `platform/model keyN=<error class>`, such as `groq/llama-3.3-70b key1=rate_limited`, at most 10, then `+N more`, cut at 1024 characters |
+| `X-Fallback-Detail` | The same with the start and the length of each attempt and the provider's message; only when FreeLLMAPI's setting for it is on |
+
+The router reads them as the answer's headers arrive, in a stream before the first chunk. It keeps each attempt's model, key number and error class, and from `X-Fallback-Detail` its start and length in ms, never the message. `keyN` is FreeLLMAPI's number for a key within the request, never the key. The trace gets `hops` and `hops_total`, the live turn a `routed` step, and the steps a line before the last one, such as `FreeLLMAPI tried first: groq/llama-3.3-70b rate_limited, cerebras/qwen-3-32b timeout and 2 more`.
+
+The router names itself to FreeLLMAPI with the header `User-Agent: hermes-agent polytropos-router/<version>` on each request to an upstream with `api_key_env: FREELLMAPI_API_KEY`, so FreeLLMAPI's request log counts these requests as Hermes Agent's, as it does for Hermes's own (`server/src/lib/client-classifier.ts`). The header says nothing about you or the machine. Other upstreams get the OpenAI SDK's own `User-Agent`.
+
+### New step lines
+
+Besides the lines in [Steps](#steps), the first line can say `Classifier skipped: routes identical, so the default route: <route>`, or name the model, see [Models other than auto](#models-other-than-auto). `Ponytail rules left out for the local model` and `FreeLLMAPI tried first: ...` come right before the last line.
 <!-- end router WP -->
 
 ### Steps
@@ -325,11 +384,11 @@ Hermes stores the block with the reply's reasoning in the session and sends that
 
 ## The classifier's extra call
 
-With the classifier on, each new user message costs one extra request before the turn starts. By default it goes to `freellmapi/auto` with a fixed system prompt, which is in `plugins/polytropos_router/classifier.py`, and the text of the last user message, without the `<memory-context>` block that Hermes appends. A message longer than 2,000 characters is cut to its first 1,000 and its last 1,000 characters. It asks for at most 16 output tokens, with `temperature` 0 and a timeout of 8 seconds. Requests later in the same turn reuse the decision, so a tool loop does not repeat the call.
+With the classifier on, each new user message costs one extra request before the turn starts. By default it goes to `freellmapi/auto:fast` with a fixed system prompt, which is in `plugins/polytropos_router/classifier.py`, and the text of the last user message, without the `<memory-context>` block that Hermes appends. A message longer than 2,000 characters is cut to its first 1,000 and its last 1,000 characters. It asks for at most 16 output tokens, with `temperature` 0 and a timeout of 8 seconds. Requests later in the same turn reuse the decision, so a tool loop does not repeat the call.
 
 Hermes's auxiliary calls also pass through the router, because Hermes tries the main provider first for them. Titles, context compression and smart approvals each have a user message of their own, so each of these calls costs one classifier call. The user message of a compression call holds the conversation being summarized, so the classifier gets the start and the end of that conversation.
 
-The call uses free quota and adds its latency to the start of every turn. There is no rule that skips it for short messages. A channel hint skips it for the turns of that platform, and `classifier: null` turns it off, which sends every turn to `default_route`. The classifier sees up to 2,000 characters of the last user message, so with a cloud classifier that text goes to a cloud provider, also on turns that then run on a local model. A local classifier passes the memory guard and the fit check first, like any local model.
+The call uses free quota and adds its latency to the start of every turn. There is no rule that skips it for short messages. A channel hint skips it for the turns of that platform, a model other than `auto` skips it, the router skips it when its answer cannot change the model (see [One decision per turn](#one-decision-per-turn)), and `classifier: null` turns it off, which sends every turn to `default_route`. The classifier sees up to 2,000 characters of the last user message, so with a cloud classifier that text goes to a cloud provider, also on turns that then run on a local model. A local classifier passes the memory guard and the fit check first, like any local model.
 
 ## Dashboard
 
@@ -373,7 +432,7 @@ The router reads its settings from `plugins.entries.polytropos-router` in the pr
 | `upstreams.<name>.runtime` | empty | `ollama` turns on the fit check, the matrix lookup and unloading |
 | `upstreams.<name>.context_window` | `0` | Window in tokens. With `0` a cloud upstream counts as `cloud_window_default`, and a local upstream gets no requests. |
 | `routes.<route>` | see below | List of `upstream/model` entries, tried in order. Everything after the first `/` is the model name. |
-| `classifier` | `freellmapi/auto` | An `upstream/model` entry, a mapping with `model`, `max_tokens` and `timeout_s`, or `null`, `false` or `""` to turn it off |
+| `classifier` | `freellmapi/auto:fast` | An `upstream/model` entry, a mapping with `model`, `max_tokens` and `timeout_s`, or `null`, `false` or `""` to turn it off |
 | `classifier.max_tokens` | `16` | Output tokens for the classifier |
 | `classifier.timeout_s` | `8.0` | Timeout of the classifier call in seconds |
 | `default_route` | `complex` | Route used when the classifier is off or gives no usable answer |
@@ -382,10 +441,11 @@ The router reads its settings from `plugins.entries.polytropos-router` in the pr
 | `cloud_window_default` | `128000` | Window assumed for a cloud upstream without `context_window` |
 | `show_steps` | `true` | Show the router's steps as the reasoning of each reply, see [Steps](#steps) |
 | `memory_to_cloud` | `strip` | `strip` keeps stored memories out of requests to cloud models, `allow` sends them, see [Stored memories and cloud models](#stored-memories-and-cloud-models) |
+| `ponytail_local` | `strip` | `strip` leaves ponytail's rules out of requests to local models, `keep` sends them, see [Ponytail and local models](#ponytail-and-local-models) |
 
-Without an `upstreams` key the router has one upstream, `freellmapi`, with `base_url: http://127.0.0.1:3001/v1`, or on Windows with FreeLLMAPI's desktop app the app's port, `http://127.0.0.1:31415/v1` unless the app saved another one, and `api_key_env: FREELLMAPI_API_KEY`. A missing `routes` then means `simple` and `complex` both `[freellmapi/auto]`, and a missing `classifier` means `freellmapi/auto`. Once you set `upstreams`, it replaces the default upstream, `routes` is required and a missing `classifier` means no classifier.
+Without an `upstreams` key the router has one upstream, `freellmapi`, with `base_url: http://127.0.0.1:3001/v1`, or on Windows with FreeLLMAPI's desktop app the app's port, `http://127.0.0.1:31415/v1` unless the app saved another one, and `api_key_env: FREELLMAPI_API_KEY`. A missing `routes` then means `simple: [freellmapi/auto:fast]` and `complex: [freellmapi/auto:smart]`, and a missing `classifier` means `freellmapi/auto:fast`. FreeLLMAPI ranks its models for each request, by speed for `auto:fast` and by intelligence for `auto:smart` (its `GLOBAL_SORT_ALIASES`, the same in the pinned v0.16.36 and in v0.16.57). Once you set `upstreams`, it replaces the default upstream, `routes` is required and a missing `classifier` means no classifier.
 
-Every route entry must name a known upstream, and `default_route` and every channel hint must name a route. The classifier only answers `simple` or `complex`, so a route with another name is reached through `default_route` or a channel hint only. When the settings have an error, the router runs on the built-in defaults above, logs a warning, and the doctor shows the error.
+Every route entry must name a known upstream, and `default_route` and every channel hint must name a route. The classifier only answers `simple` or `complex`, so a route with another name is reached through `default_route`, a channel hint or the model of that name only. When the settings have an error, the router runs on the built-in defaults above, logs a warning, and the doctor shows the error.
 
 Here is an example with a local Ollama model first on the simple route. With `context_window: 8192` that model serves short requests without tools, such as titles, and the other requests go to `freellmapi/auto`. An agent turn with Hermes's default tools needs a window of about 20,000 tokens by the router's estimate, as described in [Window fit](#window-fit).
 
@@ -677,7 +737,7 @@ On Windows the Hermes paths are under `%LOCALAPPDATA%\hermes` instead of `~/.her
 - **Provider switch.** `hermes config set model.provider` removes `model.base_url` and `model.api_mode` when they belonged to the previous provider. Polytropos records both before it switches the provider, so uninstall can restore them.
 - **Model section.** `hermes config set model '<mapping>'` is refused while `model` is a mapping, and a plain string goes into `model.default`. With `--force` Hermes replaces the whole section. Polytropos never sets the whole section. Setup and uninstall change one `model` key at a time.
 - **Output limit.** Hermes has no setting for the output limit, so a normal turn reaches the router without `max_tokens`. Hermes sets a one-time `max_tokens` when it retries a request. See [Window fit](#window-fit).
-- **Asynchronous auxiliary calls.** An asynchronous auxiliary call, such as vision analysis, runs one full routed request on the router and then fails, and Hermes moves on to its next provider. `auxiliary.vision.provider` set to another provider avoids it. See [Hermes's asynchronous calls](#hermess-asynchronous-calls).
+- **Asynchronous auxiliary calls.** Hermes awaits `chat.completions.create` in an asynchronous auxiliary call, such as vision analysis. The router then routes the request on a worker thread. See [Hermes's asynchronous calls](#hermess-asynchronous-calls).
 - **Gateway restart.** A running gateway loads plugin changes only after `hermes gateway restart`. Polytropos prints the command and leaves the restart to you, because a restart interrupts running chats.
 
 ## Not included
