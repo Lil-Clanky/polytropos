@@ -39,6 +39,8 @@ function fakeCtx(answer) {
 }
 const off = (ctx) => ctx.disposers.forEach((fn) => fn());
 const achievementAsks = (ctx) => ctx.asked.filter((a) => a.includes("/achievements"));
+// the health and the achievements: the other parts of the half ask their own routes too
+const ours = (ctx) => ctx.asked.filter((a) => a.endsWith(" /status") || a.includes("/achievements"));
 
 /** A server that keeps what was seen, as achievements.py does: news are the unlocks after it. */
 function server(unlocks, { keepsSeen = true } = {}) {
@@ -62,7 +64,7 @@ let ctx = fakeCtx(s.answer);
 let notices = calls.notify.length;
 plugin.register(ctx);
 await settle();
-assert.deepEqual(ctx.asked, ["GET /status", "GET /achievements", "POST /achievements/seen"]);
+assert.deepEqual(ours(ctx), ["GET /status", "GET /achievements", "POST /achievements/seen"]);
 assert.deepEqual(ctx.bodies, [{ n: 5 }]);
 assert.equal(calls.notify.length, notices + 1);
 assert.deepEqual(calls.notify.at(-1), { kind: "success", id: "polytropos-achievement", title: "Polytropos: level up",
@@ -72,7 +74,7 @@ assert.deepEqual(calls.notify.at(-1), { kind: "success", id: "polytropos-achieve
 ctx.asked.length = 0;
 ctx.poll();
 await settle();
-assert.deepEqual(ctx.asked, ["GET /status"]);
+assert.deepEqual(ours(ctx), ["GET /status"]);
 later = 61000;
 ctx.poll();
 await settle();

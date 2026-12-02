@@ -28,7 +28,8 @@ const EXTRA = fs.existsSync(SMOKE) ? fs.readdirSync(SMOKE).filter(function (f) {
 const DROP = [].concat(...EXTRA.map(function (e) { return e.drop || []; }));
 const VIEWS = ["overview", "log", "models", "quota", "skills", "memory", "settings"]
   .filter(function (v) { return DROP.indexOf(v) < 0; }).concat(...EXTRA.map(function (e) { return e.views || []; }));
-const SLOTS = ["analytics:top", "header-right", "skills:top"].concat(...EXTRA.map(function (e) { return e.slots || []; })).sort();
+// a slot that several packages share is registered once (99-main.js)
+const SLOTS = Array.from(new Set(["analytics:top", "header-right", "skills:top"].concat(...EXTRA.map(function (e) { return e.slots || []; })))).sort();
 // text only the view itself shows: not its tab, nor its help terms
 const MARKS = { overview: "Why the local model was passed over today", log: "Show older requests", models: "Free cloud models (FreeLLMAPI)",
   quota: "of 1,000 left", skills: "Levels per chat", memory: "Always in the prompt", settings: "Channel hints" };

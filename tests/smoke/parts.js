@@ -204,7 +204,7 @@ async function checks(H) {
   assert.strictEqual(link(cardOf(tree, "poly-parts-card", "context7"), "Hermes's MCP page").props.href, "/mcp?profile=work");
   const out = link(cardOf(tree, "poly-parts-card", "FreeLLMAPI"), "http://127.0.0.1:3001");
   assert(out.props.target === "_blank" && out.props.rel === "noopener noreferrer" && H.textOf(out).indexOf("(opens in a new tab)") > 0, "a page outside opens in a new tab and says so");
-  assert.strictEqual(link(cardOf(tree, "poly-parts-card", "FreeLLMAPI"), "Quota").props.href, "/polytropos?profile=work&view=quota", "a part links to its view");
+  assert.strictEqual(link(cardOf(tree, "poly-parts-card", "FreeLLMAPI"), "FreeLLMAPI").props.href, "/polytropos?profile=work&view=freellmapi", "a part links to its view");
   assert(text.indexOf("Chats still run router 0.3.9, and 0.4.0 is installed") >= 0, "the gateway with older router code");
   H.findOne(tree, function (n) { return n.props["aria-label"] === "Copy the command hermes gateway restart"; }, "the restart command, without Hermes's API");
   assert(text.indexOf("Polytropos v0.4.1 is out. This profile runs 0.4.0.") >= 0 && text.indexOf("Not checked: qmd: URLError.") >= 0, "what is new");
