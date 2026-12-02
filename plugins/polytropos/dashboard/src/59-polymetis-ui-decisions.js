@@ -226,5 +226,5 @@ function PmRequest(props) {
       typeof props.openRow === "function" && q.on_first_page ? h(Button, { variant: "ghost", onClick: function () { props.openRow(q); } }, "Open in the routing log") : null),
     typeof props.openRow === "function" && !q.on_first_page ? h("p", { className: "poly-muted poly-small" },
       "Older than the routing log's first page of 50 requests, so it cannot open there; Show older requests in the routing log reaches it.") : null,
-    map ? h(RouteMap, { row: q }) : null);
+    map ? h(RouteMap, { model: LiveModelOfLines([q]), label: "Route of this request" }) : null);
 }
