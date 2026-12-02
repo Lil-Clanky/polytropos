@@ -230,6 +230,8 @@ def undo(record: dict) -> str | None:
     """Put the old value back while the file still holds what Polytropos wrote. A line for the user when the file
     changed since, which uninstall then leaves as it is; None when it is restored, or was already. OSError when a write
     failed."""
+    if record.get("section"):  # p2-rtk-graphify: a marked section, see the end of this file
+        return _undo_section(record)
     path, key = Path(record["path"]), record.get("key")
     old = record.get("old", _GONE)
     try:
@@ -257,3 +259,87 @@ def undo(record: dict) -> str | None:
     else:
         _write(path, text)
     return None
+
+
+# --- p2-rtk-graphify: values that complete a file without a record, and a marked section of a text file, such as the
+# graphify hint in a project's AGENTS.md. A section's record holds "section": [start mark, end mark], the text it
+# added ("new") and the line ends put before it ("gap"), so its undo takes out that section alone, whatever else
+# changed in the file since. docs/dev/rtk-graphify.md has the details.
+
+def fill(path: Path, values: dict) -> bool:
+    """Set each key of `values` ("table.key" in TOML) that the file lacks, without a record: for values that only
+    complete a file, whose undo would break it. Keys the file has stay as they are. True when it wrote. ValueError
+    when the file does not parse, OSError from the file."""
+    path = Path(path)
+    kind = _kind(path)
+    if kind is None:
+        raise ValueError("Polytropos fills keys in .json, .toml and .env files only")
+    text = _text(path) or ""
+    new = text
+    for key, value in values.items():
+        if _get(kind, new, key) is _GONE:
+            new = _put(kind, new, key, value)
+    if new != text:
+        _write(path, new)
+    return new != text
+
+
+def add_section(state: State, profile: str, path: Path, start: str, end: str, body: str) -> bool:
+    """Append `body`, which runs from the `start` mark through the `end` mark and a line end, to a text file after a
+    blank line, and record it for the profile's uninstall. False, with nothing written, when the file already holds
+    `start`. ValueError for a file that is no UTF-8 text, OSError from the file."""
+    if not (body.startswith(start) and body.rstrip("\r\n").endswith(end)):
+        raise ValueError("a section runs from its start mark through its end mark")
+    path = Path(path).absolute()
+    before = _text(path)
+    text = before or ""
+    if start in text:
+        return False
+    gap = "" if not text or text.endswith("\n\n") else "\n" if text.endswith("\n") else "\n\n"
+    _write(path, text + gap + body)
+    record = {"path": str(path), "key": None, "section": [start, end], "new": body, "gap": gap}
+    if before is None:
+        record["created"] = True
+    state.profiles.setdefault(profile, {}).setdefault("file_changes", []).append(record)
+    return True
+
+
+def cut_section(path: Path, start: str, end: str, gap: str | None = None) -> str | None:
+    """Take the section from `start` through `end` and its line end out of a text file. `gap`, the line ends that came
+    with it, goes too when the section is the file's last text, so an untouched file comes back as it was; without it
+    the file keeps one line end. Between other text, one blank line stays. A file left with blank space only is
+    deleted, never written empty. None when the section is out, or was never there; a line for the user when its end
+    mark is lost, and the file stays as it is. OSError from the file."""
+    path = Path(path)
+    try:
+        text = _text(path)
+    except UnicodeDecodeError:
+        return f"{path} is no longer UTF-8 text, so Polytropos leaves it as it is."
+    if text is None or start not in text:
+        return None
+    at = text.index(start)
+    stop = text.find(end, at)
+    if stop < 0:
+        return f"The section {start} in {path} lost its end mark, so Polytropos leaves it as it is. Remove it there."
+    stop += len(end)
+    stop += 2 if text.startswith("\r\n", stop) else 1 if text.startswith("\n", stop) else 0
+    head, tail = text[:at], text[stop:]
+    if not tail.strip():
+        if gap is not None and head.endswith(gap):
+            head = head[:len(head) - len(gap)]
+        elif gap is None:
+            head = head.rstrip("\r\n") + "\n" if head.strip() else ""
+        tail = ""
+    else:
+        head, tail = head.rstrip("\r\n") + "\n\n" if head.strip() else "", tail.lstrip("\r\n")
+    new = head + tail
+    if not new.strip():
+        path.unlink()
+    else:
+        _write(path, new)
+    return None
+
+
+def _undo_section(record: dict) -> str | None:
+    start, end = record["section"]
+    return cut_section(Path(record["path"]), start, end, record.get("gap", ""))

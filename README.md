@@ -339,3 +339,9 @@ How a release is made and how the weekly update job works is described in the ma
 ## License
 
 MIT, see [LICENSE](LICENSE). Polytropos installs the other parts from their own sources under their own licenses, which `versions.lock` lists.
+
+<!-- p2-rtk-graphify -->
+### Token savers
+
+The dashboard's Token savers view shows what rtk saved (its estimate) and for whom, per project too, warns when rtk stopped rewriting the agent's commands, and has rtk's settings next to its numbers. It lists the graphify graph of each project Hermes knows, how fresh it is, its report and how often the agent asked it, and builds or refreshes it for free; the reference has the details.
+<!-- end p2-rtk-graphify -->
