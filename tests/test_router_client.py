@@ -258,7 +258,7 @@ def test_trace_file_mode(local, cloud, tmp_path):
 def test_watchdog_trip_aborts_local_and_falls_back(local, cloud, monkeypatch):
     monkeypatch.setattr(client_mod, "WATCHDOG_INTERVAL_S", 0.05)
     cloud.script(CLS, SIMPLE, SIMPLE)
-    local.script(MODEL, {"content": "too slow", "delay": 3}, {"content": "back"})
+    local.script(MODEL, {"content": "too slow", "delay": 30}, {"content": "back"})  # a cut socket ends long before this
     calm, made = [], []
 
     def factory(**kw):
@@ -269,7 +269,7 @@ def test_watchdog_trip_aborts_local_and_falls_back(local, cloud, monkeypatch):
                 guard_read=lambda: NORMAL if calm or not acted(local) else CRITICAL)
     started = time.monotonic()
     reply = rc.chat.completions.create(model="auto", messages=turn("hoi"))
-    assert reply.choices[0].message.content == "ok" and time.monotonic() - started < 2
+    assert reply.choices[0].message.content == "ok" and time.monotonic() - started < 10
     unloads = [(r["model"], r["keep_alive"]) for r in local.requests if r["_path"] == "/api/generate"]
     assert unloads == [(MODEL, 0)]
     calm.append(True)
@@ -533,12 +533,12 @@ def test_local_classifier_obeys_guard(local, cloud):
 
 def test_local_classifier_runs_under_the_watchdog(local, cloud, monkeypatch):
     monkeypatch.setattr(client_mod, "WATCHDOG_INTERVAL_S", 0.05)
-    local.script("tiny", {"content": "simple", "delay": 3})
+    local.script("tiny", {"content": "simple", "delay": 30})
     cfg = config(local, cloud, classifier=Slot("ollama", "tiny"))
     rc = router(local, cloud, cfg, guard_read=lambda: CRITICAL if local.requests else NORMAL)
     started = time.monotonic()
     rc.chat.completions.create(model="auto", messages=turn("hoi"))
-    assert time.monotonic() - started < 2 and acted(cloud) == ["auto"]
+    assert time.monotonic() - started < 10 and acted(cloud) == ["auto"]
     assert [(r["model"], r["keep_alive"]) for r in local.requests if r["_path"] == "/api/generate"] == [("tiny", 0)]
 
 

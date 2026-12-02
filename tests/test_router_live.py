@@ -506,16 +506,43 @@ def test_a_turn_file_is_replaced_whole(tmp_path):
 
     def read():
         while not stop.is_set():
-            seen.append(livefiles.read(path))
-    reader = threading.Thread(target=read)
+            seen.append(bool(livefiles.read(path).get("steps")))  # a flag, not the 200 KB object
+    reader = threading.Thread(target=read, daemon=True)  # a failed write never keeps pytest from exiting
     reader.start()
-    for n in range(200):
-        live._replace(path, json.dumps({**big, "n": n}))
-    stop.set()
-    reader.join()
-    assert seen and all(s.get("steps") for s in seen)  # never half a file
+    try:
+        for n in range(200):
+            try:
+                live._replace(path, json.dumps({**big, "n": n}))
+            except PermissionError:  # Windows: the reader held the file through every retry; the router drops it too
+                if sys.platform != "win32":
+                    raise
+    finally:
+        stop.set()
+        reader.join()
+    assert seen and all(seen)  # never half a file
     assert [p.name for p in path.parent.iterdir()] == ["a.json"]  # and no temp file left behind
     assert sys.platform == "win32" or stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("busy, written", [(2, True), (3, False)])
+def test_a_replace_tries_three_times_while_the_file_is_open(tmp_path, monkeypatch, busy, written):
+    path, calls, replace = tmp_path / "a.json", [], live.os.replace
+    path.write_text('{"old": true}')
+
+    def flaky(src, dst):
+        calls.append(dst)
+        if len(calls) <= busy:
+            raise PermissionError(13, "Access is denied")  # Windows: a reader has the file open
+        replace(src, dst)
+    monkeypatch.setattr(live.os, "replace", flaky)
+    if written:
+        live._replace(path, '{"new": true}')
+    else:
+        with pytest.raises(PermissionError):
+            live._replace(path, '{"new": true}')
+    assert len(calls) == min(busy + 1, 3)
+    assert json.loads(path.read_text()) == ({"new": True} if written else {"old": True})
+    assert [p.name for p in tmp_path.iterdir()] == ["a.json"]  # no temp file left behind
 
 
 def test_steps_close_together_are_written_together(tmp_path, monkeypatch):

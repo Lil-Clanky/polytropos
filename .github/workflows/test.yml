@@ -2,6 +2,7 @@ name: test
 on: [push, pull_request]
 jobs:
   test:
+    timeout-minutes: 20
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
