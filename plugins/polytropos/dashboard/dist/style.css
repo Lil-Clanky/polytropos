@@ -487,6 +487,7 @@
 }
 .poly-doctor-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 0.88rem; }
 .poly-doctor { margin-top: 12px; }
+.poly-doctor-more { margin: 10px 0 0; font-size: 0.85rem; }
 .poly-doctor summary { cursor: pointer; color: var(--poly-muted); font-size: 0.85rem; }
 .poly-doctor ul { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 0.84rem; }
 .poly-doctor li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px; animation: poly-rise 0.3s var(--poly-ease) both; animation-delay: calc(var(--poly-i, 0) * 30ms); }

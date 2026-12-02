@@ -8,6 +8,8 @@ const PartsDoctorLook = { fail: ["bad", "bad", "Problem", "problem"], warn: ["wa
   info: ["plain", "off", "Note", "note"], ok: ["ok", "ok", "OK", null] };
 
 function PartsDoctorLookOf(status) { return PartsDoctorLook[status] || ["plain", "off", String(status || "unknown")]; }
+/** A badge's words for `n` checks of status `k`: "2 problems", "9 OK". The Overview's doctor card says the same. */
+function PartsDoctorCount(k, n) { const look = PartsDoctorLookOf(k); return look[3] ? plural(n, look[3]) : num(n) + " OK"; }
 function PartsDoctorRankOf(status) { return status in PartsDoctorRank ? PartsDoctorRank[status] : 4; }
 
 /** Run the whole doctor: the server's doctor.run, followed through GET /parts/doctor, whose output shows below. */
@@ -95,8 +97,7 @@ function PartsDoctorView() {
         h(PartsDoctorRun, { byId: byId, actions: actions, running: running, onStarted: function () { setFast(true); reload(); } }),
         r ? h("span", null, "Last run " + ago(r.time)) : null,
         ["fail", "warn", "info", "ok"].filter(function (k) { return counts[k]; }).map(function (k) {
-          const look = PartsDoctorLookOf(k);
-          return h(Badge, { key: k, tone: look[0] }, look[3] ? plural(counts[k], look[3]) : num(counts[k]) + " OK");
+          return h(Badge, { key: k, tone: PartsDoctorLookOf(k)[0] }, PartsDoctorCount(k, counts[k]));
         })),
       h(PartsDoctorOutput, { doc: d })),
     !r ? h(Card, null, h(EmptyState, null, running ? "The doctor runs for the first time in this profile. Its results show here when it ends."

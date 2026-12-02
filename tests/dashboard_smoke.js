@@ -865,11 +865,13 @@ async function doctorRun() {
     const env = load({ routes: { "POST /doctor": { running: true, job: "d1" }, "GET /doctor": Object.assign({ running: false, job: "d1", last: last }, c[0]) } });
     const root = env.root(), roots = [env.h(env.registered.page)];
     let tree = await root.settle(roots);
-    click(findOne(tree, button("Run doctor"), "Run doctor"));
+    click(findOne(tree, button("Run the doctor"), "Run the doctor"));
     tree = await root.settle(roots);
     clean(root, tree, c[1]);
     const text = textOf(tree);
     assert(text.indexOf(c[1]) >= 0, c[1] + ": the toast says so");
+    assert(text.indexOf("1 warning") >= 0 && text.indexOf("1 OK") >= 0, "the card counts as the Doctor view does");
+    findOne(tree, function (n) { return n.tag === "a" && textOf(n).indexOf("Open the Doctor view") === 0; }, "the way to the Doctor view");
     const output = findAll(tree, function (n) { return n.tag === "details" && textOf(n).indexOf("Show the output") === 0; });
     if (c[0].error) {
       findOne(tree, function (n) { return n.props.role === "alert" && textOf(n) === failed; }, "the server's reason");

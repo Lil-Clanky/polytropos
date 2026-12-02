@@ -2608,35 +2608,43 @@ function DoctorFix(props) {
   return m ? h(CopyCommand, { command: m[1], note: m[3] }) : h("div", { className: "poly-muted" }, props.text);
 }
 
-const DOCTOR_TONE = { fail: "bad", warn: "warn", ok: "ok", info: "plain" };
-
 function DoctorCard(props) {
   const [state, setState] = useState({ running: false, error: null, open: false, last: null, lines: [] });
   const last = state.last || (props.status || {}).doctor;  // the status is cached for a few seconds
   const counts = (last && last.counts) || {};
-  const poll = useRef(null);
-  useEffect(function () { return function () { clearTimeout(poll.current); }; }, []);
+  const poll = useRef(null), alive = useRef(true);
+  useEffect(function () { alive.current = true; return function () { alive.current = false; clearTimeout(poll.current); }; }, []);
+  function again() {  // while the page is hidden, wait until it shows again, as usePoll does
+    if (!document.hidden) { poll.current = setTimeout(watch, 2000); return; }
+    document.addEventListener("visibilitychange", function on() {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", on);
+      if (alive.current) watch();
+    });
+  }
   function watch() {
     api("/doctor").then(function (d) {
-      if (d.running) { poll.current = setTimeout(watch, 2000); return; }
+      if (!alive.current) return;
+      if (d.running) { again(); return; }
       const stopped = d.error || null;  // the server's verdict, by its own clock, with the run's output
       setState(function (s) { return Object.assign({}, s, { running: false, last: d.last, open: true, error: stopped, lines: stopped ? d.lines || [] : [] }); });
       notify(stopped ? "The doctor stopped early" : "Doctor finished", stopped ? "error" : "success");
       props.reload();
-    }, function (e) { setState(function (s) { return Object.assign({}, s, { running: false, error: problem(e) }); }); });
+    }, failed);
   }
+  function failed(e) { if (alive.current) setState(function (s) { return Object.assign({}, s, { running: false, error: problem(e) }); }); }
   function run() {
     setState(function (s) { return Object.assign({}, s, { running: true, error: null, lines: [] }); });
-    post("/doctor").then(watch, function (e) { setState(function (s) { return Object.assign({}, s, { running: false, error: problem(e) }); }); });
+    post("/doctor").then(watch, failed);
   }
   const results = (last && last.results) || [];
   const order = { fail: 0, warn: 1, info: 2, ok: 3 };
   const sorted = results.slice().sort(function (a, b) { return order[a.status] - order[b.status]; });
   return h(Card, { title: "Doctor", className: state.running ? "poly-running" : "",
-    extra: h(Button, { onClick: run, disabled: state.running, "aria-busy": state.running }, h(Icon, { name: "stethoscope" }), state.running ? " Running…" : " Run doctor") },
+    extra: h(Button, { onClick: run, disabled: state.running, "aria-busy": state.running }, h(Icon, { name: "stethoscope" }), state.running ? " Running the doctor…" : " Run the doctor") },
     h("div", { className: "poly-doctor-line" },
       last ? [h("span", { key: "t" }, "Last run " + ago(last.time)),
-        ["fail", "warn", "ok", "info"].filter(function (k) { return counts[k]; }).map(function (k) { return h(Badge, { key: k, tone: DOCTOR_TONE[k] }, counts[k] + " " + k); })]
+        ["fail", "warn", "ok", "info"].filter(function (k) { return counts[k]; }).map(function (k) { return h(Badge, { key: k, tone: PartsDoctorLookOf(k)[0] }, PartsDoctorCount(k, counts[k])); })]
         : h("span", { className: "poly-muted" }, "Not run from here yet. It checks FreeLLMAPI, the programs, the router settings and this machine; it starts no services.")),
     h(Problem, { text: state.error }),
     state.lines.length ? h("details", { className: "poly-job-log" }, h("summary", null, "Show the output"), h("pre", null, state.lines.join("\n"))) : null,
@@ -2646,7 +2654,8 @@ function DoctorCard(props) {
         return h("li", { key: i, className: "poly-doctor-" + r.status, style: { "--poly-i": i } },
           h("span", { className: "poly-doctor-status" }, r.status),
           h("span", null, h("strong", null, r.label), r.detail ? ": " + r.detail : "", r.fix ? h(DoctorFix, { text: r.fix }) : null));
-      }))) : null);
+      }))) : null,
+    h("p", { className: "poly-doctor-more" }, h(ViewLink, { view: "doctor" }, "Open the Doctor view ", h(Icon, { name: "arrow" }))));
 }
 
 POLY.views.push({ id: "overview", label: "Overview", order: 10, Component: Overview });
@@ -8005,6 +8014,8 @@ const PartsDoctorLook = { fail: ["bad", "bad", "Problem", "problem"], warn: ["wa
   info: ["plain", "off", "Note", "note"], ok: ["ok", "ok", "OK", null] };
 
 function PartsDoctorLookOf(status) { return PartsDoctorLook[status] || ["plain", "off", String(status || "unknown")]; }
+/** A badge's words for `n` checks of status `k`: "2 problems", "9 OK". The Overview's doctor card says the same. */
+function PartsDoctorCount(k, n) { const look = PartsDoctorLookOf(k); return look[3] ? plural(n, look[3]) : num(n) + " OK"; }
 function PartsDoctorRankOf(status) { return status in PartsDoctorRank ? PartsDoctorRank[status] : 4; }
 
 /** Run the whole doctor: the server's doctor.run, followed through GET /parts/doctor, whose output shows below. */
@@ -8092,8 +8103,7 @@ function PartsDoctorView() {
         h(PartsDoctorRun, { byId: byId, actions: actions, running: running, onStarted: function () { setFast(true); reload(); } }),
         r ? h("span", null, "Last run " + ago(r.time)) : null,
         ["fail", "warn", "info", "ok"].filter(function (k) { return counts[k]; }).map(function (k) {
-          const look = PartsDoctorLookOf(k);
-          return h(Badge, { key: k, tone: look[0] }, look[3] ? plural(counts[k], look[3]) : num(counts[k]) + " OK");
+          return h(Badge, { key: k, tone: PartsDoctorLookOf(k)[0] }, PartsDoctorCount(k, counts[k]));
         })),
       h(PartsDoctorOutput, { doc: d })),
     !r ? h(Card, null, h(EmptyState, null, running ? "The doctor runs for the first time in this profile. Its results show here when it ends."
