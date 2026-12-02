@@ -975,6 +975,137 @@
   .poly-parts-check-row { grid-template-columns: 1fr; }
 }
 
+/* --- src/66-view-achievements.css */
+/* p2-achievements: the Achievements view, and the badge cards that 76-slot-achievements.js shows on Hermes's own page.
+   The five tier colours are Hermes's own (plugins/hermes-achievements); the card follows its badge: a border and a
+   glow in the tier's colour, the icon in it, the tier in a mono tag. Text in a tier colour is that hue mixed half with
+   --poly-ink, as the status colours are, so it reads on light and dark themes. */
+
+.poly {
+  --poly-ach-copper: #b87333;
+  --poly-ach-silver: #c0c7d2;
+  --poly-ach-gold: #f2c94c;
+  --poly-ach-diamond: #67e8f9;
+  --poly-ach-olympian: #c084fc;
+}
+.poly-ach-tier-none { --poly-ach-tier: var(--poly-strong); }
+.poly-ach-tier-copper { --poly-ach-tier: var(--poly-ach-copper); }
+.poly-ach-tier-silver { --poly-ach-tier: var(--poly-ach-silver); }
+.poly-ach-tier-gold { --poly-ach-tier: var(--poly-ach-gold); }
+.poly-ach-tier-diamond { --poly-ach-tier: var(--poly-ach-diamond); }
+.poly-ach-tier-olympian { --poly-ach-tier: var(--poly-ach-olympian); }
+.poly-ach-tier-level { --poly-ach-tier: var(--color-primary, var(--poly-strong)); }
+[class*="poly-ach-tier-"] { --poly-ach-text: color-mix(in srgb, var(--poly-ach-tier) 50%, var(--poly-ink)); }
+
+.poly-ach-glyph { display: block; width: 1.6rem; height: 1.6rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+.poly-ach-swatch { display: inline-block; width: 0.55rem; height: 0.55rem; flex: none; background: var(--poly-ach-tier); }
+
+/* a badge */
+.poly-ach-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 12px; }
+.poly-ach-badge {
+  position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--poly-ach-tier) 46%, var(--poly-line));
+  background: radial-gradient(circle at 2.3rem 2.1rem, color-mix(in srgb, var(--poly-ach-tier) 16%, transparent), transparent 34%), var(--poly-card);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.poly-ach-badge:hover { border-color: var(--poly-ach-tier); box-shadow: 0 0 0 1px color-mix(in srgb, var(--poly-ach-tier) 16%, transparent); }
+.poly-ach-tier-gold.poly-ach-badge:not(.poly-ach-locked) { box-shadow: 0 0 22px color-mix(in srgb, var(--poly-ach-gold) 8%, transparent); }
+.poly-ach-tier-diamond.poly-ach-badge:not(.poly-ach-locked) { box-shadow: 0 0 24px color-mix(in srgb, var(--poly-ach-diamond) 10%, transparent); }
+.poly-ach-tier-olympian.poly-ach-badge:not(.poly-ach-locked) { box-shadow: 0 0 34px color-mix(in srgb, var(--poly-ach-olympian) 18%, transparent); }
+.poly-ach-locked { border-style: dashed; background: var(--poly-card); }
+.poly-ach-locked .poly-ach-icon { opacity: 0.55; }
+.poly-ach-off .poly-ach-icon { filter: grayscale(1); }
+.poly-ach-head { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr) auto; gap: 10px; align-items: start; }
+.poly-ach-icon { display: grid; place-items: center; width: 2.6rem; height: 2.6rem; color: var(--poly-ach-tier); }
+.poly-ach-icon .poly-ach-glyph { filter: drop-shadow(0 0 8px color-mix(in srgb, var(--poly-ach-tier) 24%, transparent)); }
+.poly-ach-title { min-width: 0; }
+.poly-ach-name { margin: 0; font-size: 0.95rem; font-weight: 700; line-height: 1.15; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.poly-ach-category { margin: 3px 0 0; color: var(--poly-muted); font-size: 0.76rem; }
+.poly-ach-marks { margin: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.poly-ach-mark {
+  border: 1px solid var(--poly-ach-tier); color: var(--poly-ach-text); background: color-mix(in srgb, var(--poly-ach-tier) 10%, transparent);
+  padding: 2px 6px; font-family: var(--poly-mono); font-size: 0.67rem; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap;
+}
+.poly-ach-desc { margin: 0; color: var(--poly-muted); font-size: 0.86rem; line-height: 1.45; }
+.poly-ach-note { margin: 0; font-size: 0.8rem; color: var(--poly-warn-text); }
+.poly-ach-counts { border: 1px solid color-mix(in srgb, var(--poly-ach-tier) 28%, var(--poly-line)); background: color-mix(in srgb, var(--poly-ach-tier) 5%, transparent); }
+.poly-ach-counts summary {
+  cursor: pointer; padding: 6px 10px; color: var(--poly-ach-text); font-family: var(--poly-mono); font-size: 0.68rem;
+  letter-spacing: 0.1em; text-transform: uppercase;
+}
+.poly-ach-counts summary:hover { background: color-mix(in srgb, var(--poly-ach-tier) 8%, transparent); }
+.poly-ach-counts > p { margin: 0; padding: 8px 10px 0; border-top: 1px solid color-mix(in srgb, var(--poly-ach-tier) 18%, var(--poly-line)); font-size: 0.8rem; line-height: 1.4; }
+.poly-ach-counts > p + p, .poly-ach-counts > ol + p { border-top: 0; padding-bottom: 8px; }
+.poly-ach-ladder { list-style: none; margin: 0; padding: 6px 10px 8px; display: grid; gap: 3px; font-size: 0.78rem; }
+.poly-ach-rung { display: grid; grid-template-columns: auto 5.2rem minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.poly-ach-rung-tier { color: var(--poly-ach-text); font-family: var(--poly-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; }
+.poly-ach-rung-count { font-variant-numeric: tabular-nums; }
+.poly-ach-rung-when { color: var(--poly-muted); text-align: right; }
+.poly-ach-rung-locked .poly-ach-swatch { background: none; border: 1px solid var(--poly-ach-tier); }
+.poly-ach-progress { display: flex; align-items: center; gap: 8px; margin-top: auto; }
+.poly-ach-track { flex: 1; height: 8px; border-radius: 0; border: 1px solid color-mix(in srgb, var(--poly-ach-tier) 34%, var(--poly-line)); }
+.poly-ach-track .poly-bar-fill { border-radius: 0; background: linear-gradient(90deg, var(--poly-ach-tier), color-mix(in srgb, var(--poly-ach-tier) 55%, var(--poly-ink))); }
+.poly-ach-progress-text { min-width: 4.5rem; text-align: right; font-family: var(--poly-mono); font-size: 0.72rem; color: var(--poly-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.poly-ach-next { margin: 0; font-size: 0.78rem; color: var(--poly-muted); }
+
+/* the level */
+.poly-ach-level { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: center; margin-bottom: 14px; }
+.poly-ach-level-mark {
+  display: grid; place-items: center; min-width: 3.6rem; height: 3.6rem; padding: 0 8px; border: 1px solid var(--poly-strong);
+  background: var(--poly-sunk); font-family: var(--poly-display); font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.poly-ach-kicker { margin: 0; color: var(--poly-muted); font-family: var(--poly-mono); font-size: 0.72rem; letter-spacing: 0.16em; text-transform: uppercase; }
+.poly-ach-rank { margin: 2px 0 8px; font-family: var(--poly-display); font-size: 1.45rem; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
+.poly-ach-xp { height: 8px; border-radius: 0; }
+.poly-ach-xp .poly-bar-fill { border-radius: 0; background: var(--color-primary, var(--poly-strong)); }
+.poly-ach-xp-text { margin: 6px 0 0; font-size: 0.82rem; color: var(--poly-muted); }
+.poly-ach-stats .poly-stat-value { font-size: 1.15rem; }
+.poly-ach-legend { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.poly-ach-step {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border: 1px solid color-mix(in srgb, var(--poly-ach-tier) 52%, var(--poly-line));
+  background: color-mix(in srgb, var(--poly-ach-tier) 8%, transparent); color: var(--poly-ach-text);
+  font-family: var(--poly-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase;
+}
+.poly-ach-rules summary { cursor: pointer; font-size: 0.85rem; }
+.poly-ach-rules ul { margin: 8px 0 4px; padding-left: 18px; font-size: 0.85rem; }
+.poly-ach-rules p { margin: 4px 0 0; font-size: 0.82rem; }
+
+/* recent unlocks */
+.poly-ach-recent { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.poly-ach-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 5px 8px; border: 1px solid var(--poly-ach-tier);
+  background: color-mix(in srgb, var(--poly-ach-tier) 10%, transparent); color: var(--poly-ach-text); font-size: 0.8rem;
+}
+.poly-ach-chip .poly-ach-glyph { width: 0.95rem; height: 0.95rem; color: var(--poly-ach-tier); }
+.poly-ach-chip-name { overflow-wrap: anywhere; }
+.poly-ach-chip-day { color: var(--poly-muted); font-size: 0.72rem; white-space: nowrap; }
+
+@media (max-width: 420px) {
+  .poly-ach-head { grid-template-columns: 2.6rem minmax(0, 1fr); }
+  .poly-ach-marks { grid-column: 1 / -1; flex-direction: row; align-items: flex-start; }
+  .poly-ach-rung { grid-template-columns: auto 4.6rem minmax(0, 1fr); }
+  .poly-ach-rung-when { grid-column: 2 / -1; text-align: left; }
+}
+
+/* --- src/67-ach-share.css */
+/* p2-achievements: a badge's share card. The probes give the canvas the page's colours and fonts: each takes one
+   token, and the script reads the colour the browser worked out. */
+
+.poly-ach-inks { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.poly-ach-ink-card { color: var(--poly-card); }
+.poly-ach-ink-text { color: var(--poly-text); font-family: var(--poly-display); }
+.poly-ach-ink-muted { color: var(--poly-muted); font-family: var(--poly-mono); }
+.poly-ach-ink-line { color: var(--poly-line); }
+.poly-ach-ink-tier { color: var(--poly-ach-tier); }
+.poly-ach-ink-label { color: var(--poly-ach-text); }
+
+.poly-ach-share-open { align-self: flex-start; }
+.poly-ach-share-panel { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--poly-line); background: var(--poly-card); }
+.poly-ach-share-title { margin: 0; font-family: var(--poly-display); font-size: 1.1rem; font-weight: 700; }
+.poly-ach-share-panel > p { margin: 0; font-size: 0.86rem; }
+.poly-ach-share-body { position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.poly-ach-share-card { display: block; width: 100%; max-width: 720px; height: auto; border: 1px solid var(--poly-line); }
+
 /* --- src/70-slots.css */
 /* cards on Hermes's own pages */
 .poly-slot { margin-bottom: 16px; }
@@ -1080,6 +1211,52 @@
 /* --- src/74-slot-live-ui-sessions.css */
 /* the strip on Hermes's Sessions page (74-slot-live-ui-sessions.js); its frame is the chat strip's */
 .poly-live-failed { display: inline-flex; align-items: center; gap: 6px; color: var(--poly-bad-text); }
+
+/* --- src/76-slot-achievements.css */
+/* p2-achievements on Hermes's own pages: the Polytropos section on its Achievements page (pre-main), and the moment of
+   an unlock (overlay). The moment's keyframes are here rather than in 99-motion.css, so this package touches no shared
+   file; 99-motion.css still turns them off, since the moment is a .poly element. Without its animation the moment
+   stays invisible, and the script leaves it out under reduced motion anyway. */
+
+.poly-ach-section { display: flex; flex-direction: column; gap: 12px; }
+.poly-ach-section-head {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 16px; padding: 14px 16px;
+  border: 1px solid var(--poly-line);
+  background: radial-gradient(circle at 12% 0, color-mix(in srgb, var(--poly-ach-diamond) 10%, transparent), transparent 32%), var(--poly-card);
+}
+.poly-ach-section-intro { min-width: 0; max-width: 52rem; }
+.poly-ach-section-title { margin: 2px 0 0; font-family: var(--poly-display); font-size: 1.25rem; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; }
+.poly-ach-section-lead { margin: 6px 0 0; font-size: 0.86rem; line-height: 1.45; }
+.poly-ach-section-side { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 0.85rem; }
+.poly-ach-section-level { font-weight: 700; }
+
+/* the moment: under Hermes's toast (top 4rem, right 1rem), the badge pops in, glows, and goes */
+.poly-ach-moment {
+  position: fixed; top: 112px; right: 16px; z-index: 50; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px);
+  padding: 10px 14px 10px 10px; border: 1px solid var(--poly-ach-tier); background: var(--poly-card);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--poly-ach-tier) 30%, transparent); pointer-events: none;
+  opacity: 0; animation: poly-ach-moment 2.4s var(--poly-ease) both;
+}
+.poly-ach-moment-medal {
+  display: grid; place-items: center; width: 44px; height: 44px; flex: none; color: var(--poly-ach-tier);
+  border: 1px solid var(--poly-ach-tier); background: color-mix(in srgb, var(--poly-ach-tier) 14%, transparent);
+  animation: poly-ach-medal 0.9s var(--poly-ease) 0.1s both;
+}
+.poly-ach-moment-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.poly-ach-moment-kicker { color: var(--poly-ach-text); font-family: var(--poly-mono); font-size: 0.68rem; letter-spacing: 0.1em; text-transform: uppercase; }
+.poly-ach-moment-name { font-weight: 700; font-size: 0.92rem; overflow-wrap: anywhere; }
+
+@keyframes poly-ach-moment {
+  0% { opacity: 0; transform: translateY(-8px) scale(0.96); }
+  12% { opacity: 1; transform: none; }
+  82% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-4px); }
+}
+@keyframes poly-ach-medal {
+  0% { transform: scale(0.4) rotate(-14deg); box-shadow: 0 0 0 0 color-mix(in srgb, var(--poly-ach-tier) 55%, transparent); }
+  60% { transform: scale(1.12) rotate(3deg); }
+  100% { transform: none; box-shadow: 0 0 0 12px color-mix(in srgb, var(--poly-ach-tier) 0%, transparent); }
+}
 
 /* --- src/99-motion.css */
 /* All of the tab's motion, and the one place that turns it off. A new animation adds its keyframes here; the

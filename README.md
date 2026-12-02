@@ -178,6 +178,9 @@ Hermes's Analytics page gets a card with the split between local and cloud, whic
 <!-- p2-local-models -->
 **Models** also finds the llama.cpp server Hermes runs for its own local model and offers it to the router next to Ollama, which stays the default. It checks whether a model and its context fit this machine before a download, offers a small model when Ollama has none, tests a model's tool calls with one click, and warns when a local model on a route gets nothing because its window is 0. Its cloud part and the route editor in Settings offer only the models that can answer now, `auto:fast` and `auto:smart` included. Hermes's Models page gets a card that says which models answered the requests Hermes counts as `auto`. See [Local and cloud models](docs/reference.md#local-and-cloud-models).
 <!-- end p2-local-models -->
+<!-- p2-achievements -->
+The tab's **Achievements** view counts what the router did in this profile: badges in Hermes's five tiers, Copper to Olympian, and levels with XP and a rank. Hermes's own Achievements page sees only the model `auto` while the router answers, so its model badges stay locked; Polytropos adds a section there with Open Weights Pilgrim, Five-Model Flight, Multi-Model Mage and Provider Polyglot, counted from the models that really answered. A new unlock shows once, as a toast in the dashboard with a short badge animation (none under reduced motion), or as a notice in Hermes Desktop, and an unlocked badge can be saved or copied as a share card. See [Achievements](docs/reference.md#achievements).
+<!-- end p2-achievements -->
 
 ## Memory
 

@@ -7254,6 +7254,380 @@ function MemEntry(props) {
       onConfirm: function () { if (!change.busy && asking) run(asking); }, onCancel: function () { if (!change.busy) setAsking(null); } }));
 }
 
+// --- src/66-view-achievements.js
+// --- p2-achievements: the Achievements view. The level and its XP, the days with requests, the badges by category in
+// Hermes's five tiers, and the recent unlocks, all from GET /achievements (docs/dev/achievements.md). A badge's share
+// card is in 67-ach-share.js; the moment of an unlock and the section on Hermes's own Achievements page are in
+// 76-slot-achievements.js. Every top-level name here starts with Ach.
+
+const AchPollMs = 60000;  // the server counts again at most every 20 s; news can wait a minute
+
+/** The badges' line icons, by the names GET /achievements sends: Lucide's shapes (ISC, see THIRD_PARTY_NOTICES), as
+ *  Hermes's own badges draw them. */
+const AchIcons = {
+  terminal: "M4 17l6-6-6-6M12 19h8",
+  prism: "M6 3h12l4 6-10 13L2 9ZM11 3 8 9l4 13 4-13-3-6M2 9h20",
+  swap: "m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3",
+  cpu: ICONS.cpu,
+  sprout: "M7 20h10M10 20c5.5-2.5.8-6.4 3-10M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8zM14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z",
+  flame: "M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z",
+  calendar: "M8 2v4M16 2v4M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 10h18",
+  cloud: ICONS.cloud,
+  compass: "m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265zM22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
+  buoy: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM4.93 4.93l4.24 4.24M14.83 9.17l4.24-4.24M14.83 14.83l4.24 4.24M9.17 14.83l-4.24 4.24",
+  ship: "M12 10.189V14M12 2v3M19 13V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v6M19.38 20A11.6 11.6 0 0 0 21 14l-8.188-3.639a2 2 0 0 0-1.624 0L3 14a11.6 11.6 0 0 0 2.81 7.76M2 21c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1s1.2 1 2.5 1c2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1",
+  shield: ICONS.shield,
+  feather: "M12.67 19a2 2 0 0 0 1.416-.588l6.154-6.172a6 6 0 0 0-8.49-8.49L5.586 9.914A2 2 0 0 0 5 11.328V18a1 1 0 0 0 1 1zM16 8 2 22M17.5 15H9",
+  zap: "M13 2 3 14h9l-1 8 10-12h-9l1-8z",
+  anchor: "M12 22V8M5 12H2a10 10 0 0 0 20 0h-3M15 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+  map: "M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0zM15 5.764v15M9 3.236v15",
+  trophy: "M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22M18 2H6v7a6 6 0 0 0 12 0V2Z",
+};
+
+/** The dashboard's language, for numbers and dates: Hermes mirrors the one chosen onto <html lang>. */
+function AchLocale() {
+  const lang = document.documentElement && document.documentElement.lang;
+  try { return lang && Intl.NumberFormat.supportedLocalesOf([lang]).length ? lang : undefined; } catch (e) { return undefined; }
+}
+
+/** A count in the dashboard's language, "unknown" when the server has none. */
+function AchNum(n) { return typeof n === "number" ? n.toLocaleString(AchLocale()) : "unknown"; }
+
+/** A count with its unit: "1 chat", "3 chats". */
+function AchHow(n, one, many) { return AchNum(n) + " " + (n === 1 ? one : many); }
+
+/** The day of an unlock in the dashboard's language. A count carried over from days the tally no longer holds has none. */
+function AchDay(iso) {
+  const t = Date.parse(iso || "");
+  return isFinite(t) ? new Date(t).toLocaleDateString(AchLocale(), { day: "numeric", month: "short", year: "numeric" }) : "date not recorded";
+}
+
+/** The class that colours a badge, chip or moment: a tier's colour, the level colour, or grey for none. */
+function AchTierClass(tier) { return "poly-ach-tier-" + (tier ? String(tier).toLowerCase() : "none"); }
+
+/** A badge's line icon, hidden from screen readers: the name beside it says what it is. */
+function AchGlyph(props) {
+  return h("svg", { className: "poly-ach-glyph", viewBox: "0 0 24 24", "aria-hidden": "true" },
+    h("path", { d: AchIcons[props.name] || AchIcons.trophy }));
+}
+
+/** An unlock in words: "Quota Saver, Silver" or "Level 4, Rigger". */
+function AchUnlockName(u) { return u.kind === "level" ? "Level " + AchNum(u.level) + ", " + u.rank : u.name + ", " + u.tier; }
+
+/** The highest tier any badge reached, or null. */
+function AchBest(d) {
+  const tiers = d.tiers || [];
+  const best = Math.max.apply(null, [-1].concat((d.achievements || []).map(function (a) { return tiers.indexOf(a.tier); })));
+  return best >= 0 ? tiers[best] : null;
+}
+
+/** A badge's five tiers: each one's count, and when it was unlocked or that it is still locked. */
+function AchLadder(props) {
+  const a = props.a;
+  return h("ol", { className: "poly-ach-ladder" }, (a.tiers || []).map(function (t) {
+    return h("li", { key: t.name, className: "poly-ach-rung " + AchTierClass(t.name) + (t.unlocked ? "" : " poly-ach-rung-locked") },
+      h("span", { className: "poly-ach-swatch", "aria-hidden": "true" }),
+      h("span", { className: "poly-ach-rung-tier" }, t.name),
+      h("span", { className: "poly-ach-rung-count" }, AchHow(t.threshold, a.one, a.unit)),
+      h("span", { className: "poly-ach-rung-when" }, t.unlocked ? (t.at ? "unlocked " + AchDay(t.at) : "unlocked") : "locked"));
+  }));
+}
+
+/** One badge as a card in the style of Hermes's own: its icon in its tier's colour, the tier it reached (or, while
+    locked, the one it aims at), what counts, and the way to the next tier. `heading` is its name's element; with
+    `onShare(id, button)` an unlocked badge offers its share card. */
+function AchBadge(props) {
+  const a = props.a, got = a.tier, top = !!got && !a.next_tier;
+  const value = typeof a.value === "number" ? a.value : null;
+  const shown = value == null ? "unknown" : top ? AchNum(value) : AchNum(value) + " / " + AchNum(a.next_threshold);
+  const said = value == null ? a.name + ": no count" : top ? a.name + ": every tier, " + AchHow(value, a.one, a.unit)
+    : a.name + ": " + AchNum(value) + " of " + AchHow(a.next_threshold, a.one, a.unit) + " for " + a.next_tier;
+  // the routing log's badges share one reason when they count nothing (the view says it once); others have their own
+  const own = !a.available && a.note && a.source !== "tally" && a.source !== "trace";
+  return h("li", { className: "poly-ach-badge " + AchTierClass(got || a.next_tier) + (got ? "" : " poly-ach-locked") + (a.available ? "" : " poly-ach-off") },
+    h("div", { className: "poly-ach-head" },
+      h("span", { className: "poly-ach-icon" }, h(AchGlyph, { name: a.icon })),
+      h("div", { className: "poly-ach-title" },
+        h(props.heading || "h4", { className: "poly-ach-name" }, a.name),
+        h("p", { className: "poly-ach-category" }, a.category)),
+      h("p", { className: "poly-ach-marks" },
+        h("span", { className: "poly-ach-mark" }, got ? "Unlocked" : "Locked"),
+        h("span", { className: "poly-ach-mark" }, got || "Target " + a.next_tier))),
+    h("p", { className: "poly-ach-desc" }, a.description),
+    own ? h("p", { className: "poly-ach-note" }, a.note) : null,
+    h("details", { className: "poly-ach-counts" },
+      h("summary", null, "What counts"),
+      h("p", null, "Counts " + a.counts + "."),
+      h(AchLadder, { a: a }),
+      a.note && !own ? h("p", { className: "poly-muted" }, a.note) : null),
+    h("div", { className: "poly-ach-progress" },
+      h(Bar, { value: a.pct, className: "poly-ach-track", label: said }),
+      h("span", { className: "poly-ach-progress-text", "aria-hidden": "true" }, shown)),
+    h("p", { className: "poly-ach-next" }, top ? "All five tiers unlocked."
+      : "Next: " + a.next_tier + " at " + AchHow(a.next_threshold, a.one, a.unit) + "."),
+    got && props.onShare ? h(Button, { variant: "ghost", className: "poly-ach-share-open", "aria-label": "Share " + a.name + ", " + got,
+      onClick: function (e) { props.onShare(a.id, e.currentTarget); } }, "Share") : null);
+}
+
+/** Hermes's five tiers, lowest first, in their colours. */
+function AchTierLegend(props) {
+  return h("ol", { className: "poly-ach-legend", "aria-label": "Tiers, lowest first" }, (props.tiers || []).map(function (t) {
+    return h("li", { key: t, className: "poly-ach-step " + AchTierClass(t) }, h("span", { className: "poly-ach-swatch", "aria-hidden": "true" }), t);
+  }));
+}
+
+/** The level: its rank, the XP bar to the next level, the totals, the days with requests as ponytail's board counts
+    them (the streak up to today, which a quiet today does not end yet), and how XP is earned. */
+function AchLevel(props) {
+  const d = props.data, lv = d.level || {}, act = d.activity || {};
+  return h(Card, { title: "Level", className: "poly-ach-level-card" },
+    h("div", { className: "poly-ach-level" },
+      h("span", { className: "poly-ach-level-mark", "aria-hidden": "true" }, AchNum(lv.level)),
+      h("div", { className: "poly-ach-level-main" },
+        h("p", { className: "poly-ach-kicker" }, "Level " + AchNum(lv.level)),
+        h("p", { className: "poly-ach-rank" }, lv.rank),
+        h(Bar, { value: lv.pct, className: "poly-ach-xp", label: "XP toward level " + AchNum(lv.level + 1) + ": " + lv.pct + "%" }),
+        h("p", { className: "poly-ach-xp-text" }, AchNum(lv.xp) + " XP. " + AchNum(lv.to_next) + " XP more for level " +
+          AchNum(lv.level + 1) + ", " + lv.next_rank + "."))),
+    h("div", { className: "poly-stats poly-ach-stats" },
+      h(Stat, { value: AchNum(d.unlocked) + " of " + AchNum(d.total), label: "badge tiers unlocked" }),
+      h(Stat, { value: AchBest(d) || "none yet", label: "highest tier" }),
+      h(Stat, { value: AchHow(act.streak, "day", "days"), label: "streak, longest " + AchHow(act.longest, "day", "days") }),
+      h(Stat, { value: AchNum(act.active), label: "active days of the last " + AchNum(act.days) })),
+    h("p", { className: "poly-muted poly-ach-since" }, d.since ? "Counting since " + AchDay(d.since) + "." : "Counting since the first request: none yet."),
+    h(AchTierLegend, { tiers: d.tiers }),
+    h("details", { className: "poly-ach-rules" },
+      h("summary", null, "How XP is earned"),
+      h("ul", null, (lv.rules || []).map(function (r) { return h("li", { key: r.what }, "+" + AchNum(r.xp) + " XP for " + r.what + "."); })),
+      h("p", { className: "poly-muted" }, "Each level needs more XP than the one before. The ranks run from Deckhand to Polytropos.")));
+}
+
+/** The latest unlocks, newest first, each with its day. */
+function AchRecent(props) {
+  const d = props.data, recent = d.recent || [];
+  return h(Card, { title: "Recent unlocks" },
+    recent.length ? h("ul", { className: "poly-ach-recent" }, recent.map(function (u) {
+      return h("li", { key: u.n, className: "poly-ach-chip " + AchTierClass(u.kind === "level" ? "level" : u.tier) },
+        h(AchGlyph, { name: u.kind === "level" ? "trophy" : u.icon }),
+        h("span", { className: "poly-ach-chip-name" }, AchUnlockName(u)),
+        h("span", { className: "poly-ach-chip-day" }, AchDay(u.at)));
+    })) : h(EmptyState, null, d.recording ? "Nothing unlocked yet. The first request the router answers unlocks Long Voyage, Copper."
+      : "Nothing unlocked yet."));
+}
+
+/** Why nothing new counts, when that is so: the router is missing in this profile, or its routing log is off. */
+function AchNotice(props) {
+  const d = props.data;
+  if (d.recording) return null;
+  return h("div", { className: "poly-notes", role: "status" }, d.router
+    ? h("p", null, "The routing log is off in this profile (save_traces: false), so the router counts nothing new. The unlocks so far stay. ",
+      h(ViewLink, { view: "settings" }, "Turn it on under Settings, Router"))
+    : h("p", null, "The Polytropos router is not installed in this profile, so nothing new counts. The unlocks so far stay. ",
+      h(ViewLink, { view: "overview" }, "See what needs attention")));
+}
+
+/** The badges of one category: how many of their tiers are unlocked, and each badge. */
+function AchCategory(props) {
+  const items = props.items;
+  const got = items.reduce(function (n, a) { return n + (a.tiers || []).filter(function (t) { return t.unlocked; }).length; }, 0);
+  return h(Card, { title: props.name, label: props.name + " badges",
+    extra: h("span", { className: "poly-muted" }, AchNum(got) + " of " + AchNum(items.length * 5) + " tiers") },
+    h("ul", { className: "poly-ach-grid" }, items.map(function (a) { return h(AchBadge, { key: a.id, a: a, onShare: props.onShare }); })));
+}
+
+function AchView() {
+  const q = usePoll("/achievements", AchPollMs);
+  const [share, setShare] = useState(null);  // the badge whose share card is open
+  const opener = useRef(null);  // its Share button, which has the focus back when the card closes
+  const d = q.data;
+  if (q.missing) {
+    return h(Card, { title: "Achievements" }, h(EmptyState, null,
+      "This dashboard still runs a Polytropos without achievements. Restart hermes dashboard to finish the update."));
+  }
+  if (!d) {
+    return q.error ? h(ErrorState, { error: q.error, title: "Could not count the achievements", onRetry: q.reload })
+      : h(Card, { title: "Achievements" }, h(Skeleton, { lines: 4, label: "Counting the achievements" }));
+  }
+  const shared = (d.achievements || []).filter(function (a) { return a.id === share && a.tier; })[0];
+  function open(id, button) { opener.current = button; setShare(id); }
+  function close() {
+    setShare(null);
+    if (opener.current && opener.current.focus) opener.current.focus();
+  }
+  return h("div", { className: "poly-stack poly-ach" },
+    h(ErrorState, { error: q.error, title: "Could not count the achievements again", onRetry: q.reload }),
+    h(AchNotice, { data: d }),
+    shared ? h(AchShare, { a: shared, level: d.level, onClose: close }) : null,
+    h("div", { className: "poly-grid poly-grid-2" }, h(AchLevel, { data: d }), h(AchRecent, { data: d })),
+    (d.categories || []).map(function (c) {
+      return h(AchCategory, { key: c, name: c, onShare: open, items: (d.achievements || []).filter(function (a) { return a.category === c; }) });
+    }));
+}
+
+POLY.views.push({ id: "achievements", label: "Achievements", order: 85, Component: AchView });
+POLY.help.push(
+  { view: "achievements", term: "Badge", text: "A goal counted from what was recorded for this profile: the router's daily counts and routing log, rtk's ledger and the graphify graphs of its projects. What the records cannot show is not counted." },
+  { view: "achievements", term: "Tier", text: "A badge's five steps, as on Hermes's own Achievements page: Copper, Silver, Gold, Diamond and Olympian. Each needs a larger count than the one before." },
+  { view: "achievements", term: "Locked", text: "No tier of the badge is unlocked yet. Its card shows the tier it aims at and the count that unlocks it." },
+  { view: "achievements", term: "XP", text: "Points for the requests the router answered. How XP is earned, under the level, lists them." },
+  { view: "achievements", term: "Level and rank", text: "XP adds up to levels, each with a rank of its own. A level needs more XP than the one before it." },
+  { view: "achievements", term: "Unlock day", text: "The day a count reached the tier: the last request of that day for a daily count, the request itself for a count from the routing log, and the first look for rtk's ledger and the graphs. An unlock stays, also after the router prunes its old days and logs." },
+  { view: "achievements", term: "Streak", text: "Days in a row, up to today, on which the router answered at least one request. A day without one ends it; today counts once it has a request. Active days counts such days among the last 84, as ponytail's board does." },
+  { view: "achievements", term: "Share card", text: "An unlocked badge as an image of 1200 by 630 pixels, the size social sites show whole. It is drawn in this browser and goes nowhere until you save or copy it." });
+
+// --- src/67-ach-share.js
+// --- p2-achievements: a badge's share card, 1200 by 630 pixels like the cards of Hermes's own Achievements page, the
+// size social sites show whole. It is drawn on a canvas in this page's own colours and stays in the browser: Download
+// PNG saves it and Copy image puts it on the clipboard. Nothing is sent anywhere.
+
+const AchCard = { w: 1200, h: 630 };
+const AchInks = ["card", "text", "muted", "line", "tier", "label"];  // the page's colours the card takes (67-ach-share.css)
+
+/** `text` in lines of at most `width` pixels in the canvas's font, `most` of them at most; a cut ends in an ellipsis. */
+function AchLines(g, text, width, most) {
+  const lines = [];
+  String(text || "").split(/\s+/).filter(Boolean).forEach(function (word) {
+    const last = lines.length - 1;
+    if (last >= 0 && g.measureText(lines[last] + " " + word).width <= width) lines[last] += " " + word;
+    else lines.push(word);
+  });
+  if (lines.length > most) {
+    lines.length = most;
+    lines[most - 1] += "…";
+  }
+  return lines;
+}
+
+/** The card of badge `a` at level `lv`, drawn in `ink` (the page's colours and fonts), laid out as Hermes lays out
+    its own: the icon on the left, the words on the right. Null when this browser cannot draw it. */
+function AchDraw(a, lv, ink) {
+  const canvas = document.createElement ? document.createElement("canvas") : null;
+  const g = canvas && canvas.getContext ? canvas.getContext("2d") : null;
+  if (!g || typeof window.Path2D !== "function") return null;
+  const W = AchCard.w, H = AchCard.h, x = 520, width = W - x - 70;
+  canvas.width = W;
+  canvas.height = H;
+  g.fillStyle = ink.card;
+  g.fillRect(0, 0, W, H);
+  g.strokeStyle = ink.line;
+  g.lineWidth = 2;
+  g.strokeRect(1, 1, W - 2, H - 2);
+  g.fillStyle = ink.tier;
+  g.fillRect(0, 0, W, 8);
+  // the medal: the badge's icon in a ring of its tier's colour
+  g.strokeStyle = ink.tier;
+  g.lineWidth = 8;
+  g.beginPath();
+  g.arc(280, 315, 180, 0, 2 * Math.PI);
+  g.stroke();
+  g.save();
+  g.translate(172, 207);
+  g.scale(9, 9);  // Lucide's 24-pixel icon, 216 pixels wide
+  g.lineWidth = 1.75;
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  g.stroke(new window.Path2D(AchIcons[a.icon] || AchIcons.trophy));
+  g.restore();
+  // the words
+  g.textBaseline = "top";
+  g.fillStyle = ink.muted;
+  g.font = "600 22px " + ink.mono;
+  g.fillText(String(a.category || "").toUpperCase(), x, 112);
+  g.fillStyle = ink.text;
+  g.font = "700 64px " + ink.display;
+  let y = 150;
+  AchLines(g, a.name, width, 2).forEach(function (line) { g.fillText(line, x, y); y += 74; });
+  g.fillStyle = ink.label;
+  g.font = "700 30px " + ink.display;
+  g.fillText(a.tier + (typeof a.value === "number" ? ": " + AchHow(a.value, a.one, a.unit) : ""), x, y + 10);
+  y += 66;
+  g.fillStyle = ink.text;
+  g.font = "400 26px " + ink.display;
+  AchLines(g, a.description, width, 3).forEach(function (line) { g.fillText(line, x, y); y += 34; });
+  g.fillStyle = ink.muted;
+  g.font = "600 20px " + ink.mono;
+  g.textBaseline = "bottom";
+  g.fillText("POLYTROPOS FOR HERMES AGENT", 70, H - 40);
+  g.textAlign = "right";
+  g.fillText(("Level " + AchNum(lv.level) + ", " + lv.rank).toUpperCase(), W - 70, H - 40);
+  return canvas;
+}
+
+/** The card itself: the page's colours read from probes in the tier's class, the card drawn once per change, and the
+    ways to keep it. */
+function AchShareCard(props) {
+  const a = props.a, lv = props.level || {};
+  const probes = useRef({}), link = useRef(null);
+  const [card, setCard] = useState(null);  // { canvas, url }, or { failed: true }
+  const [copied, setCopied] = useState(null);  // null, "yes" or "no"
+  useEffect(function () {
+    const look = window.getComputedStyle, ink = {};
+    AchInks.forEach(function (k) {
+      const style = look && probes.current[k] ? look(probes.current[k]) : null;
+      ink[k] = style && style.color;
+      if (k === "text") ink.display = (style && style.fontFamily) || "sans-serif";
+      if (k === "muted") ink.mono = (style && style.fontFamily) || "monospace";
+    });
+    let canvas = null, url = null;
+    try {
+      canvas = AchInks.every(function (k) { return ink[k]; }) ? AchDraw(a, lv, ink) : null;
+      url = canvas ? canvas.toDataURL("image/png") : null;
+    } catch (e) {
+      url = null;  // a canvas the browser will not export
+    }
+    setCard(url ? { canvas: canvas, url: url } : { failed: true });
+    setCopied(null);
+  }, [a.id, a.tier, a.value, lv.level]);
+  const canCopy = !!(navigator.clipboard && navigator.clipboard.write && window.ClipboardItem && window.isSecureContext);
+  function copy() {
+    const blob = new Promise(function (resolve, reject) {
+      card.canvas.toBlob(function (b) { if (b) resolve(b); else reject(new Error("no image")); }, "image/png");
+    });
+    navigator.clipboard.write([new window.ClipboardItem({ "image/png": blob })])
+      .then(function () { setCopied("yes"); }, function () { setCopied("no"); });
+  }
+  const file = "polytropos-" + a.id + "-" + String(a.tier).toLowerCase() + ".png";
+  const said = "Share card: " + a.name + ", " + a.tier + (typeof a.value === "number" ? ", " + AchHow(a.value, a.one, a.unit) : "") +
+    ". Level " + AchNum(lv.level) + ", " + lv.rank + ".";
+  return h("div", { className: "poly-ach-share-body" },
+    h("span", { className: "poly-ach-inks " + AchTierClass(a.tier), "aria-hidden": "true" }, AchInks.map(function (k) {
+      return h("span", { key: k, className: "poly-ach-ink-" + k, ref: function (el) { probes.current[k] = el; } });
+    })),
+    !card ? h(Skeleton, { lines: 3, label: "Drawing the card" })
+      : card.failed ? h(Problem, { text: "This browser could not draw the card." })
+      : h(React.Fragment, null,
+        h("img", { className: "poly-ach-share-card", src: card.url, alt: said, width: AchCard.w, height: AchCard.h }),
+        h("div", { className: "poly-save-row" },
+          h(Button, { variant: "primary", onClick: function () { if (link.current && link.current.click) link.current.click(); } }, "Download PNG"),
+          canCopy ? h(Button, { onClick: copy }, copied === "yes" ? "Copied" : "Copy image") : null,
+          h("a", { ref: link, href: card.url, download: file, hidden: true, tabIndex: -1 }, file)),
+        h("span", { className: "poly-sr", "aria-live": "polite" },
+          copied === "yes" ? "Copied." : copied === "no" ? "Could not copy the image. Download it instead." : "")));
+}
+
+/** A badge's share card in Hermes's dialog, else in a panel at the top of the view. `onClose` closes it. */
+function AchShare(props) {
+  const a = props.a, title = "Share " + a.name + ", " + a.tier;
+  const lead = "An image of " + AchNum(AchCard.w) + " by " + AchNum(AchCard.h) + " pixels, the size social sites show whole. " +
+    "It stays in this browser until you save or copy it.";
+  const heading = useRef(null);
+  useEffect(function () { if (heading.current && heading.current.focus) heading.current.focus(); }, []);
+  const body = h(AchShareCard, { a: a, level: props.level });
+  if (C.Dialog && C.DialogContent) {
+    return h(C.Dialog, { open: true, onOpenChange: function (open) { if (!open) props.onClose(); } },
+      h(C.DialogContent, { className: "poly poly-ach-share" },
+        h(C.DialogHeader || "div", null, h(C.DialogTitle || "h2", null, title), h(C.DialogDescription || "p", null, lead)),
+        body,
+        h(C.DialogFooter || "div", null, h(Button, { variant: "ghost", onClick: props.onClose }, "Close"))));
+  }
+  return h("section", { className: "poly-ach-share poly-ach-share-panel", "aria-labelledby": "poly-ach-share-title",
+    onKeyDown: function (e) { if (e.key === "Escape") { e.preventDefault(); props.onClose(); } } },
+    h("h2", { id: "poly-ach-share-title", className: "poly-ach-share-title", ref: heading, tabIndex: -1 }, title),
+    h("p", { className: "poly-muted" }, lead),
+    body,
+    h("div", { className: "poly-save-row" }, h(Button, { variant: "ghost", onClick: props.onClose }, "Close")));
+}
+
 // --- src/70-slot-analytics.js
 // --- the card on Hermes's Analytics page: where the router's requests went
 
@@ -7847,6 +8221,107 @@ function FlOverviewService(props) {
 
 POLY.slots.push({ slot: "logs:top", Component: FlLogsCard });
 POLY.overviewCards.push({ id: "freellmapi-service", order: 25, Component: FlOverviewService });
+
+// --- src/76-slot-achievements.js
+// --- p2-achievements on Hermes's own pages: a Polytropos section on Hermes's Achievements page, in the pre-main slot,
+// and on every page the moment of an unlock, in the overlay slot: a toast through Hermes's Toast and a short badge
+// animation. Hermes keeps one component per plugin and slot, so when another package takes pre-main or overlay too,
+// 99-main.js must put every entry of a slot in one component (docs/dev/achievements.md, On Hermes's pages).
+
+const AchShown = { n: 0 };  // the newest unlock this page announced: each one once, also before the server knows
+
+/** True on Hermes's Achievements page, under any base path. */
+function AchOnHermesPage() { return /\/achievements\/?$/.test(location.pathname); }
+
+/** True when the user asks for less motion: the moment is then the toast alone. */
+function AchStill() { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
+
+/** The toast's words for new unlocks: the newest, and how many more came with it. */
+function AchNewsText(news) {
+  const last = news[news.length - 1];
+  const first = last.kind === "level" ? "Level " + AchNum(last.level) + " reached: " + last.rank : "Unlocked: " + last.name + ", " + last.tier;
+  return news.length > 1 ? first + ", and " + AchHow(news.length - 1, "more unlock", "more unlocks") : first;
+}
+
+/** The overlay slot: the moment of an unlock, on every page. A toast through Hermes's Toast (the page's own toast
+    without it), and the badge rising beside it for 2.4 s, which reduced motion leaves out. Then the page tells the
+    server, so that neither this page nor the Desktop shows these unlocks again; while the server still lists them,
+    each new answer tells it again. It asks for /achievements at the view's pace, sharing the request with the view. */
+function AchMoment() {
+  const d = usePoll("/achievements", AchPollMs).data;
+  const t = useToast();
+  const [moment, setMoment] = useState(null);  // the unlock the badge animation shows
+  useEffect(function () {
+    const news = (d && d.news) || [];
+    if (!news.length) return;
+    const fresh = news.filter(function (u) { return u.n > AchShown.n; });
+    if (fresh.length) {
+      AchShown.n = fresh[fresh.length - 1].n;
+      t.showToast(AchNewsText(fresh), "success");
+      if (!AchStill()) setMoment(fresh[fresh.length - 1]);
+    }
+    post("/achievements/seen", { n: news[news.length - 1].n }).catch(function () {});  // a failure: the next answer tries again
+  }, [d]);
+  useEffect(function () {
+    if (!moment) return undefined;
+    const timer = setTimeout(function () { setMoment(null); }, 2600);
+    return function () { clearTimeout(timer); };
+  }, [moment]);
+  const toast = C.Toast ? h(C.Toast, { toast: t.toast }) : t.toast
+    ? h("div", { className: "poly poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message) : null;
+  const badge = moment && moment.kind === "badge";
+  return h(React.Fragment, null, toast, moment
+    ? h("div", { key: moment.n, className: "poly poly-ach-moment " + AchTierClass(badge ? moment.tier : "level"), "aria-hidden": "true" },
+      h("span", { className: "poly-ach-moment-medal" }, h(AchGlyph, { name: badge ? moment.icon : "trophy" })),
+      h("span", { className: "poly-ach-moment-words" },
+        h("span", { className: "poly-ach-moment-kicker" }, badge ? moment.tier + " unlocked" : "Level up"),
+        h("span", { className: "poly-ach-moment-name" }, badge ? moment.name : "Level " + AchNum(moment.level) + ", " + moment.rank)))
+    : null);
+}
+
+/** Polytropos's section on Hermes's Achievements page. Hermes's list takes no badges from plugins, and Hermes sees
+    only the model auto while the router answers, so its model badges stay locked: here they count what answered. */
+function AchSection(props) {
+  const q = props.q, d = q.data;
+  if (d && !d.router && !d.unlocked) return null;  // no router in this profile and nothing unlocked: nothing to say
+  const lore = d ? (d.achievements || []).filter(function (a) { return a.category === "Model Lore"; }) : [];
+  return h("section", { className: "poly poly-slot poly-ach-section", "aria-label": "Polytropos achievements" },
+    h("div", { className: "poly-ach-section-head" },
+      h("div", { className: "poly-ach-section-intro" },
+        h("p", { className: "poly-ach-kicker" }, "Polytropos"),
+        h("h2", { className: "poly-ach-section-title" }, "The models that really answered"),
+        h("p", { className: "poly-muted poly-ach-section-lead" },
+          "Hermes sees one model, auto, while the Polytropos router answers, so its model badges stay locked. These count the models and providers that answered.")),
+      d ? h("div", { className: "poly-ach-section-side" },
+        h("span", { className: "poly-ach-section-level" }, "Level " + AchNum(d.level && d.level.level) + ", " + (d.level && d.level.rank)),
+        h("span", { className: "poly-muted" }, AchNum(d.unlocked) + " of " + AchNum(d.total) + " tiers"),
+        h(ViewLink, { view: "achievements" }, "All Polytropos badges ", h(Icon, { name: "arrow" }))) : null),
+    q.missing ? h(EmptyState, null, "Restart hermes dashboard to finish the update of Polytropos; its badges show here after that.")
+      : !d && q.error ? h(ErrorState, { error: q.error, title: "Could not count Polytropos's achievements", onRetry: q.reload })
+      : !d ? h(Skeleton, { lines: 2, label: "Counting Polytropos's achievements" })
+      : h("ul", { className: "poly-ach-grid" }, lore.map(function (a) { return h(AchBadge, { key: a.id, a: a, heading: "h3" }); })));
+}
+
+/** The pre-main slot: the section, on Hermes's Achievements page only. It follows the address, and asks for
+    /achievements only there. */
+function AchPageSection() {
+  const [, setPath] = useState(location.pathname);
+  useEffect(function () {
+    const nav = window.navigation;  // Hermes's router sends no popstate for its own pushes; the Navigation API sees them
+    function follow() { setPath(location.pathname); }
+    window.addEventListener("popstate", follow);
+    if (nav && nav.addEventListener) nav.addEventListener("currententrychange", follow);
+    return function () {
+      window.removeEventListener("popstate", follow);
+      if (nav && nav.removeEventListener) nav.removeEventListener("currententrychange", follow);
+    };
+  }, []);
+  const here = AchOnHermesPage();
+  const q = usePoll(here ? "/achievements" : null, AchPollMs);
+  return here ? h(AchSection, { q: q }) : null;
+}
+
+POLY.slots.push({ slot: "pre-main", Component: AchPageSection }, { slot: "overlay", Component: AchMoment });
 
 // --- src/99-main.js
 // --- registration: the page and every registered slot, each inside an error boundary
