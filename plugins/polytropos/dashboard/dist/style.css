@@ -504,13 +504,104 @@
 .poly-pulse { animation: poly-pulse 1.8s ease-in-out infinite; }
 
 /* --- src/54-view-skills.css */
+/* Polymetis: its view (54, 58-62), its Overview card (63), its settings (57) and its cards on Hermes's Skills page
+   (71, 73). Colours from the --poly-* tokens only; the keyframes are 99-motion.css's, whose reduced-motion block
+   stops them. p2-polymetis-ui */
+
+.poly-pm-place { scroll-margin-top: 16px; outline: none; }
+.poly-pm-place:focus-visible { box-shadow: 0 0 0 2px var(--poly-ring); border-radius: var(--poly-radius); }
+.poly-pm-intro { margin: 0 0 12px; }
+.poly-pm-warn { margin: 6px 0 0; color: var(--poly-warn-text); font-size: 0.84rem; }
+.poly-pm-install { align-items: flex-start; }
+
+/* on or off, and the modes */
+.poly-pm-onoff { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px; padding: 10px 0 12px; border-bottom: 1px solid var(--poly-line); }
+.poly-pm-onoff-text { flex: 1 1 16rem; min-width: 0; }
+.poly-pm-onoff-text p { margin: 2px 0 0; }
+.poly-pm-modes { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
+.poly-pm-mode { border: 1px solid var(--poly-line); border-radius: var(--poly-radius); padding: 10px 12px; background: var(--poly-card); transition: border-color 0.2s, background 0.2s; animation: poly-rise 0.4s var(--poly-ease) both; }
+.poly-pm-mode-on { border-color: color-mix(in srgb, var(--poly-local) 55%, var(--poly-line)); background: color-mix(in srgb, var(--poly-local) 7%, var(--poly-card)); }
+.poly-pm-mode-head { display: flex; align-items: center; gap: 8px; }
+.poly-pm-mode-name { font-weight: 600; flex: 1; }
+.poly-pm-mode-state { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--poly-muted); }
+.poly-pm-mode-on .poly-pm-mode-state { color: var(--poly-ok-text); }
+.poly-pm-mode-line { margin: 6px 0 0; font-size: 0.83rem; color: var(--poly-muted); }
+.poly-pm-notes { margin-top: 12px; }
+.poly-pm-errors { margin-top: 10px; font-size: 0.82rem; }
+.poly-pm-errors pre, .poly-pm-explained pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--poly-mono); font-size: 0.76rem; background: var(--poly-sunk); padding: 8px; margin: 6px 0 0; max-height: 14rem; overflow: auto; }
+.poly-pm-problems { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.poly-pm-problem { display: flex; gap: 10px; align-items: flex-start; }
+.poly-pm-problem p { margin: 0 0 6px; }
+
+/* a score against min_score: the bar, and a line where min_score is */
+.poly-pm-score { position: relative; display: block; min-width: 6rem; }
+.poly-pm-score::after { content: ""; position: absolute; top: -3px; bottom: -3px; left: var(--poly-pm-mark, 0); width: 2px; background: var(--poly-text); opacity: 0.7; }
+.poly-pm-nomark::after { display: none; }
+
+/* the experiment */
+.poly-pm-state { margin: 8px 0; font-weight: 500; }
+.poly-pm-start { display: grid; gap: 6px; margin: 8px 0 12px; }
+.poly-pm-experiment-form { margin-top: 8px; }
+.poly-pm-proposal { margin-top: 12px; }
+
+/* decisions */
+.poly-pm-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 12px; }
+.poly-pm-filters .poly-select { max-width: 14rem; }
+.poly-pm-skill-chip { display: inline-flex; align-items: center; gap: 4px; cursor: default; }
+.poly-pm-rowbtn { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; font-variant-numeric: tabular-nums; text-decoration: underline dotted; text-underline-offset: 3px; }
+.poly-pm-rowbtn:focus-visible { outline: 2px solid var(--poly-ring); outline-offset: 2px; }
+.poly-pm-live td { animation: poly-row-in 1.6s var(--poly-ease); }
+.poly-pm-running { display: inline-flex; align-items: center; gap: 6px; }
+.poly-pm-running .poly-dot { animation: poly-pulse 1.6s var(--poly-ease) infinite; }
+.poly-pm-more { flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.poly-pm-detail { padding: 4px 2px; animation: poly-fade 0.25s var(--poly-ease); }
+.poly-pm-detail p { margin: 0; }
+.poly-pm-now { display: flex; align-items: center; gap: 8px; }
+.poly-pm-cands { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.poly-pm-cand { display: grid; grid-template-columns: minmax(8rem, 14rem) minmax(6rem, 1fr) minmax(9rem, auto); align-items: center; gap: 4px 12px; font-size: 0.85rem; }
+.poly-pm-cand-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.poly-pm-cand-score { color: var(--poly-muted); font-variant-numeric: tabular-nums; }
+.poly-pm-tag { font-size: 0.7rem; }
+.poly-pm-requests { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.poly-pm-request .poly-inline { flex-wrap: wrap; }
+
 /* skills */
-.poly-levels { display: flex; height: 12px; border-radius: 999px; overflow: hidden; gap: 2px; margin: 4px 0 10px; }
-.poly-level { display: block; min-width: 4px; }
-.poly-level-none { background: var(--poly-strong); }
-.poly-level-lean { background: var(--poly-local); }
-.poly-level-full { background: var(--poly-warn); }
-.poly-unused { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.poly-pm-skill { text-align: left; font-weight: 400; min-width: 12rem; }
+.poly-pm-skill .poly-inline { flex-wrap: wrap; gap: 4px 6px; }
+.poly-pm-desc { margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 34rem; }
+.poly-pm-skills td { font-variant-numeric: tabular-nums; }
+.poly-pm-skill-actions { display: flex; flex-wrap: wrap; gap: 2px; }
+.poly-pm-unused-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.poly-pm-unused-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 0; border-bottom: 1px solid var(--poly-line); }
+.poly-pm-unused-item > .poly-mono { flex: 1 1 12rem; overflow-wrap: anywhere; }
+
+/* try a message */
+.poly-pm-textarea { width: 100%; min-height: 4.5rem; resize: vertical; }
+.poly-pm-explained { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--poly-line); animation: poly-fade 0.3s var(--poly-ease); }
+.poly-pm-explained p { margin: 0; }
+.poly-pm-scale { padding: 8px 10px; background: var(--poly-sunk); border-radius: var(--poly-radius); }
+
+/* the report */
+.poly-pm-facts { margin: 0; padding-left: 1.1rem; display: grid; gap: 4px; font-size: 0.88rem; }
+.poly-pm-levels { display: flex; height: 12px; border-radius: 999px; overflow: hidden; gap: 2px; margin: 4px 0 10px; animation: poly-grow-x 0.8s var(--poly-ease); transform-origin: left center; }
+.poly-pm-level { display: block; min-width: 4px; flex-basis: 0; }
+.poly-pm-level-none { background: var(--poly-strong); }
+.poly-pm-level-lean { background: var(--poly-local); }
+.poly-pm-level-full { background: var(--poly-warn); }
+.poly-pm-level-undecided { background: var(--poly-line); }
+.poly-pm-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.poly-pm-columns { display: flex; align-items: flex-end; gap: 2px; height: 64px; padding-bottom: 2px; border-bottom: 1px solid var(--poly-line); }
+.poly-pm-column { flex: 1 1 0; min-width: 2px; height: 100%; display: flex; align-items: flex-end; }
+.poly-pm-column-fill { display: block; width: 100%; min-height: 1px; background: var(--poly-strong); border-radius: 2px 2px 0 0; transform-origin: bottom center; animation: poly-grow-y 0.7s var(--poly-ease); }
+.poly-pm-perday .poly-pm-column-fill { background: var(--poly-local); }
+.poly-pm-column-dim .poly-pm-column-fill { opacity: 0.4; }
+.poly-pm-column-mark { box-shadow: inset 0 0 0 1px var(--poly-text); border-radius: 2px; }
+
+/* the cards on Hermes's Skills page */
+.poly-pm-slot-modes { display: grid; gap: 8px; margin: 12px 0; }
+.poly-pm-switch-row { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.poly-pm-slot .poly-pm-onoff { border-bottom: 0; padding-top: 0; }
+.poly-pm-name-notes p { margin: 4px 0 0; }
 
 /* --- src/55-view-memory.css */
 /* memory */
