@@ -529,6 +529,33 @@
 .poly-forget { margin-left: auto; color: var(--poly-bad-text); text-decoration-color: color-mix(in srgb, var(--poly-bad) 50%, transparent); }
 .poly-facts-card .poly-input[type="search"] { width: 14rem; }
 
+/* --- src/58-view-rtk-graphify.css */
+/* --- Token savers (p2-rtk-graphify): the rtk and graphify panels. No motion of its own. */
+.poly-rg-live { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 14px; padding: 8px 10px; border: 1px solid var(--poly-line); }
+.poly-rg-live p { margin: 0; }
+.poly-rg-live-stopped { border-color: var(--poly-bad); color: var(--poly-bad-text); }
+.poly-rg-live-off { border-color: var(--poly-warn); color: var(--poly-warn-text); }
+.poly-rg-live .poly-dot { margin-top: 0.35em; flex: none; }
+.poly-rg-settings { margin-top: 8px; }
+.poly-rg-config { margin-bottom: 10px; }
+.poly-rg-row { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); gap: 4px 16px; padding: 10px 0; border-top: 1px solid var(--poly-line); }
+.poly-rg-row-name { font-weight: 600; color: var(--poly-text); }
+.poly-rg-row-body { min-width: 0; }
+.poly-rg-note { margin: 6px 0 0; font-size: 0.8rem; }
+.poly-rg-excluded { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.poly-rg-excluded li { display: inline-flex; align-items: center; gap: 6px; }
+.poly-rg-excluded code, .poly-rg-path { font-family: var(--poly-mono); font-size: 0.8rem; overflow-wrap: anywhere; }
+.poly-rg-draft { max-width: 14rem; }
+.poly-rg-find { max-width: 20rem; }
+.poly-rg-projects { list-style: none; margin: 0 0 8px; padding: 0; }
+.poly-rg-project { padding: 12px 0; border-top: 1px solid var(--poly-line); }
+.poly-rg-project:first-child { border-top: 0; padding-top: 0; }
+.poly-rg-project-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin-bottom: 8px; }
+.poly-rg-project-actions { margin-top: 10px; }
+@media (max-width: 560px) {
+  .poly-rg-row { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* --- src/70-slots.css */
 /* cards on Hermes's own pages */
 .poly-slot { margin-bottom: 16px; }

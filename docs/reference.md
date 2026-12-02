@@ -850,3 +850,17 @@ The job needs the repository setting "Allow GitHub Actions to create and approve
 ### Tests
 
 CI (`.github/workflows/test.yml`) runs on `ubuntu-latest`, `macos-latest` and `windows-latest` with Python 3.11 and 3.13. It installs `openai>=2`, `pytest`, `pyyaml`, `fastapi` and `httpx`, runs `python scripts/sync_shared.py --check` and then `python -m pytest -q -m "not e2e"`. The router tests run against a fake OpenAI-compatible server on loopback, `tests/fake_openai.py`, and the `tmp_home` fixture points `HOME`, `HERMES_HOME` and the XDG folders at a temporary folder. The end-to-end tests in `tests/e2e` are marked `e2e` and run only on your own machine with `POLYTROPOS_E2E=1`. `python scripts/hermes_sandbox.py build-root .sandbox/e2e` builds their root, and `scripts/hermes_sandbox.py` makes the isolated Hermes homes inside it. The README's development section says how to run them.
+
+<!-- p2-rtk-graphify -->
+## Token savers: rtk and graphify
+
+The dashboard's Token savers view (`?view=savers`) shows what rtk and graphify save, and has their switches. `docs/dev/rtk-graphify.md` has the routes and actions.
+
+rtk: the tokens it cut from the agent's command output in the last 7, 30 or 90 UTC days and in all the history it keeps, with their scope. rtk counts every agent on the machine in one file; **Count this profile apart** sets `RTK_DB_PATH` in the profile's `.env`, so rtk counts the agent's commands in `<HERMES_HOME>/plugin-data/polytropos/rtk-history.db` from the gateway's next restart. A warning shows when the agent ran at least three commands in the last 24 hours that rtk rewrites and rtk recorded none on those days: its Hermes plugin then is not rewriting them. Next to the numbers: rtk's Hermes plugin on or off in this profile (Hermes's own switch), the days of history rtk keeps, the commands it leaves alone, and its telemetry. Those settings live in rtk's `config.toml` and count for every agent and profile on the machine. rtk ignores that whole file while a `[tracking]` or `[telemetry]` table lacks a value; **Complete rtk's settings** adds rtk's own defaults.
+
+graphify: each project Hermes knows (its projects, the terminal's working folder, the repositories it found and the folders its sessions ran in) with its graph's size, when it was built, how many commits it is behind and what building it cost. **Build the graph** runs `graphify update`, which reads the code only: no model, no cost. **Keep fresh on commit** installs graphify's git hooks in the repository after it asks; the off button removes them and keeps your own hook lines. **Add the hint for Hermes** adds a marked section to the project's `AGENTS.md` that tells the agent to ask the graph first. **Turn on the query log** sets `GRAPHIFY_QUERY_LOG` in the profile's `.env`, so graphify writes the agent's queries to a file in the profile; the view shows counts only. **Show the graph** draws the project's 1,500 best connected nodes.
+
+Hermes's Analytics page gets a second card, Tokens saved: what rtk cut and the tokens that models on this machine and the router's cloud models answered, in tokens, never in money. The status bar menu of Hermes Desktop gets an rtk line.
+
+Uninstall puts back every change these switches made to `.env`, `config.toml` and `AGENTS.md`. The doctor's warning that rtk is not on PATH now comes with a command that adds `~/.local/bin` to the user's PATH.
+<!-- end p2-rtk-graphify -->

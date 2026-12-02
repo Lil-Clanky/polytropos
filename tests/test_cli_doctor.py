@@ -54,7 +54,8 @@ def test_rtk_is_checked_from_its_program_to_its_enabled_plugin(tmp_path):
     (tmp_path / ".local" / "bin").mkdir(parents=True)
     (tmp_path / ".local" / "bin" / "rtk").write_text("")
     r = only(doctor.check_rtk(ctx))
-    assert r.status == "warn" and "PATH" in r.label and r.fix == "" and str(tmp_path / ".local" / "bin") in r.detail
+    assert r.status == "warn" and "PATH" in r.label and str(tmp_path / ".local" / "bin") in r.detail
+    assert str(tmp_path / ".local" / "bin") in r.fix  # p2-rtk-graphify: the finding has a fix now, the PATH line
 
 
 def test_graphify_skill_names_an_old_copy(tmp_path):

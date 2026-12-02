@@ -7,6 +7,7 @@ import json
 import os
 import platform as _platform
 import re
+import shlex
 import shutil
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -357,9 +358,13 @@ def check_rtk(ctx: DoctorContext) -> list[CheckResult]:
                             "Hermes loads it only when plugins.enabled lists it. Restart the gateway afterwards",
                             "hermes plugins enable rtk-rewrite")]
     if not on_path:
+        # p2-rtk-graphify: the fix adds the folder to the user's PATH; the gateway sees it after a restart
+        fix = ("[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + "
+               + "';" + str(exe.parent).replace("'", "''") + "', 'User')" if ctx.platform == "win32" else
+               "echo " + shlex.quote(f'export PATH="{exe.parent}:$PATH"') + " >> ~/.profile")
         return [CheckResult("warn", "rtk is not on PATH, so its Hermes plugin rewrites nothing",
                             f"The plugin looks for rtk on the gateway's PATH. Add {exe.parent} to that PATH, then "
-                            "restart the gateway")]
+                            "restart the gateway", fix)]
     return [CheckResult("ok", "rtk's Hermes plugin is enabled and finds rtk")]
 
 

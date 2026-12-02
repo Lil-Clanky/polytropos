@@ -592,3 +592,53 @@ def freellmapi_action(action_id: str, body: dict | None = Body(None)):
     """Run one action of fl.ACTIONS; one with a confirm question needs {"confirm": true}."""
     home = _home()
     return _fl_run(home, lambda: fl.run_action(action_id, home, body or {}))
+
+
+# --- p2-rtk-graphify: the rtk and graphify panels and the savings card. Thin routes over rtk_panel and graphify_panel;
+# docs/dev/rtk-graphify.md is the contract. Errors are {"error": ...}; the actions are in actions_rtk_graphify.py.
+import re as _rg_re  # noqa: E402
+
+rg_rtk = importlib.import_module(_pkg.__name__ + ".rtk_panel")
+rg_graphify = importlib.import_module(_pkg.__name__ + ".graphify_panel")
+
+
+def _rg_error(message: str, status: int) -> JSONResponse:
+    return JSONResponse({"error": message}, status_code=status)
+
+
+@router.get("/rtk")
+def rg_rtk_panel(days: str = "30"):
+    """rtk's numbers for the last `days` UTC days and in all, their scope, whether it still rewrites, its settings."""
+    if not days.isdigit() or not 1 <= int(days) <= 400:
+        return _rg_error("days must be a whole number from 1 to 400", 422)
+    try:
+        return rg_rtk.panel(_home(), int(days))
+    except Exception as error:  # never a traceback in the browser
+        return _rg_error(f"Polytropos could not read rtk's numbers: {type(error).__name__}", 500)
+
+
+@router.get("/graphify")
+def rg_graphify_panel():
+    """graphify and each project Hermes knows, with its graph or without one yet."""
+    try:
+        return rg_graphify.panel(_home())
+    except Exception as error:
+        return _rg_error(f"Polytropos could not read the graphs: {type(error).__name__}", 500)
+
+
+@router.get("/graphify/graph")
+def rg_graphify_graph(project: str = ""):
+    """A project's graph for the dashboard, its best connected nodes first."""
+    if not _rg_re.fullmatch(r"[0-9a-f]{12}", project):
+        return _rg_error("project must be a project id from GET /graphify", 422)
+    try:
+        root = rg_graphify.find(_home(), project)
+        if root is None:
+            return _rg_error("That is not a project Hermes knows in this profile", 404)
+        data = rg_graphify.graph(root)
+    except Exception as error:
+        return _rg_error(f"Polytropos could not read the graph: {type(error).__name__}", 500)
+    if data is None:
+        return _rg_error("This project has no graph that Polytropos can read: build it first, or it is too big", 404)
+    return dict(data, id=project, name=root.name)
+# --- end p2-rtk-graphify
