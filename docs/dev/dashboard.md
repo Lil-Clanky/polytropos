@@ -61,7 +61,7 @@ The page puts each view inside an error boundary, so a view that breaks says so 
 
 ### `POLY.slots`: a card on Hermes's own pages
 
-`{ slot, Component }`. `slot` is a slot Hermes offers, and `manifest.json` lists it under `slots` too; one component per slot. The component gets no props. `99-main.js` wraps it in a quiet error boundary: a broken card renders nothing, so it never takes Hermes's page down. Put the card in an element with the class `poly`, so the tokens apply outside the tab. This is how `71-slot-skills.js` adds its card:
+`{ slot, Component }`. `slot` is a slot Hermes offers, and `manifest.json` lists it under `slots` too. Several entries may share a slot: `99-main.js` registers them as one component that renders them in file order. The component gets no props. `99-main.js` wraps it in a quiet error boundary: a broken card renders nothing, so it never takes Hermes's page down. Put the card in an element with the class `poly`, so the tokens apply outside the tab. This is how `71-slot-skills.js` adds its card:
 
 ```js
 function SkillsCard() {
