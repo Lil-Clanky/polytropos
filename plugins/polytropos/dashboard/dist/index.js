@@ -2592,93 +2592,203 @@ function Skills() {
 POLY.views.push({ id: "skills", label: "Skills", order: 50, Component: Skills });
 
 // --- src/55-view-memory.js
-// --- Memory: the memory provider's facts, what is always in the prompt, and the notes folder
+// --- Memory (p2-memory-ui): Holographic's facts and names as a graph beside the notes folder, what Holographic asks,
+// its week, what is always in the prompt, and the notes folder. GET /memory (once per store) feeds the cards and
+// GET /memory/graph the graph; both refresh every minute while the page shows. A search filters what is loaded and asks
+// the server only when it is sent. Fact ids are per store, so whatever the page keeps about a fact it keys by store and
+// id. The graph and its list are in 59-memory-ui-graph.js, the details in 60, the answers in 61. docs/dev/memory-ui.md.
 
-function Memory() {
-  const [store, setStore] = useState("");  // a store by its name, never by its place in the list
-  const [query, setQuery] = useState("");
-  const [typed, setTyped] = useState("");
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
-  const [gone, setGone] = useState({});
-  const [asking, setAsking] = useState(null);
-  const [note, setNote] = useState(null);
-  const load = useCallback(function () {
-    return api("/memory?store=" + encodeURIComponent(store) + "&q=" + encodeURIComponent(query)).then(function (d) { setData(d); setError(null); },
-      function (e) { setError(message(e)); });
-  }, [store, query]);
-  useEffect(function () { load(); }, [load]);
-  useEffect(function () { const t = setTimeout(function () { setQuery(typed.trim()); }, 300); return function () { clearTimeout(t); }; }, [typed]);
-  useEffect(function () {  // while qmd indexes, look again now and then
-    if (!data || !data.reindexing) return;
-    const t = setTimeout(load, 3000);
-    return function () { clearTimeout(t); };
-  }, [data, load]);
-  function forget(fact) {
-    setAsking(null);
-    api("/memory/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ store: fact.store, id: fact.id }) }).then(function () {
-      setGone(function (g) { const n = Object.assign({}, g); n[fact.store + "\n" + fact.id] = true; return n; });  // ids are per store
-      setNote("Forgotten. Holographic will not recall it again; copies in earlier sessions stay where they are.");
-      setTimeout(load, 450);
-    }, function (e) { setNote(null); setError(message(e)); });
+const MemPollMs = 60000;
+
+function MemView(props) {
+  const [store, setStore] = useState("");  // a store by its name; "" is the server's first
+  const [limit, setLimit] = useState(300);
+  const [gone, setGone] = useState({});  // store + "\n" + fact id: forgotten here, hidden until the next answer
+  const [selected, setSelected] = useState(null);  // { store, id: a node id, focus }
+  const mem = usePoll("/memory?store=" + encodeURIComponent(store), MemPollMs);
+  const graph = usePoll("/memory/graph?store=" + encodeURIComponent(store) + "&limit=" + limit, MemPollMs);
+  const actions = usePoll("/actions", MemPollMs);
+  const d = mem.data;
+  const shown = (d && d.store) || (graph.data && graph.data.store) || store;
+  function reload() { mem.reload(); graph.reload(); if (props.reload) props.reload(); }
+  function pick(name) { setStore(name); setSelected(null); }
+  function select(id, focus) { setSelected(id == null ? null : { store: shown, id: String(id), focus: !!focus }); }
+  function forgot(where, factId) {
+    setGone(function (g) { const n = Object.assign({}, g); n[where + "\n" + factId] = true; return n; });
+    setSelected(null);
+    reload();
   }
-  function reindex() {
-    post("/memory/reindex").then(load, function (e) { setError(message(e)); });
+  if (!d) {
+    if (mem.error) return h(ErrorState, { title: "Could not read the memory", error: mem.error, onRetry: mem.reload });
+    return h("div", { className: "poly-grid poly-grid-2" },
+      h(Card, { title: "Memory" }, h(Skeleton, { lines: 4, label: "Loading the memory" })),
+      h(Card, { title: "Always in the prompt" }, h(Skeleton, { lines: 3, label: "Loading MEMORY.md and USER.md" })));
   }
-  if (!data) return h(Card, { title: "Memory" }, error ? h(Problem, { text: error }) : h(Empty, null, "Loading…"));
-  const confirm = C_confirm();
-  return h("div", { className: "poly-stack" },
-    h(Problem, { text: error }),
-    h("div", { className: "poly-grid poly-grid-2" },
-      h(Card, { title: "Memory provider" },
-        data.provider ? h("div", { className: "poly-stats" },
-          h(Stat, { value: data.total == null ? "unknown" : data.total, label: "facts in " + (data.provider === "holographic" ? "Holographic" + (data.holographic ? " " + data.holographic : "") : data.provider) }),
-          h(Stat, { value: data.embeddings ? "on" : "off", label: data.embeddings ? "search by meaning, with " + (data.embedding_model || "a local model") : "search by meaning (by words only now)" }),
-          h(Stat, { value: data.budget ? tokens(data.budget) : "no limit", label: "recall per turn, tokens" }))
-          : h(Empty, null, "No memory provider: Hermes keeps only MEMORY.md and USER.md. Set up Holographic with hermes polytropos install --only memory."),
-        data.hidden ? h("p", { className: "poly-muted poly-small" }, data.hidden + " facts are not shown, because they look like a secret or an instruction to the model.") : null),
-      h(Card, { title: "Always in the prompt" },
-        h("p", { className: "poly-muted poly-small" }, "Hermes puts MEMORY.md and USER.md in every system prompt, so every model gets them, cloud models too. Keep secrets out."),
-        data.builtin.map(function (b) {
-          return h("details", { key: b.name, className: "poly-builtin" },
-            h("summary", null, h("strong", null, b.name), h("span", { className: "poly-muted" }, " " + b.entries.length + (b.entries.length === 1 ? " entry" : " entries") + (b.limit ? " · " + pct(b.chars, b.limit) + "% of " + num(b.limit) + " characters" : ""))),
-            b.limit ? h(Bar, { value: pct(b.chars, b.limit), className: b.chars > b.limit ? "poly-bar-bad" : b.chars > 0.85 * b.limit ? "poly-bar-warn" : "poly-bar-ok" }) : null,
-            b.entries.length ? h("ul", { className: "poly-entries" }, b.entries.map(function (e, i) { return h("li", { key: i }, e); })) : h(Empty, null, "Empty."));
-        }))),
-    data.provider === "holographic" ? h(Card, { title: "Facts", className: "poly-facts-card",
-      extra: h("div", { className: "poly-inline" },
-        data.stores.length > 1 ? h("select", { className: "poly-input", value: data.store, "aria-label": "Store", onChange: function (e) { setStore(e.target.value); } },
-          data.stores.map(function (s) { return h("option", { key: s, value: s }, s); })) : null,
-        h("input", { className: "poly-input", type: "search", placeholder: "Search facts", value: typed, "aria-label": "Search facts", onChange: function (e) { setTyped(e.target.value); } })) },
-      note ? h("p", { className: "poly-notes poly-notes-calm", role: "status" }, note) : null,
-      data.problem ? h(Problem, { text: data.problem }) : null,
-      !query && data.facts.length < data.total ? h("p", { className: "poly-muted poly-small" }, "The " + num(data.facts.length) + " newest of " + num(data.total) + " facts are listed. Search looks in " + (data.searched < data.total ? "the newest " + num(data.searched) + "." : "all of them.")) :
-        query && data.searched < data.total ? h("p", { className: "poly-muted poly-small" }, "Search looks in the newest " + num(data.searched) + " of " + num(data.total) + " facts.") : null,
-      data.facts.length ? h("ul", { className: "poly-facts" }, data.facts.map(function (f) {
-        return h("li", { key: f.id, className: "poly-fact" + (gone[data.store + "\n" + f.id] ? " poly-fact-gone" : "") },
-          h("div", { className: "poly-fact-text" }, f.text),
-          h("div", { className: "poly-fact-meta" },
-            h("span", { className: "poly-mono poly-muted" }, "#" + f.id),
-            f.cat ? h(Pill, { tone: "plain" }, f.cat) : null,
-            f.trust_level ? h(Pill, { tone: f.trust_level === "low" ? "warn" : "plain" }, "trust " + f.trust_level) : null,
-            (f.ents || []).slice(0, 4).map(function (e) { return h(Pill, { key: String(e), tone: "cloud" }, String(e)); }),
-            h("button", { type: "button", className: "poly-link poly-forget", "aria-label": "Forget fact #" + f.id, onClick: function () { setAsking(Object.assign({}, f, { store: data.store })); } }, "Forget")));  // the store it was listed from
-      })) : h(Empty, null, query ? "No fact matches." : "Holographic holds no facts yet. The agent stores them as you talk."),
-      confirm && asking ? h(confirm, { open: true, title: "Forget this fact?", description: "“" + asking.text + "” goes for good, with its history. Holographic will not recall it again.",
-        confirmLabel: "Forget", cancelLabel: "Keep", onConfirm: function () { forget(asking); }, onCancel: function () { setAsking(null); } }) : null,
-      !confirm && asking ? h("div", { className: "poly-ask", role: "alertdialog", "aria-label": "Forget this fact?" },
-        h("p", null, "Forget “" + asking.text + "” for good?"),
-        h("div", { className: "poly-save-row" }, h(Button, { onClick: function () { forget(asking); } }, "Forget"), h(Button, { className: "poly-ghost", onClick: function () { setAsking(null); } }, "Keep"))) : null) : null,
-    data.vault ? h(Card, { title: "Notes folder", extra: h(Button, { onClick: reindex, disabled: data.reindexing }, data.reindexing ? "Indexing…" : "Index again") },
-      h("div", { className: "poly-stats" },
-        h(Stat, { value: data.vault.notes, label: "notes in " + data.vault.path }),
-        h(Stat, { value: data.vault.indexed ? ago(data.vault.indexed) : "never", label: "last indexed by qmd" })),
-      data.vault.exists ? null : h(Problem, { text: "The folder is gone. Set it up again with hermes polytropos install --only memory --vault <folder>." }),
-      h("p", { className: "poly-muted poly-small" }, "The agent searches it with notes_search and reads a note with notes_read. Requests to cloud models leave out what those tools return; the reference lists the exceptions, such as a context compression.")) : null);
+  const holo = d.provider === "holographic";
+  const hasGraph = holo || !!(graph.data && graph.data.nodes && graph.data.nodes.length);
+  const cards = [h(MemStatusCard, { key: "status", data: d, status: props.status, store: shown, onChanged: reload })];
+  if (holo) cards.push(h(MemQuestionsCard, { key: "asks", data: d, store: shown, onShow: select, onChanged: reload }));
+  if (holo) cards.push(h(MemWeekCard, { key: "week", data: d, onShow: select }));
+  cards.push(h(MemBuiltinCard, { key: "builtin", data: d, onChanged: reload }));
+  return h("div", { className: "poly-stack poly-mem" },
+    mem.error ? h(Problem, { text: "Could not refresh the memory: " + mem.error }) : null,
+    h("div", { className: "poly-grid poly-grid-2" }, cards),
+    hasGraph ? h(MemGraphCard, { graph: graph, store: shown, stores: d.stores || [], onStore: pick, limit: limit, onLimit: setLimit,
+      selected: selected && selected.store === shown ? selected : null, onSelect: select, gone: gone, onChanged: reload,
+      onForgot: forgot }) : null,
+    d.vault ? h(MemNotesCard, { vault: d.vault, reindex: d.reindex, actions: actions, onDone: reload }) : null);
 }
-function C_confirm() { return SDK.components && SDK.components.ConfirmDialog; }
 
-POLY.views.push({ id: "memory", label: "Memory", order: 60, Component: Memory });
+/** A change posted to the server, one at a time: { busy: the key of the change on its way, error: {key, text}, run }.
+    run(key, path, body, done, failed) calls done(answer) or failed(error) once the server answered. */
+function MemUseChange() {
+  const [state, setState] = useState({ busy: null, error: null });
+  const alive = useRef(true);
+  useEffect(function () { alive.current = true; return function () { alive.current = false; }; }, []);
+  function run(key, path, body, done, failed) {
+    if (state.busy) return;
+    setState({ busy: key, error: null });
+    post(path, body).then(function (res) {
+      if (!alive.current) return;
+      setState({ busy: null, error: null });
+      if (done) done(res || {});
+    }, function (e) {
+      if (!alive.current) return;
+      setState({ busy: null, error: { key: key, text: problem(e) } });
+      if (failed) failed(e);
+    });
+  }
+  return { busy: state.busy, error: state.error, run: run };
+}
+
+/** A day of the export (YYYY-MM-DD) in the dashboard's locale. */
+function MemDay(day, long) {
+  const t = typeof day === "string" ? Date.parse(day.slice(0, 10) + "T00:00:00Z") : NaN;
+  if (!isFinite(t)) return day ? String(day) : "unknown";
+  return new Date(t).toLocaleDateString(undefined, long ? { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }
+    : { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+/** A trust score as two decimals in the dashboard's locale. */
+function MemTrust(t) {
+  return typeof t === "number" ? t.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "unknown";
+}
+
+const MemTrustTone = { weak: "warn", normal: "plain", strong: "ok" };
+const MemOrigins = { said: "your own words", confirmed: "confirmed by you", inferred: "inferred by the model", unknown: "origin unknown" };
+const MemHiddenWhy = { credential: "a secret", instruction: "an instruction", markup: "markup" };
+
+/** The provider, its facts, the recall budget, cloud models and search by meaning as they really are. */
+function MemStatusCard(props) {
+  const d = props.data, router = (props.status && props.status.router) || {}, holo = d.provider === "holographic";
+  const counts = d.counts || {};
+  const items = [
+    ["Provider", d.provider ? (holo ? "Holographic" + (d.holographic ? " " + d.holographic : "") : d.provider)
+      : "None. Hermes keeps only MEMORY.md and USER.md"],
+    holo ? ["Facts", typeof d.total === "number" ? plural(d.total, "fact") + (counts.ended ? ", " + num(counts.ended) + " of them ended" : "") : "unknown"] : null,
+    holo ? ["Recall per turn", d.budget ? "at most " + tokens(d.budget) + " tokens" : "no limit"] : null,
+    ["Cloud models", h(MemCloud, { mode: router.memory_mode })],
+    holo ? ["Search by meaning", h(MemMeaning, { meaning: d.meaning })] : null,
+  ].filter(Boolean);
+  return h(Card, { title: "Memory", className: "poly-mem-status" },
+    d.problem ? h(Problem, { text: d.problem }) : null,
+    h(KeyValue, { items: items }),
+    holo && d.hidden ? h(MemHidden, { data: d, store: props.store, onChanged: props.onChanged }) : null,
+    d.provider ? null : h(EmptyState, { action: h(CopyCommand, { command: "hermes polytropos install --only memory" }) },
+      "Holographic keeps facts from your chats, so the agent remembers them. This sets it up:"));
+}
+
+/** What the router lets cloud models have of recalled memory (memory_to_cloud), with the way to change it. */
+function MemCloud(props) {
+  const change = h(ViewLink, { view: "settings" }, "Change it in Settings");
+  if (props.mode === "strip") return h("span", null, h(StatusDot, { state: "ok" }), " The router keeps recalled memory away from them. ", change);
+  if (props.mode === "allow") return h("span", null, h(StatusDot, { state: "warn" }), " They get recalled memory with each turn. ", change);
+  return h("span", null, h(StatusDot, { state: "off" }), " Unknown: the router did not say.");
+}
+
+/** Search by meaning as it really is: off, failing, without its model, or on, and where the text of facts goes. */
+function MemMeaning(props) {
+  const m = props.meaning || {}, where = m.where ? " at " + m.where : "";
+  if (!m.on) return h("span", null, h(StatusDot, { state: "off" }), " Off. Holographic finds facts by their words only.");
+  if (m.last_error) {
+    return h("span", null, h(StatusDot, { state: "bad" }), " On, but it failed" + (m.last_error.when ? " at " + m.last_error.when : "") +
+      (m.last_error.why ? ": " + m.last_error.why : "") + ". Until it works, Holographic finds facts by their words only.");
+  }
+  if (m.answers === false) return h("span", null, h(StatusDot, { state: "bad" }), " On, but nothing answers" + where + ".");
+  if (m.has_model === false) {
+    return h("span", { className: "poly-mem-meaning" }, h(StatusDot, { state: "warn" }), " On, but " + m.model + " is not in Ollama" + where + ". This gets it:",
+      h(CopyCommand, { command: "ollama pull " + m.model }));
+  }
+  if (m.answers === true) return h("span", null, h(StatusDot, { state: "ok" }), " On, with " + m.model + where + ".");
+  return h("span", null, h(StatusDot, { state: "warn" }), " On, with " + m.model + where +
+    ". That is not on this machine or your network: the text of your facts goes there.");
+}
+
+/** The facts the view hides because they look like a secret or an instruction: how many, why, and Forget them. */
+function MemHidden(props) {
+  const d = props.data, why = d.hidden_why || {}, n = d.hidden;
+  const [asking, setAsking] = useState(false);
+  const change = MemUseChange();
+  const reasons = Object.keys(why).map(function (k) { return (MemHiddenWhy[k] || k) + ": " + num(why[k]); }).join(", ");
+  function forget() {
+    change.run("hidden", "/memory/forget-hidden", { store: props.store, count: n }, function (res) {
+      setAsking(false);
+      notify("Forgot " + plural(res.forgotten, "hidden fact") + ".");
+      props.onChanged();
+    }, function () { setAsking(false); });
+  }
+  return h("div", { className: "poly-mem-hidden" },
+    h("p", { className: "poly-muted poly-small" }, plural(n, "fact") + (n === 1 ? " is not shown because it looks" : " are not shown because they look") +
+      " like a secret or an instruction to the model" + (reasons ? " (" + reasons + ")" : "") + ". The page never shows " + (n === 1 ? "its" : "their") + " text."),
+    h(Button, { variant: "danger", disabled: !!change.busy, onClick: function () { setAsking(true); } }, n === 1 ? "Forget it" : "Forget these " + num(n)),
+    change.error ? h(Problem, { text: change.error.text }) : null,
+    h(ConfirmDialog, { open: asking, destructive: true, title: "Forget " + plural(n, "hidden fact") + "?",
+      description: "Holographic deletes " + (n === 1 ? "it" : "them") + " for good, with " + (n === 1 ? "its" : "their") +
+        " history. That stops future recall of " + (n === 1 ? "it" : "them") + "; copies in earlier chats stay where they are.",
+      confirmLabel: change.busy ? "Forgetting…" : "Forget", cancelLabel: "Keep", loading: !!change.busy,
+      onConfirm: function () { if (!change.busy) forget(); },
+      onCancel: function () { if (!change.busy) setAsking(false); } }));
+}
+
+/** The notes folder: how many notes, when qmd last indexed them, Index again (memory.reindex) with its log. */
+function MemNotesCard(props) {
+  const v = props.vault, byId = {};
+  ((props.actions.data && props.actions.data.actions) || []).forEach(function (a) { byId[a.id] = a; });
+  const reindex = byId["memory.reindex"], qmd = byId["install.qmd"];
+  const failed = props.reindex && props.reindex.exit_code;
+  return h(Card, { title: "Notes folder", className: "poly-mem-notes" },
+    v.exists === false ? h(Problem, { text: "The folder " + v.path + " is gone. Point the profile at it again with the command below." }) : null,
+    h(KeyValue, { items: [
+      ["Folder", v.path],
+      ["Notes", typeof v.notes === "number" ? num(v.notes) + (v.truncated ? " (only the first 20,000 are read)" : "") : "unknown"],
+      ["Indexed by qmd", v.indexed ? ago(v.indexed) : "never"],
+    ] }),
+    v.stale ? h("p", { className: "poly-muted poly-small" }, "Notes changed since the last index. notes_search updates the index in the background " +
+      "when it next searches; Index again does it now.") : null,
+    v.qmd === false ? h("div", { className: "poly-mem-row-gap" },
+      h("p", { className: "poly-small" }, "qmd is not installed, so the notes cannot be indexed or searched."),
+      qmd ? h(ActionButton, { action: qmd, variant: "outline", onDone: props.onDone }) : h(CopyCommand, { command: "hermes polytropos install --only qmd" })) : null,
+    reindex ? h(ActionButton, { action: reindex, variant: "outline", onDone: props.onDone })
+      : h(CopyCommand, { command: "qmd --index " + (v.index || "<index>") + " update", note: noEntry(props.actions) }),
+    failed ? h(Problem, { text: "The last index started from this page ended with exit code " + failed + "." }) : null,
+    h("p", { className: "poly-muted poly-small" }, "The agent searches the notes with notes_search and reads one with notes_read. To use another folder:"),
+    h(CopyCommand, { command: "hermes polytropos install --only memory --vault <folder>" }));
+}
+
+POLY.views.push({ id: "memory", label: "Memory", order: 60, Component: MemView });
+POLY.help.push(
+  { view: "memory", term: "Trust", text: "How much Holographic trusts a fact, from 0 to 1: weak below 0.45, strong from 0.65. Your own words start higher than what the model inferred, and each confirmation raises it a little." },
+  { view: "memory", term: "Weak trust", text: "A fact Holographic doubts: its trust is low, recall never brought it, the model inferred it and nobody confirmed it, it nearly repeats another fact, or its source is unknown. The fact's details say which." },
+  { view: "memory", term: "Ended", text: "A fact that no longer holds. It stays in its history, and recall leaves it out. The graph hides ended facts unless the filter shows them." },
+  { view: "memory", term: "Forget", text: "Holographic deletes the fact for good, with its history, and it stops coming back in recall. Copies in earlier chats stay where they are." },
+  { view: "memory", term: "Contradiction", text: "Two current facts that cannot both hold. Recall puts one of them first. Say which no longer holds, and Holographic ends it." },
+  { view: "memory", term: "Merge question", text: "Holographic thinks two facts say the same. Merging keeps the first; the second's history stays under its own number, and recall brings only the first." },
+  { view: "memory", term: "Hub", text: "A name in more than 40 links, such as your own. Holographic's graph recall never goes through a hub, so one name does not pull in every fact." },
+  { view: "memory", term: "Missing note", text: "A [[link]] in a note that no note answers, as Obsidian shows it." },
+  { view: "memory", term: "Note about a name", text: "A note whose title or alias is a name Holographic knows: the bridge between your notes and your facts." },
+  { view: "memory", term: "Search by meaning", text: "Holographic also finds facts that mean what a question asks without its words, through an embedding model. Off, it finds facts by their words only." },
+  { view: "memory", term: "Hidden facts", text: "Facts that look like a secret or an instruction to the model. The page counts them and never shows their text." },
+  { view: "memory", term: "MEMORY.md and USER.md", text: "Hermes puts both files in every system prompt, so every model gets them, cloud models too. Keep secrets out of them." });
 
 // --- src/56-view-settings.js
 // --- Settings: the registered settings sections, top to bottom. Each gets { data, onSaved }: data is GET /settings,
@@ -2739,7 +2849,11 @@ function MemorySettings(props) {
         h(Field, { id: "poly-memory-cloud", label: "Stored memories and cloud models", help: d.memory_to_cloud === "strip" ? "Recalled memory and memory tool results stay on this machine; MEMORY.md and USER.md still go along." : "Cloud models get recalled memory and memory tool results." },
           h(Select, { id: "poly-memory-cloud", value: d.memory_to_cloud, options: [["strip", "Keep them on this machine"], ["allow", "Send them along"]], onChange: function (v) { set("memory_to_cloud", v); } })),
         "prefetch_max_tokens" in d ? h(Field, { id: "poly-recall", label: "Recall per turn, in tokens", help: "Holographic's budget. 0 means no limit; local models may then have to leave recall out." },
-          h(NumberInput, { id: "poly-recall", value: d.prefetch_max_tokens, min: 0, max: 20000, step: 100, onChange: function (v) { set("prefetch_max_tokens", v || 0); } })) : null);
+          h(NumberInput, { id: "poly-recall", value: d.prefetch_max_tokens, min: 0, max: 20000, step: 100, onChange: function (v) { set("prefetch_max_tokens", v || 0); } })) : null,
+        // p2-memory-ui: Holographic's graph_expansion (docs/dev/memory.md, Settings)
+        "graph_expansion" in d ? h(Field, { id: "poly-memory-expansion", label: "Recall along shared names",
+          help: "Off by default. On, recall also brings facts about names that share a fact with the names a question mentions: one step, never through a hub. It counts once Hermes, and a running gateway, start again." },
+          h(Switch, { id: "poly-memory-expansion", on: !!d.graph_expansion, onChange: function (v) { set("graph_expansion", v); } })) : null);
     } });
 }
 
@@ -2838,6 +2952,812 @@ function RoutesSettings(props) {
 }
 
 POLY.settingsSections.push({ id: "routes", label: "Routes", order: 10, Component: RoutesSettings });
+
+// --- src/58-memory-ui-model.js
+// --- p2-memory-ui: the memory graph's model, shared with the Desktop pane (scripts/build_desktop.py, SHARED). It turns
+// GET /memory/graph into PolyGraph's nodes and edges under the view's filters. Functions and consts only, plus one hook:
+// nothing that only the dashboard has.
+
+/** PolyGraph's kinds, nodes first. Node and edge kinds share the map, so the graph's "tag" edge is "tagged" here. Every
+    node kind has its own shape: the list and the status line name the kind too, so it never rests on colour. */
+const MemKinds = {
+  fact: { style: "circle", label: "Fact" },
+  person: { style: "diamond", label: "Person" },
+  name: { style: "square", label: "Topic or other name" },
+  note: { style: "box", label: "Note" },
+  ghost: { style: "triangle", label: "Missing note" },
+  tag: { style: "ring", label: "Tag" },
+  about: { style: "faint", label: "Fact names it" },
+  co: { style: "line", label: "Named together" },
+  contradicts: { style: "alert", label: "Contradicts" },
+  duplicate: { style: "dashed", label: "Nearly repeats" },
+  merge_question: { style: "dashed", label: "Merge asked" },
+  link: { style: "line", label: "Links to" },
+  tagged: { style: "faint", label: "Tagged" },
+  bridge: { style: "strong", label: "Note about a name" },
+};
+
+/** The kinds a filter shows or hides, in the order of the legend, with their names in the filter. */
+const MemKindNames = [["fact", "Facts"], ["person", "People"], ["name", "Topics and names"], ["note", "Notes"],
+  ["ghost", "Missing notes"], ["tag", "Tags"]];
+
+/** A new filter: every kind but tags, current facts only. */
+function MemFilterStart() {
+  return { kinds: { fact: true, person: true, name: true, note: true, ghost: true, tag: false }, ended: false, weak: false, week: false };
+}
+
+/** The legend kind of a node of GET /memory/graph, or null for a kind this view does not know. */
+function MemKindOf(n) {
+  if (!n) return null;
+  if (n.kind === "entity") return n.type === "person" ? "person" : "name";
+  return n.kind === "fact" || n.kind === "note" || n.kind === "ghost" || n.kind === "tag" ? n.kind : null;
+}
+
+/** The words a node goes by. */
+function MemLabelOf(n) {
+  if (n.kind === "fact") return String(n.text || "fact #" + n.fact);
+  if (n.kind === "tag") return "#" + n.name;
+  return String(n.name || n.id);
+}
+
+/** The short mark drawn at a node and read out with it (PolyGraph takes 12 characters). */
+function MemBadgeOf(n, fresh) {
+  if (n.kind === "fact") {
+    if (n.status === "ended") return "ended";
+    if (fresh) return "new";
+    if (n.trust_level === "weak") return "weak trust";
+    if (n.merged > 0) return "+" + n.merged + " merged";
+    return undefined;
+  }
+  if (n.kind === "entity" && n.hub) return "hub";
+  if (n.kind === "note" && n.large) return "over 1 MB";
+  return undefined;
+}
+
+/** The first day of "this week": the export's day and the six before it, as YYYY-MM-DD. */
+function MemWeekStart(made) {
+  const day = typeof made === "string" && /^\d{4}-\d\d-\d\d/.test(made) ? made.slice(0, 10) : new Date().toISOString().slice(0, 10);
+  const t = Date.parse(day + "T00:00:00Z");
+  return isFinite(t) ? new Date(t - 6 * 864e5).toISOString().slice(0, 10) : day;
+}
+
+/** A fact first stored, or changed, this week. */
+function MemThisWeek(n, since) {
+  return (typeof n.first === "string" && n.first >= since) || (typeof n.rec === "string" && n.rec >= since);
+}
+
+/** The newest fact in a graph answer: Holographic numbers facts in order, so a bigger number is a newer fact. */
+function MemNewestFact(graph) {
+  let top = 0;
+  ((graph && graph.nodes) || []).forEach(function (n) { if (n.kind === "fact" && n.fact > top) top = n.fact; });
+  return top;
+}
+
+/** PolyGraph's nodes and edges for a graph answer under filter `f`, and how many of each kind show. A fact's own
+    filters (weak trust, this week) keep only the names those facts are about: notes and tags go. `fresh(n)` marks a
+    fact that arrived since the pane last looked. Each node keeps the server's node as `raw`. */
+function MemGraphModel(graph, f, gone, fresh) {
+  const nodes = (graph && graph.nodes) || [], edges = (graph && graph.edges) || [];
+  const since = MemWeekStart(graph && graph.made), narrow = f.weak || f.week, keep = new Map();
+  nodes.forEach(function (n) {
+    const kind = MemKindOf(n);
+    if (!kind || !f.kinds[kind] || (gone && gone(n))) return;
+    if (kind === "fact") {
+      if (n.status === "ended" && !f.ended) return;
+      if (f.weak && n.trust_level !== "weak") return;
+      if (f.week && !MemThisWeek(n, since)) return;
+    } else if (narrow && kind !== "person" && kind !== "name") return;
+    const isNew = kind === "fact" && !!fresh && fresh(n);
+    keep.set(n.id, { id: n.id, label: MemLabelOf(n), kind: kind, size: n.kind === "entity" ? n.facts : undefined,
+      badge: MemBadgeOf(n, isNew), dim: n.kind === "fact" && n.status === "ended", fresh: isNew, raw: n });
+  });
+  if (narrow) {
+    const named = new Set();
+    edges.forEach(function (e) { if (e.kind === "about" && keep.has(e.source)) named.add(e.target); });
+    Array.from(keep.keys()).forEach(function (id) { if (keep.get(id).kind !== "fact" && !named.has(id)) keep.delete(id); });
+  }
+  const shownEdges = [];
+  edges.forEach(function (e) {
+    if (keep.has(e.source) && keep.has(e.target)) {
+      shownEdges.push({ source: e.source, target: e.target, kind: e.kind === "tag" ? "tagged" : e.kind, weight: e.weight, raw: e });
+    }
+  });
+  const counts = {};
+  keep.forEach(function (n) { counts[n.kind] = (counts[n.kind] || 0) + 1; });
+  return { nodes: Array.from(keep.values()), edges: shownEdges, counts: counts };
+}
+
+/** What the server holds of each kind, from the answer's limits: [{kind, label, sent, total}]. */
+function MemTotals(graph) {
+  const l = (graph && graph.limits) || {};
+  const part = function (kind, label, it) { return it && typeof it.total === "number" ? { kind: kind, label: label, sent: it.shown, total: it.total } : null; };
+  return [part("fact", "facts", l.facts), part("entity", "names", l.entities), part("note", "notes", l.notes),
+    part("ghost", "missing notes", l.ghosts), part("tag", "tags", l.tags)].filter(Boolean);
+}
+
+/** The same object for an answer that did not change, so a poll leaves the graph's layout at rest. */
+function MemUseSteady(data) {
+  const ref = useRef({ seen: null, json: null, kept: null });
+  const r = ref.current;
+  if (data !== r.seen) {
+    r.seen = data;
+    const json = data == null ? null : JSON.stringify(data);
+    if (json !== r.json) { r.json = json; r.kept = data; }
+  }
+  return r.kept;
+}
+
+// --- src/59-memory-ui-graph.js
+// --- p2-memory-ui: the memory graph card. PolyGraph (20-graph.js) draws what GET /memory/graph sent, under the
+// filters; the list shows the same items as rows, for the keyboard, screen readers and a browser without a canvas. Typing
+// lights matches in what is loaded; "Search all facts" asks the server once, for facts the graph did not load.
+
+const MemCanDraw = typeof window.HTMLCanvasElement === "function";
+
+function MemGraphCard(props) {
+  const [filter, setFilter] = useState(MemFilterStart);
+  const [mode, setMode] = useState(MemCanDraw ? "graph" : "list");
+  const [typed, setTyped] = useState("");
+  const [asked, setAsked] = useState("");  // the words sent to the server, "" for none
+  const store = props.store, gone = props.gone;
+  const found = usePoll(asked ? "/memory?store=" + encodeURIComponent(store) + "&q=" + encodeURIComponent(asked) : null, MemPollMs);
+  const data = MemUseSteady(props.graph.data);
+  const model = useMemo(function () {
+    return MemGraphModel(data, filter, function (n) { return n.kind === "fact" && !!gone[store + "\n" + n.fact]; }, null);
+  }, [data, filter, gone, store]);
+  const index = useMemo(function () {
+    const out = {};
+    ((data && data.nodes) || []).forEach(function (n) { out[n.id] = n; });
+    return out;
+  }, [data]);
+  const sel = props.selected ? props.selected.id : null;
+  function setKind(kind, on) {
+    setFilter(function (f) { const kinds = Object.assign({}, f.kinds); kinds[kind] = on; return Object.assign({}, f, { kinds: kinds }); });
+  }
+  function setFlag(name, on) { setFilter(function (f) { const n = Object.assign({}, f); n[name] = on; return n; }); }
+  if (!data) {
+    return h(Card, { title: "Memory graph", label: "Memory graph" }, props.graph.missing
+      ? h(EmptyState, null, "The dashboard still runs an older Polytropos without the memory graph. Restart hermes dashboard to finish the update.")
+      : props.graph.error ? h(ErrorState, { title: "Could not read the memory graph", error: props.graph.error, onRetry: props.graph.reload })
+      : h(Skeleton, { lines: 6, label: "Loading the memory graph" }));
+  }
+  const totals = MemTotals(data);
+  const all = totals.reduce(function (a, t) { return a + t.total; }, 0);
+  const cut = totals.some(function (t) { return typeof t.sent === "number" && t.sent < t.total; });
+  const empty = !(data.nodes || []).length ? (data.problem ? "Nothing to show while Holographic cannot answer." :
+    "Holographic holds no facts yet. The agent stores them as you talk.") : "Nothing matches these filters.";
+  const shownOf = function (kind) { return kind === "entity" ? (model.counts.person || 0) + (model.counts.name || 0) : model.counts[kind] || 0; };
+  return h(Card, { title: "Memory graph", label: "Memory graph", className: "poly-mem-graph-card",
+    extra: h(TabsList, { className: "poly-mem-modes" }, [["graph", "Graph"], ["list", "List"]].map(function (m) {
+      const on = mode === m[0];
+      return h(TabsTrigger, { key: m[0], value: m[0], active: on, "aria-current": on ? "true" : undefined,
+        onClick: function () { setMode(m[0]); } }, m[1]);
+    })) },
+    data.problem ? h(Problem, { text: data.problem }) : null,
+    h("div", { className: "poly-mem-tools" },
+      (props.stores || []).length > 1 ? h("div", { className: "poly-mem-tool" },
+        h("label", { htmlFor: "poly-mem-store", className: "poly-muted" }, "Store"),
+        h(Select, { id: "poly-mem-store", label: "Store", value: store, options: props.stores, onChange: props.onStore })) : null,
+      h("form", { className: "poly-mem-search", role: "search", onSubmit: function (e) { e.preventDefault(); setAsked(typed.trim()); } },
+        h(Input, { id: "poly-mem-search", type: "search", value: typed, maxLength: 200, placeholder: "Search names, facts and notes",
+          "aria-label": "Search the memory", onChange: function (e) { setTyped(e.target.value); } }),
+        h(Button, { type: "submit", disabled: !typed.trim() }, "Search all facts"))),
+    h("fieldset", { className: "poly-mem-filters" },
+      h("legend", { className: "poly-sr" }, "Show"),
+      MemKindNames.map(function (k) {
+        return h(MemCheck, { key: k[0], id: "poly-mem-kind-" + k[0], label: k[1], checked: !!filter.kinds[k[0]], onChange: function (on) { setKind(k[0], on); } });
+      }),
+      h(MemCheck, { id: "poly-mem-ended", label: "Ended facts", checked: filter.ended, onChange: function (on) { setFlag("ended", on); } }),
+      h(MemCheck, { id: "poly-mem-weak", label: "Only weak trust", checked: filter.weak, onChange: function (on) { setFlag("weak", on); } }),
+      h(MemCheck, { id: "poly-mem-week", label: "Only this week", checked: filter.week, onChange: function (on) { setFlag("week", on); } })),
+    h("div", { className: "poly-mem-count" },
+      h("p", { role: "status" }, h("strong", null, num(model.nodes.length) + " of " + num(all) + " shown"),
+        totals.length ? h("span", { className: "poly-muted" }, ": " + totals.map(function (t) { return t.label + " " + num(shownOf(t.kind)) + " of " + num(t.total); }).join(", ")) : null),
+      cut && props.limit < 1000 ? h(Button, { variant: "ghost", onClick: function () { props.onLimit(1000); } }, "Load up to 1,000 of each") : null,
+      cut && props.limit >= 1000 ? h("p", { className: "poly-muted poly-small" }, "The graph loads at most 1,000 of each kind. Search all facts finds the others.") : null),
+    asked ? h(MemFound, { found: found, asked: asked, store: store, gone: gone, onShow: props.onSelect, onClear: function () { setAsked(""); } }) : null,
+    h("div", { className: "poly-mem-body" },
+      h("div", { className: "poly-mem-main" }, mode === "graph" && MemCanDraw
+        ? h(PolyGraph, { nodes: model.nodes, edges: model.edges, kinds: MemKinds, selected: sel, search: typed, height: 560,
+            hubDegree: data.hub_degree || 40, label: "Memory graph", emptyText: empty,
+            onSelect: function (n) { props.onSelect(n ? n.id : null, false); }, onOpen: function (n) { props.onSelect(n.id, true); } })
+        : h(MemList, { model: model, typed: typed, selected: sel, empty: empty, onSelect: props.onSelect, drawn: MemCanDraw })),
+      h("div", { className: "poly-mem-side", role: "region", "aria-label": "Details" },
+        h(MemDetails, { key: store + "\n" + (sel || ""), selected: props.selected, node: sel ? index[sel] || null : null, data: data, index: index,
+          store: store, onSelect: props.onSelect, onChanged: props.onChanged, onForgot: props.onForgot }))));
+}
+
+/** A checkbox with its words beside it. */
+function MemCheck(props) {
+  return h("span", { className: "poly-mem-check" },
+    h(Checkbox, { id: props.id, checked: props.checked, label: props.label, onChange: props.onChange }),
+    h("label", { htmlFor: props.id }, props.label));
+}
+
+/** What the server found for a search that was sent: the newest 50 of the matching facts. */
+function MemFound(props) {
+  const f = props.found, d = f.data;
+  const facts = d ? (d.facts || []).filter(function (x) { return !props.gone[props.store + "\n" + x.id]; }) : [];
+  return h("div", { className: "poly-mem-results", role: "region", "aria-label": "Search results" },
+    h("div", { className: "poly-section-head" },
+      h("h4", { className: "poly-section-title" }, d ? plural(d.matched, "fact") + " match “" + props.asked + "”" : "Searching for “" + props.asked + "”"),
+      h(Button, { variant: "ghost", onClick: props.onClear }, "Clear the search")),
+    !d ? (f.error ? h(Problem, { text: f.error }) : h(Skeleton, { lines: 2, label: "Searching" })) : null,
+    d && d.searched < d.total ? h("p", { className: "poly-muted poly-small" }, "The search looks in the newest " + num(d.searched) + " of " + num(d.total) + " facts.") : null,
+    d && facts.length > 50 ? h("p", { className: "poly-muted poly-small" }, "The 50 newest are listed.") : null,
+    d && !facts.length ? h(EmptyState, null, "No fact holds all of these words, in its text or its names.") : null,
+    facts.length ? h("ul", { className: "poly-mem-found" }, facts.slice(0, 50).map(function (x) {
+      return h("li", { key: x.id }, h(MemFactLink, { fact: x, onShow: props.onShow }),
+        h("span", { className: "poly-muted" }, " · " + [x.status === "ended" ? "ended" : null, x.trust_level ? x.trust_level + " trust" : null,
+          x.rec ? MemDay(x.rec) : null].filter(Boolean).join(" · ")));
+    })) : null);
+}
+
+/** The graph as rows, one section per kind, filtered by what is typed: the graph's accessible twin. */
+function MemList(props) {
+  const [more, setMore] = useState({});
+  const q = props.typed.trim().toLowerCase();
+  const groups = MemKindNames.map(function (k) {
+    return { kind: k[0], label: k[1], rows: props.model.nodes.filter(function (n) { return n.kind === k[0] && (!q || n.label.toLowerCase().indexOf(q) >= 0); }) };
+  }).filter(function (g) { return g.rows.length; });
+  const note = props.drawn ? null : h("p", { className: "poly-muted poly-small" }, "This browser draws no graph here, so the list shows every item.");
+  if (!groups.length) {
+    return h("div", null, note, h(EmptyState, null, q ? "Nothing loaded matches “" + props.typed.trim() + "”. Search all facts asks the server." : props.empty));
+  }
+  return h("div", { className: "poly-mem-list" }, note, groups.map(function (g) {
+    const cap = more[g.kind] ? g.rows.length : 100;
+    return h(Section, { key: g.kind, title: g.label + " (" + num(g.rows.length) + ")" },
+      h("ul", { className: "poly-mem-rows" }, g.rows.slice(0, cap).map(function (n) {
+        const on = n.id === props.selected;
+        return h("li", { key: n.id }, h("button", { type: "button", className: "poly-mem-row" + (on ? " poly-mem-row-on" : ""), "aria-pressed": on,
+          onClick: function () { props.onSelect(n.id, true); } },
+          h("span", { className: "poly-mem-row-text" }, n.label), MemRowMeta(n)));
+      })),
+      g.rows.length > cap ? h(Button, { variant: "ghost", onClick: function () { const m = Object.assign({}, more); m[g.kind] = true; setMore(m); } },
+        "Show all " + num(g.rows.length)) : null);
+  }));
+}
+
+/** The words a row adds to its label: its badge, and a fact's trust. */
+function MemRowMeta(n) {
+  const r = n.raw || {}, words = [];
+  if (n.badge) words.push(n.badge);
+  if (n.kind === "fact" && r.trust_level && r.trust_level !== "weak") words.push(r.trust_level + " trust");
+  if ((n.kind === "person" || n.kind === "name") && typeof r.facts === "number") words.push(plural(r.facts, "fact"));
+  if (n.kind === "note" && typeof r.backlinks === "number" && r.backlinks) words.push(plural(r.backlinks, "backlink"));
+  return words.length ? h("span", { className: "poly-mem-row-meta" }, words.join(" · ")) : null;
+}
+
+// --- src/60-memory-ui-details.js
+// --- p2-memory-ui: the details of the item selected in the memory graph or its list. A fact's card comes from
+// GET /memory/fact (its whole text, trust, recalls, dates and history) with Correct, Confirm, Forget and its
+// contradictions; a name lists its facts, the names it shares facts with and its notes; a note its links and text.
+
+const MemWeakWords = {
+  low_trust: "Its trust is low.",
+  never_recalled: "Recall never brought it.",
+  unconfirmed_inference: "The model inferred it and nobody confirmed it.",
+  near_duplicate: "It nearly repeats another fact.",
+  no_source: "Holographic does not know where it came from.",
+};
+
+function MemDetails(props) {
+  const sel = props.selected;
+  if (!sel) return h(EmptyState, null, "Select an item in the graph or the list to see it here.");
+  if (sel.id.indexOf("f:") === 0) return h(MemFactDetails, props);
+  const n = props.node;
+  if (!n) return h(EmptyState, null, "This item is not in the graph any more. Reload, or select another one.");
+  if (n.kind === "entity") return h(MemEntityDetails, props);
+  if (n.kind === "note") return h(MemNoteDetails, props);
+  if (n.kind === "ghost") return h(MemGhostDetails, props);
+  if (n.kind === "tag") return h(MemTagDetails, props);
+  return h(EmptyState, null, "This kind of item has no details here.");
+}
+
+/** The heading of the details. It takes the keyboard's focus when the item was opened from a list or a question. */
+function MemTitle(props) {
+  const ref = useRef(null);
+  useEffect(function () { if (props.focus && ref.current && ref.current.focus) ref.current.focus(); }, [props.focus]);
+  return h("h3", { ref: ref, tabIndex: -1, className: "poly-mem-h" }, props.children);
+}
+
+/** A link to another item of the graph, by its node id. */
+function MemNodeLink(props) {
+  const n = props.node;
+  return h("button", { type: "button", className: "poly-link poly-mem-link", onClick: function () { props.onSelect(n.id, true); } },
+    MemLabelOf(n));
+}
+
+/** The nodes at the other end of the edges of `kind` that leave (`from`) or reach this node. */
+function MemNear(props, kind, from) {
+  const id = props.node.id, out = [];
+  ((props.data && props.data.edges) || []).forEach(function (e) {
+    if (e.kind !== kind) return;
+    const other = from === "out" ? (e.source === id ? e.target : null) : from === "in" ? (e.target === id ? e.source : null)
+      : e.source === id ? e.target : e.target === id ? e.source : null;
+    if (other != null && props.index[other]) out.push({ node: props.index[other], edge: e });
+  });
+  return out;
+}
+
+/** A titled list of links, or nothing when it is empty. */
+function MemLinks(props) {
+  if (!props.items.length) return null;
+  return h(Section, { title: props.title },
+    h("ul", { className: "poly-mem-links" }, props.items.slice(0, 50).map(function (it) {
+      return h("li", { key: it.node.id }, h(MemNodeLink, { node: it.node, onSelect: props.onSelect }), it.more ? h("span", { className: "poly-muted" }, " · " + it.more) : null);
+    })),
+    props.items.length > 50 ? h("p", { className: "poly-muted poly-small" }, "And " + num(props.items.length - 50) + " more.") : null);
+}
+
+function MemFactDetails(props) {
+  const id = Number(props.selected.id.slice(2)), store = props.store;
+  const card = usePoll("/memory/fact?store=" + encodeURIComponent(store) + "&id=" + id, MemPollMs);
+  const change = MemUseChange();
+  const [text, setText] = useState(null);  // the correction being written
+  const [asking, setAsking] = useState(false);
+  const [open, setOpen] = useState(false);  // its contradictions shown
+  const f = card.data, node = props.node;
+  function changed() { card.reload(); props.onChanged(); }
+  function correct() {
+    const t = (text || "").trim();
+    if (!t) return;
+    change.run("correct", "/memory/correct", { store: store, id: id, text: t }, function (res) {
+      setText(null);
+      notify(res.status === "unchanged" ? "The text is the same, so nothing changed." : "Corrected. The old text stays in the fact's history and is never recalled again.");
+      changed();
+    });
+  }
+  function confirmIt() {
+    change.run("confirm", "/memory/confirm", { store: store, id: id }, function (res) {
+      notify(res.confirmed ? "Confirmed. Its trust is now " + MemTrust(res.trust) + "." : "You confirmed it today already, so nothing changed.");
+      changed();
+    });
+  }
+  function forget() {
+    change.run("forget", "/memory/forget", { store: store, id: id }, function () {
+      setAsking(false);
+      notify("Forgotten. It stops coming back in recall; copies in earlier chats stay where they are.");
+      props.onForgot(store, id);
+    }, function () { setAsking(false); });
+  }
+  const title = h(MemTitle, { focus: props.selected.focus }, "Fact #" + id);
+  if (!f) {
+    return h("div", { className: "poly-mem-detail" }, title,
+      node && node.text ? h("p", { className: "poly-mem-text" }, node.text) : null,
+      card.error ? h(ErrorState, { title: "Could not read this fact", error: card.error, onRetry: card.reload })
+        : h(Skeleton, { lines: 4, label: "Loading the fact" }));
+  }
+  const current = f.status === "current", conflicts = f.conflicts || [], weak = f.weak || [], versions = f.versions || [];
+  return h("div", { className: "poly-mem-detail" }, title,
+    h("p", { className: "poly-mem-text" }, f.text == null ? "Hidden: it looks like a secret or an instruction." : f.text),
+    h("div", { className: "poly-inline" },
+      h(Badge, { tone: current ? "ok" : "plain" }, current ? "current" : "ended"),
+      h(Badge, { tone: MemTrustTone[f.trust_level] || "plain" }, (f.trust_level || "unknown") + " trust"),
+      f.origin ? h(Badge, { tone: "plain" }, MemOrigins[f.origin] || f.origin) : null),
+    h(KeyValue, { items: [
+      ["Trust", MemTrust(f.trust)],
+      ["Recalled", typeof f.recalls === "number" ? plural(f.recalls, "time") + (f.last ? ", last on " + MemDay(f.last) : "") : "unknown"],
+      ["Stored", f.first ? MemDay(f.first) : null],
+      ["This version", f.rec && f.rec !== f.first ? MemDay(f.rec) : null],
+      ["Holds", f.from || f.to ? [f.from ? "from " + MemDay(f.from) : null, f.to ? "until " + MemDay(f.to) : null].filter(Boolean).join(" ") : null],
+      ["Category", f.cat || null],
+      ["Written", [f.via ? "through " + f.via : null, f.by ? "by " + f.by : null].filter(Boolean).join(" ") || null],
+      ["Confirmations", f.conf && f.conf.length ? num(f.conf.length) : null],
+      ["Merged into it", f.mergedFrom && f.mergedFrom.length ? f.mergedFrom.map(function (m) { return "#" + (m && m.id != null ? m.id : m); }).join(", ") : null],
+    ] }),
+    weak.length ? h(Section, { title: "Why it counts as weak" },
+      h("ul", { className: "poly-mem-reasons" }, weak.map(function (w) { return h("li", { key: w }, MemWeakWords[w] || w); }))) : null,
+    (f.ents || []).length ? h(Section, { title: "Names in it" },
+      h("ul", { className: "poly-mem-links" }, f.ents.map(function (e) {
+        return h("li", { key: e.id }, h("button", { type: "button", className: "poly-link poly-mem-link", onClick: function () { props.onSelect("e:" + e.id, true); } }, e.name || "name #" + e.id));
+      }))) : null,
+    (f.questions || []).length ? h("p", { className: "poly-muted poly-small" }, "Holographic asks about it: " + f.questions.join(", ") + ". The answers are under Needs your answer.") : null,
+    conflicts.length ? h("div", { className: "poly-mem-row-gap" },
+      h(Button, { variant: "ghost", "aria-expanded": open, onClick: function () { setOpen(!open); } },
+        (open ? "Hide" : "Show") + " contradictions (" + num(conflicts.length) + ")"),
+      open ? h("ul", { className: "poly-mem-asklist" }, conflicts.map(function (c) {
+        return h("li", { key: c.id, className: "poly-mem-ask" }, h(MemConflict, { conflict: c, store: store, onShow: props.onSelect, onChanged: changed }));
+      })) : null) : h("p", { className: "poly-muted poly-small" }, "No contradictions known."),
+    versions.length > 1 ? h("details", { className: "poly-mem-history" },
+      h("summary", null, "History, " + plural(versions.length, "version")),
+      h("ol", null, versions.map(function (v) {
+        return h("li", { key: v.seq }, h("span", { className: "poly-muted" }, (v.status || "") + (v.rec ? ", " + MemDay(v.rec) : "") + ": "),
+          v.text == null ? (v.status === "corrected" ? "the text before a correction, never shown" : "hidden") : v.text);
+      }))) : null,
+    h("div", { className: "poly-save-row" },
+      current && f.text != null ? h(Button, { disabled: !!change.busy || text !== null, onClick: function () { setText(f.text); } }, "Correct") : null,
+      current ? h(Button, { disabled: !!change.busy, onClick: confirmIt }, change.busy === "confirm" ? "Confirming…" : "Confirm it holds") : null,
+      h(Button, { variant: "danger", disabled: !!change.busy, onClick: function () { setAsking(true); } }, "Forget")),
+    current ? null : h("p", { className: "poly-muted poly-small" }, "It ended, so it can be forgotten but not corrected or confirmed."),
+    text !== null ? h("div", { className: "poly-mem-edit" },
+      h("label", { htmlFor: "poly-mem-correct", className: "poly-field-label" }, "The right text"),
+      h("textarea", { id: "poly-mem-correct", className: "poly-input poly-mem-textarea", rows: 3, maxLength: 2000, value: text,
+        onChange: function (e) { setText(e.target.value); } }),
+      h("p", { className: "poly-muted poly-small" }, "The old text stays in the fact's history as corrected, and recall never brings it again."),
+      h("div", { className: "poly-save-row" },
+        h(Button, { variant: "primary", disabled: !!change.busy || !text.trim(), onClick: correct }, change.busy === "correct" ? "Saving…" : "Save the correction"),
+        h(Button, { variant: "ghost", disabled: !!change.busy, onClick: function () { setText(null); } }, "Cancel"))) : null,
+    change.error ? h(Problem, { text: change.error.text }) : null,
+    h(ConfirmDialog, { open: asking, destructive: true, title: "Forget this fact?",
+      description: "“" + (f.text || "fact #" + id) + "” goes for good, with its history. That stops future recall of it; copies in earlier chats stay where they are.",
+      confirmLabel: change.busy === "forget" ? "Forgetting…" : "Forget", cancelLabel: "Keep", loading: change.busy === "forget",
+      onConfirm: function () { if (!change.busy) forget(); }, onCancel: function () { if (!change.busy) setAsking(false); } }));
+}
+
+function MemEntityDetails(props) {
+  const n = props.node;
+  const facts = MemNear(props, "about", "in").map(function (x) {
+    return { node: x.node, more: x.node.status === "ended" ? "ended" : x.node.trust_level === "weak" ? "weak trust" : null };
+  });
+  const co = MemNear(props, "co", "both").sort(function (a, b) { return (b.edge.weight || 1) - (a.edge.weight || 1); })
+    .map(function (x) { return { node: x.node, more: plural(x.edge.weight || 1, "fact") + " together" }; });
+  const notes = MemNear(props, "bridge", "out").map(function (x) { return { node: x.node, more: x.edge.by === "alias" ? "by an alias" : null }; });
+  const kind = n.type === "person" ? "Person" : n.type === "topic" ? "Topic" : "Name, kind not known";
+  return h("div", { className: "poly-mem-detail" },
+    h(MemTitle, { focus: props.selected.focus }, n.name),
+    h("div", { className: "poly-inline" }, h(Badge, { tone: "plain" }, kind),
+      n.standing === "provisional" ? h(Badge, { tone: "warn" }, "not settled") : null,
+      n.stale ? h(Badge, { tone: "plain" }, "not named lately") : null, n.hub ? h(Badge, { tone: "plain" }, "hub") : null),
+    h(KeyValue, { items: [
+      ["Facts", typeof n.facts === "number" ? plural(n.facts, "fact") + " in the store" : "unknown"],
+      ["Also called", (n.aliases || []).length ? n.aliases.join(", ") : null],
+      ["Links", typeof n.degree === "number" ? num(n.degree) : null],
+    ] }),
+    n.standing === "provisional" ? h("p", { className: "poly-muted poly-small" }, "Holographic is not sure yet that this is a name of its own: few facts name it.") : null,
+    n.hub ? h("p", { className: "poly-muted poly-small" }, "A hub: in more than " + num((props.data && props.data.hub_degree) || 40) +
+      " links. Holographic's graph recall never goes through it.") : null,
+    h(MemLinks, { title: "Its facts in the graph", items: facts, onSelect: props.onSelect }),
+    h(MemLinks, { title: "Named together with", items: co, onSelect: props.onSelect }),
+    h(MemLinks, { title: "Notes about it", items: notes, onSelect: props.onSelect }),
+    facts.length ? null : h("p", { className: "poly-muted poly-small" }, "None of its facts is in the graph as filtered."));
+}
+
+function MemNoteDetails(props) {
+  const n = props.node;
+  const [read, setRead] = useState(false);
+  const note = usePoll(read ? "/memory/note?path=" + encodeURIComponent(n.path) : null, MemPollMs);
+  const out = MemNear(props, "link", "out").map(function (x) { return { node: x.node, more: x.node.kind === "ghost" ? "no such note" : null }; });
+  const back = MemNear(props, "link", "in").map(function (x) { return { node: x.node }; });
+  const names = MemNear(props, "bridge", "in").map(function (x) { return { node: x.node }; });
+  return h("div", { className: "poly-mem-detail" },
+    h(MemTitle, { focus: props.selected.focus }, n.name),
+    h(KeyValue, { items: [
+      ["File", n.path],
+      ["Tags", (n.tags || []).length ? n.tags.map(function (t) { return "#" + t; }).join(" ") : null],
+      ["Also called", (n.aliases || []).length ? n.aliases.join(", ") : null],
+      ["Links", typeof n.links === "number" ? num(n.links) + " out, " + num(n.backlinks || 0) + " in" : null],
+    ] }),
+    h(MemLinks, { title: "Names it is about", items: names, onSelect: props.onSelect }),
+    h(MemLinks, { title: "Links to", items: out, onSelect: props.onSelect }),
+    h(MemLinks, { title: "Linked from", items: back, onSelect: props.onSelect }),
+    n.large ? h("p", { className: "poly-muted poly-small" }, "Over 1 MB: listed, not read.")
+      : !read ? h(Button, { onClick: function () { setRead(true); } }, "Show the text")
+      : note.data ? h("pre", { className: "poly-mem-note-text", tabIndex: 0, "aria-label": "Text of " + n.name }, note.data.text || "This note is empty.")
+      : note.error ? h(ErrorState, { title: "Could not read the note", error: note.error, onRetry: note.reload })
+      : h(Skeleton, { lines: 3, label: "Loading the note" }));
+}
+
+function MemGhostDetails(props) {
+  const n = props.node, from = MemNear(props, "link", "in").map(function (x) { return { node: x.node }; });
+  return h("div", { className: "poly-mem-detail" },
+    h(MemTitle, { focus: props.selected.focus }, n.name),
+    h("p", null, "No note is called “" + n.name + "”, yet " + plural(n.backlinks || from.length, "note") + " link to it. Write it, and the link works."),
+    h(MemLinks, { title: "Linked from", items: from, onSelect: props.onSelect }));
+}
+
+function MemTagDetails(props) {
+  const n = props.node, notes = MemNear(props, "tag", "in").map(function (x) { return { node: x.node }; });
+  return h("div", { className: "poly-mem-detail" },
+    h(MemTitle, { focus: props.selected.focus }, "#" + n.name),
+    h("p", null, plural(n.notes || notes.length, "note") + " in the graph carry this tag."),
+    h(MemLinks, { title: "Notes", items: notes, onSelect: props.onSelect }));
+}
+
+// --- src/61-memory-ui-answers.js
+// --- p2-memory-ui: what Holographic asks (its contradictions and the nightly review's questions) with the buttons that
+// answer them, the week's changes, and MEMORY.md and USER.md with how much of their limit they use. An answer that
+// cannot be taken back, or that changes the files every prompt carries, asks first. docs/dev/memory-ui.md.
+
+/** A fact another item names, as a link to its details. A fact the export does not show is named by its number. */
+function MemFactLink(props) {
+  const f = props.fact || {};
+  const words = props.label || (f.text == null ? "fact #" + f.id + " (its text is not shown)" : f.text);
+  return h("button", { type: "button", className: "poly-link poly-mem-link", onClick: function () { props.onShow("f:" + f.id, true); } },
+    words, f.status === "ended" ? " (ended)" : "");
+}
+
+/** Which of two contradicting facts recall puts first, and why (Holographic's relies.why). */
+const MemRelies = {
+  weight: "with its trust and age it weighs more",
+  floor: "the other's trust is below the floor search uses, so recall never finds that one",
+};
+const MemReliesNone = {
+  tie: "Recall weighs both the same, so either can come first.",
+  neither_found: "Recall finds neither: both are below the trust floor search uses.",
+  rerank: "The reranker orders them by each question's words, so either can come first.",
+  settings_unknown: "Holographic's settings could not be read, so which one recall puts first is not known.",
+};
+
+function MemQuestionsCard(props) {
+  const d = props.data, conflicts = d.conflicts || [], questions = d.questions || [];
+  const [all, setAll] = useState(false);
+  const n = conflicts.length + questions.length, cap = all ? n : 10;
+  return h(Card, { title: "Needs your answer", label: "Needs your answer", className: "poly-mem-asks",
+    extra: n ? h(Badge, { tone: "warn" }, plural(n, "question")) : null },
+    !n ? h(EmptyState, null, d.problem ? "Holographic cannot answer now, so what it asks is not known." :
+      "Holographic asks nothing now. Contradictions between facts and the nightly review's questions show up here.") : null,
+    conflicts.length ? h(Section, { title: "Contradictions (" + num(conflicts.length) + ")" },
+      h("ul", { className: "poly-mem-asklist" }, conflicts.slice(0, cap).map(function (c) {
+        return h("li", { key: c.id, className: "poly-mem-ask" }, h(MemConflict, { conflict: c, store: props.store, onShow: props.onShow, onChanged: props.onChanged }));
+      }))) : null,
+    questions.length && conflicts.length < cap ? h(Section, { title: "From the nightly review (" + num(questions.length) + ")" },
+      h("ul", { className: "poly-mem-asklist" }, questions.slice(0, cap - conflicts.length).map(function (q) {
+        return h("li", { key: q.id, className: "poly-mem-ask" }, h(MemQuestion, { question: q, store: props.store, onShow: props.onShow, onChanged: props.onChanged }));
+      }))) : null,
+    n > cap ? h(Button, { variant: "ghost", onClick: function () { setAll(true); } }, "Show all " + num(n)) : null);
+}
+
+/** One contradiction: the two facts, which one recall relies on, and the side that no longer holds. Holographic ends
+    that fact: recall leaves it out and its history stays. */
+function MemConflict(props) {
+  const c = props.conflict, change = MemUseChange();
+  const sides = [["A", c.a || {}], ["B", c.b || {}]], on = c.relies ? c.relies.on : null, why = c.relies ? c.relies.why : null;
+  function end(f) {
+    change.run(f.id, "/memory/end", { store: props.store, id: f.id }, function () {
+      notify("Ended fact #" + f.id + ". Recall leaves it out; its history stays.");
+      props.onChanged();
+    });
+  }
+  const first = sides.filter(function (s) { return s[1].id === on; })[0];
+  return h("div", { className: "poly-mem-conflict" },
+    h("ol", { className: "poly-mem-pair" }, sides.map(function (s) {
+      return h("li", { key: s[0] }, h("span", { className: "poly-mem-side" }, s[0] + ":"), " ", h(MemFactLink, { fact: s[1], onShow: props.onShow }),
+        s[1].id === on ? h(Badge, { tone: "plain" }, "recall puts it first") : null);
+    })),
+    h("p", { className: "poly-muted poly-small" }, first && MemRelies[why] ? "Recall puts " + first[0] + " first: " + MemRelies[why] + "."
+      : MemReliesNone[why] || "Which one recall puts first is not known."),
+    h("div", { className: "poly-inline poly-mem-answers" }, sides.map(function (s) {
+      const f = s[1];
+      if (f.status === "ended") return null;
+      return h(Button, { key: s[0], disabled: !!change.busy, "aria-label": s[0] + " no longer holds: " + (f.text == null ? "fact #" + f.id : f.text),
+        onClick: function () { end(f); } }, change.busy === f.id ? "Ending…" : s[0] + " no longer holds");
+    })),
+    change.error ? h(Problem, { text: change.error.text }) : null);
+}
+
+/** One of the nightly review's questions, by its kind. */
+function MemQuestion(props) {
+  const q = props.question;
+  if (q.kind === "merge") return h(MemMergeQuestion, props);
+  if (q.kind === "memory_conflict") return h(MemEntryQuestion, props);
+  if (q.kind === "relevant") return h(MemRelevantQuestion, props);
+  if (q.kind === "queue") return h(MemQueueQuestion, props);
+  return h("p", { className: "poly-small" }, "Holographic asks something this page does not know (" + String(q.kind) + "). Update Polytropos to answer it here.");
+}
+
+function MemMergeQuestion(props) {
+  const q = props.question, keep = q.keep || {}, copy = q.copy || {}, change = MemUseChange();
+  const [asking, setAsking] = useState(false);
+  function merge() {
+    change.run("merge", "/memory/merge", { store: props.store, question: q.id, keep: keep.id, copy: copy.id }, function () {
+      setAsking(false);
+      notify("Merged fact #" + copy.id + " into #" + keep.id + ".");
+      props.onChanged();
+    }, function () { setAsking(false); });
+  }
+  const extra = q.extra || [];
+  return h("div", null,
+    h("p", { className: "poly-mem-q" }, "These two facts look the same. Merge them?"),
+    h("ol", { className: "poly-mem-pair" },
+      h("li", null, h("span", { className: "poly-mem-side" }, "Keep:"), " ", h(MemFactLink, { fact: keep, onShow: props.onShow })),
+      h("li", null, h("span", { className: "poly-mem-side" }, "Merge in:"), " ", h(MemFactLink, { fact: copy, onShow: props.onShow }))),
+    q.covered ? h("p", { className: "poly-muted poly-small" }, "Every word of the second is in the first.")
+      : extra.length ? h("p", { className: "poly-muted poly-small" }, "Only the second says: " + extra.join(", ") + ". Merging keeps the first one's text, so recall no longer brings those words.") : null,
+    q.current === false ? h("p", { className: "poly-small" }, "One of the two changed since Holographic asked, so this question no longer applies. The nightly review asks again if they still look the same.")
+      : h("div", { className: "poly-inline poly-mem-answers" },
+        h(Button, { disabled: !!change.busy, "aria-label": "Merge them: keep fact #" + keep.id + ", merge in fact #" + copy.id, onClick: function () { setAsking(true); } }, "Merge them")),
+    change.error ? h(Problem, { text: change.error.text }) : null,
+    h(ConfirmDialog, { open: asking, title: "Merge fact #" + copy.id + " into #" + keep.id + "?",
+      description: "Holographic keeps #" + keep.id + " and recall stops bringing #" + copy.id + ". The second's history stays under its own number. This cannot be undone here.",
+      confirmLabel: change.busy ? "Merging…" : "Merge", cancelLabel: "Keep both", loading: !!change.busy,
+      onConfirm: function () { if (!change.busy) merge(); }, onCancel: function () { if (!change.busy) setAsking(false); } }));
+}
+
+/** A MEMORY.md entry quoted by a question, masked as the server masks the file. */
+function MemQuote(props) {
+  return h("blockquote", { className: "poly-mem-quote" }, props.text == null ? "(the entry is not shown)" : props.text);
+}
+
+const MemStale = "The entry is no longer in MEMORY.md as written, so this question is out of date.";
+
+/** A fact against a MEMORY.md entry: the fact holds (the entry goes) or the entry holds (the fact ends). */
+function MemEntryQuestion(props) {
+  const q = props.question, fact = q.fact || {}, change = MemUseChange();
+  const [asking, setAsking] = useState(false);
+  function remove() {
+    change.run("remove", "/memory/builtin", { file: "MEMORY.md", key: q.key, action: "remove" }, function () {
+      setAsking(false);
+      notify("Removed the entry from MEMORY.md.");
+      props.onChanged();
+    }, function () { setAsking(false); });
+  }
+  function end() {
+    change.run("end", "/memory/end", { store: props.store, id: fact.id }, function () {
+      notify("Ended fact #" + fact.id + ". Recall leaves it out; its history stays.");
+      props.onChanged();
+    });
+  }
+  return h("div", null,
+    h("p", { className: "poly-mem-q" }, "A fact and a MEMORY.md entry disagree. Which one holds?"),
+    h("p", { className: "poly-small" }, h("span", { className: "poly-mem-side" }, "Fact:"), " ", h(MemFactLink, { fact: fact, onShow: props.onShow })),
+    h("div", { className: "poly-small" }, h("span", { className: "poly-mem-side" }, "MEMORY.md:"), h(MemQuote, { text: q.entry })),
+    q.key == null ? h("p", { className: "poly-muted poly-small" }, MemStale) : h("div", { className: "poly-inline poly-mem-answers" },
+      h(Button, { disabled: !!change.busy, onClick: function () { setAsking(true); } }, "The fact holds: remove the entry"),
+      fact.status === "ended" ? null : h(Button, { disabled: !!change.busy, onClick: end }, change.busy === "end" ? "Ending…" : "The entry holds: end the fact")),
+    change.error ? h(Problem, { text: change.error.text }) : null,
+    h(ConfirmDialog, { open: asking, destructive: true, title: "Remove this entry from MEMORY.md?",
+      description: "“" + (q.entry || "") + "” goes from the file for good. Hermes puts MEMORY.md in every prompt, so no model reads it again.",
+      confirmLabel: change.busy ? "Removing…" : "Remove", cancelLabel: "Keep it", loading: !!change.busy,
+      onConfirm: function () { if (!change.busy) remove(); }, onCancel: function () { if (!change.busy) setAsking(false); } }));
+}
+
+/** A MEMORY.md entry nobody mentioned for a while: still relevant? */
+function MemRelevantQuestion(props) {
+  const q = props.question, change = MemUseChange();
+  const [asking, setAsking] = useState(false);
+  function remove() {
+    change.run("remove", "/memory/builtin", { file: "MEMORY.md", key: q.key, action: "remove" }, function () {
+      setAsking(false);
+      notify("Removed the entry from MEMORY.md.");
+      props.onChanged();
+    }, function () { setAsking(false); });
+  }
+  return h("div", null,
+    h("p", { className: "poly-mem-q" }, "Still relevant? " + (typeof q.last_mention_days === "number"
+      ? "No chat mentioned this MEMORY.md entry for " + plural(q.last_mention_days, "day") + "." : "No chat mentioned this MEMORY.md entry for a while.")),
+    h(MemQuote, { text: q.text }),
+    q.key == null ? h("p", { className: "poly-muted poly-small" }, MemStale) : h("div", { className: "poly-inline poly-mem-answers" },
+      h(Button, { variant: "danger", disabled: !!change.busy, onClick: function () { setAsking(true); } }, "Remove it from MEMORY.md"),
+      h("span", { className: "poly-muted poly-small" }, "To keep it, leave it: nothing changes.")),
+    change.error ? h(Problem, { text: change.error.text }) : null,
+    h(ConfirmDialog, { open: asking, destructive: true, title: "Remove this entry from MEMORY.md?",
+      description: "“" + (q.text || "") + "” goes from the file for good. Hermes puts MEMORY.md in every prompt, so no model reads it again.",
+      confirmLabel: change.busy ? "Removing…" : "Remove", cancelLabel: "Keep it", loading: !!change.busy,
+      onConfirm: function () { if (!change.busy) remove(); }, onCancel: function () { if (!change.busy) setAsking(false); } }));
+}
+
+/** Writes to long-term memory that Hermes holds until the person approves them: counts only, never their text. */
+function MemQueueQuestion(props) {
+  const q = props.question;
+  return h("div", null,
+    h("p", { className: "poly-mem-q" }, plural(q.writes || 0, "write") + " to long-term memory " + ((q.writes || 0) === 1 ? "waits" : "wait") +
+      " for your approval" + (q.oldest ? ", the oldest since " + MemDay(q.oldest) : "") + "." +
+      (q.unreadable ? " " + plural(q.unreadable, "file") + " of them could not be read." : "")),
+    h(CopyCommand, { command: "/memory pending", note: "Type it in a chat with Hermes, then /memory approve or /memory reject with an id, or all." }));
+}
+
+const MemWeekWords = { new: "New", chg: "Changed", end: "Ended", conf: "Confirmed", del: "Forgotten", mrg: "Merged", night: "Nightly review" };
+
+/** Holographic's week: what changed, day by day, newest first. */
+function MemWeekCard(props) {
+  const [all, setAll] = useState(false);
+  const week = props.data.week || [], shown = all ? week : week.slice(0, 30);
+  const days = [];
+  shown.forEach(function (e, i) {
+    const d = String(e.d || "");
+    if (!days.length || days[days.length - 1].d !== d) days.push({ d: d, items: [], key: d + "/" + days.length });
+    days[days.length - 1].items.push({ e: e, key: d + "/" + i });
+  });
+  return h(Card, { title: "This week", className: "poly-mem-week" },
+    !week.length ? h(EmptyState, null, props.data.problem ? "Holographic cannot answer now, so its week is not known." : "Nothing changed this week.")
+      : h("ol", { className: "poly-mem-days" }, days.map(function (day) {
+        return h("li", { key: day.key },
+          h("h4", { className: "poly-section-title" }, MemDay(day.d, true)),
+          h("ul", { className: "poly-mem-changes" }, day.items.map(function (it) {
+            return h("li", { key: it.key }, h(MemChange, { e: it.e, onShow: props.onShow }));
+          })));
+      })),
+    week.length > shown.length ? h(Button, { variant: "ghost", onClick: function () { setAll(true); } }, "Show all " + num(week.length)) : null);
+}
+
+/** One line of the week. */
+function MemChange(props) {
+  const e = props.e, word = h("span", { className: "poly-mem-side" }, (e.k === "chg" && e.how === "corrected" ? "Corrected" : MemWeekWords[e.k] || e.k) + ":");
+  const fact = function (id, text) { return h(MemFactLink, { fact: { id: id, text: text }, onShow: props.onShow }); };
+  if (e.k === "new" || e.k === "chg" || e.k === "end") return h("span", null, word, " ", fact(e.f, e.text));
+  if (e.k === "conf") return h("span", null, word, " ", fact(e.f, e.text), e.by ? " by " + e.by : null);
+  if (e.k === "del") return h("span", null, word, " fact #" + e.id + ". Its text went with it.");
+  if (e.k === "mrg") return h("span", null, word, " fact #" + e.from + " into ", h(MemFactLink, { fact: { id: e.into }, label: "fact #" + e.into, onShow: props.onShow }));
+  if (e.k === "night") {
+    const alerts = e.alerts || [], stats = e.stats || {};
+    const told = Object.keys(stats).map(function (k) { return k.replace(/_/g, " ") + " " + num(stats[k]); });
+    return h("span", null, word, " it ran" + (alerts.length ? ", with " + plural(alerts.length, "alert") + " (" + alerts.join(", ").replace(/_/g, " ") + ")" : "") +
+      (told.length ? ". " + told.join(", ") : "") + ".");
+  }
+  return h("span", null, word);
+}
+
+/** MEMORY.md and USER.md: how much of its limit each uses, its entries, and a warning by file and line where an entry
+    looks like a secret (the page shows such an entry masked, never the secret). */
+function MemBuiltinCard(props) {
+  const files = props.data.builtin || [];
+  return h(Card, { title: "Always in the prompt", className: "poly-mem-builtin" },
+    h("p", { className: "poly-muted poly-small poly-mem-lead" }, "Hermes puts MEMORY.md and USER.md in every system prompt, so every model reads them, cloud models too."),
+    files.length ? files.map(function (f) { return h(MemBuiltinFile, { key: f.name, file: f, onChanged: props.onChanged }); })
+      : h(EmptyState, null, "This profile has neither MEMORY.md nor USER.md yet. Hermes writes them when the agent saves something there."));
+}
+
+function MemBuiltinFile(props) {
+  const f = props.file, items = f.items, chars = f.chars || 0, limit = f.limit;
+  const pct = limit ? Math.round((chars / limit) * 100) : null;
+  const tone = pct == null ? undefined : pct > 100 ? "bad" : pct >= 90 ? "warn" : "ok";
+  return h(Section, { title: f.name, className: "poly-mem-file" },
+    h("div", { className: "poly-mem-use" },
+      pct != null ? h(Bar, { value: Math.min(100, pct), tone: tone }) : null,
+      h("span", { className: "poly-small poly-mem-use-text" }, num(chars) + (limit ? " of " + num(limit) + " characters (" + num(pct) + "%)" : " characters"))),
+    limit && chars > limit ? h(Problem, { text: f.name + " is over its limit of " + num(limit) + " characters. Remove or shorten entries." }) : null,
+    f.checked === false ? h("p", { className: "poly-muted poly-small" }, "No secret check ran: Hermes's redaction is not available here, so entries show as written.") : null,
+    !items ? MemPlainEntries(f.entries || [])
+      : !items.length ? h("p", { className: "poly-muted poly-small" }, "No entries.")
+      : h("ul", { className: "poly-mem-entries" }, items.map(function (it) {
+        return h("li", { key: it.key }, h(MemEntry, { file: f, item: it, onChanged: props.onChanged }));
+      })));
+}
+
+/** Entries from a server that sends no items: the text only, nothing to act on. */
+function MemPlainEntries(entries) {
+  if (!entries.length) return h("p", { className: "poly-muted poly-small" }, "No entries.");
+  return h("ul", { className: "poly-mem-entries" }, entries.map(function (text, i) { return h("li", { key: i }, h("p", { className: "poly-mem-text" }, text)); }));
+}
+
+const MemLines = function (l) { return l && l.length ? (l[0] === l[l.length - 1] ? "line " + l[0] : "lines " + l[0] + "–" + l[l.length - 1]) : null; };
+
+/** One entry: its text, its lines, a secret warning, and Edit, Mask and Remove. Every change asks first: these files
+    go to every model with each turn. */
+function MemEntry(props) {
+  const f = props.file, it = props.item, change = MemUseChange();
+  const [text, setText] = useState(null);  // the edit being written
+  const [asking, setAsking] = useState(null);  // "remove", "mask" or "edit"
+  const secret = (it.secret_lines || []).length > 0;
+  function run(action) {
+    const body = { file: f.name, key: it.key, action: action };
+    if (action === "edit") body.text = text.trim();
+    change.run(action, "/memory/builtin", body, function () {
+      setAsking(null);
+      setText(null);
+      notify(action === "remove" ? "Removed the entry from " + f.name + "." : action === "mask" ? "Masked the secret in " + f.name + "." : "Saved the entry in " + f.name + ".");
+      props.onChanged();
+    }, function () { setAsking(null); });
+  }
+  const asks = {
+    remove: { title: "Remove this entry from " + f.name + "?", description: "“" + it.text + "” goes from the file for good, and no model reads it again.", label: "Remove", busy: "Removing…" },
+    mask: { title: "Mask the secret in " + f.name + "?", description: "Hermes replaces the secret on " + MemLines(it.secret_lines) + " with its redaction mark, in the file itself. The secret is gone from it for good.", label: "Mask", busy: "Masking…" },
+    edit: { title: "Save this entry in " + f.name + "?", description: "Every model reads the new text with each turn from now on.", label: "Save", busy: "Saving…" },
+  };
+  const ask = asking ? asks[asking] : null;
+  const editId = "poly-mem-edit-" + f.name.replace(/\W/g, "") + "-" + it.key;
+  return h("div", { className: "poly-mem-entry" },
+    h("p", { className: "poly-mem-text" }, it.text),
+    h("p", { className: "poly-muted poly-small" }, f.name + ", " + MemLines(it.lines)),
+    secret ? h("p", { className: "poly-mem-secret", role: "note" }, h(StatusDot, { state: "warn" }),
+      " " + f.name + " " + MemLines(it.secret_lines) + (it.secret_lines.length === 1 ? " looks" : " look") + " like a secret, so the page shows the entry masked. " +
+      "Every model reads the file as it is.") : null,
+    text !== null ? h("div", { className: "poly-mem-edit" },
+      h("label", { htmlFor: editId, className: "poly-field-label" }, "New text"),
+      h("textarea", { id: editId, className: "poly-input poly-mem-textarea", rows: 3, maxLength: 5000, value: text, onChange: function (e) { setText(e.target.value); } }),
+      h("div", { className: "poly-save-row" },
+        h(Button, { variant: "primary", disabled: !!change.busy || !text.trim() || text.trim() === it.text, onClick: function () { setAsking("edit"); } }, "Save"),
+        h(Button, { variant: "ghost", disabled: !!change.busy, onClick: function () { setText(null); } }, "Cancel")))
+      : h("div", { className: "poly-inline poly-mem-answers" },
+        secret ? null : h(Button, { variant: "ghost", disabled: !!change.busy, "aria-label": "Edit the entry: " + it.text, onClick: function () { setText(it.text); } }, "Edit"),
+        secret && f.checked ? h(Button, { disabled: !!change.busy, "aria-label": "Mask the secret in the entry on " + MemLines(it.lines), onClick: function () { setAsking("mask"); } }, "Mask the secret") : null,
+        h(Button, { variant: "ghost", disabled: !!change.busy, "aria-label": "Remove the entry: " + it.text, onClick: function () { setAsking("remove"); } }, "Remove")),
+    change.error ? h(Problem, { text: change.error.text }) : null,
+    h(ConfirmDialog, { open: !!ask, destructive: asking !== "edit", title: ask ? ask.title : "", description: ask ? ask.description : "",
+      confirmLabel: ask ? (change.busy ? ask.busy : ask.label) : "", cancelLabel: "Cancel", loading: !!change.busy,
+      onConfirm: function () { if (!change.busy && asking) run(asking); }, onCancel: function () { if (!change.busy) setAsking(null); } }));
+}
 
 // --- src/70-slot-analytics.js
 // --- the card on Hermes's Analytics page: where the router's requests went
