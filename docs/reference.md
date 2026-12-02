@@ -287,6 +287,23 @@ With `save_traces: true`, the default, the router appends one JSON line per requ
 
 At 5 MB the file moves to `router-traces.jsonl.1`, which replaces the older one, so the traces take at most about 10 MB. `status` and `/polytropos` show this profile's last line. Set `save_traces: false` to stop writing them.
 
+<!-- router WP: how a request ended, its timing, and the live turns -->
+A line also says how the request ended and when things happened, in fields that older lines lack:
+
+| Field | Meaning |
+|---|---|
+| `ended` | `done`; `cut`, a stream that broke off after text reached Hermes or ended without a finish reason; `stopped`, when Hermes stopped the turn; `failed`, when no model answered |
+| `ended_why` | Why a stream was cut: `guard_stop`, `no finish reason`, or the failure, as in `failed` |
+| `pressure` | The memory reading at which the memory guard stopped the local model in mid-answer |
+| `ttft_ms` | From the start of the request to the first text or tool call of a stream |
+| `thinking_ms` | How long a stream reasoned before its first text or tool call |
+| `classifier_why` | Why the classifier gave no route: `ambiguous`, `guard`, `fit`, `guard_stop`, or its failure |
+
+Each `failed` entry also has `t`, when the router tried that model in ms from the start of the request, and `ms`, how long the try took; when the memory guard stopped a local model, `why` is `guard_stop` and `pressure` holds the reading. Each `skipped` entry has `t`. A request that no model answered has no `slot`, also a stream that broke off before any text, and its `error` says why. The session, platform and turn come from headers that the polytropos plugin adds to each request to the router, which the router takes out before it forwards the request.
+
+While a turn runs, the router also keeps a record of it next to the traces, in the folder `live`, and sends it to the Desktop app: see [Live routing](dev/live.md). The dashboard reads it at `/api/plugins/polytropos/live`.
+<!-- end router WP -->
+
 ### Steps
 
 With `show_steps: true`, the default, the router puts its steps in front of the reasoning of each reply, as a block of short lines without message text or keys.

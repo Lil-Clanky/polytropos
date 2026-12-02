@@ -125,7 +125,8 @@ A running gateway keeps the old plugin code until it restarts. Hermes prints `he
 
 ## What the router shows
 
-While a turn runs, the router shows its steps as the reasoning of the reply. Hermes shows reasoning as a thinking block in the desktop app, the TUI and the CLI by default, and on a chat platform such as WhatsApp or Telegram only when `display.show_reasoning` is on for that platform. A block looks like this.
+<!-- router WP: the steps arrive with the answer (audit 170) -->
+When the answer starts, the router shows its steps so far as the reasoning of the reply: the classifier, skipped and failed models, and the model that answers. Before that, during the classifier call or a retry, the reply shows nothing yet. Hermes shows reasoning as a thinking block in the desktop app, the TUI and the CLI by default, and on a chat platform such as WhatsApp or Telegram only when `display.show_reasoning` is on for that platform. A block looks like this.
 
 ```
 Polytropos router
