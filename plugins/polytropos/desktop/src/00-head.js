@@ -1,5 +1,6 @@
-/* Polytropos in Hermes Desktop: a page, a status bar item, a settings page and two palette commands, on the same
-   /api/plugins/polytropos routes as the web dashboard's tab, through ctx.rest. Plain React through Hermes's plugin
+/* Polytropos in Hermes Desktop: the live route above the input, a page, a status bar item, a settings page, palette
+   commands and marks in the model menu and the chat list, on the same /api/plugins/polytropos routes as the web
+   dashboard's tab, through ctx.rest. Plain React through Hermes's plugin
    SDK, no JSX. scripts/build_desktop.py joins these files in name order into ../plugin.js and writes its imports and
    its export, so no file here imports or exports anything. All text is set as text, never as HTML. */
 

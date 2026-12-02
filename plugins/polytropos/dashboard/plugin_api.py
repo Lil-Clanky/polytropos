@@ -1005,3 +1005,43 @@ def polymetis_explain(response: Response, body: Any = Body(default=None)):
         overrides[key] = value
     return _pm(response, lambda: polymetis_panel.explain(_home(), message, platform.lower(), overrides))
 # --- end p2-polymetis-ui
+# --- p2-desktop: what the Hermes Desktop half asks beyond the routes above (docs/dev/desktop.md)
+dk = importlib.import_module(_pkg.__name__ + ".desktop_view")
+
+
+@router.get("/desktop/models")
+def desktop_models():
+    """Where each of the router's models runs, for the marks in the Desktop's model menu."""
+    return {"provider": "polytropos-router", "marks": dk.model_marks(board.router_config(_home()))}
+
+
+@router.get("/desktop/sessions")
+def desktop_sessions(ids: str = Query("", max_length=13_000)):
+    """/sessions/models for the Desktop's chat list, each chat with the sessions its compactions continued it in."""
+    try:
+        wanted = live.session_ids(ids)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    home = _home()
+    chains = dk.lineages(home / "state.db", wanted)
+    every = list(dict.fromkeys(i for root in wanted for i in chains[root]))
+    found = live.session_models(board.traces(str(home)), every, board.router_config(home))["sessions"]
+    return {"sessions": dk.merge_sessions(found, chains, wanted)}
+
+
+@router.get("/desktop/glance")
+def desktop_glance():
+    """Today's counts and the lowest free quota pools, for the Desktop's status bar; the pools also go to the TUI
+    widget's file. At most once a minute is enough: the tally and the quota are cached."""
+    home = _home()
+    try:
+        pools = dk.lowest_pools(freellmapi_quota())
+    except Exception as error:  # FreeLLMAPI's check failed: the glance says so, the counts still come
+        pools = dk.lowest_pools({"available": False, "reason": f"FreeLLMAPI could not be asked: {type(error).__name__}"})
+    dk.save_glance(str(home), pools)
+    try:
+        today = tally.tally(str(home), 1).get("totals")
+    except Exception:  # an unreadable tally: unknown, not zero
+        today = None
+    return {"today": today, "pools": pools}
+# --- end p2-desktop

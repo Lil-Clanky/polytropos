@@ -2,19 +2,12 @@
    said in words as well as by a dot's colour. */
 
 const TONE_WORD = { good: "ok", warn: "warning", bad: "problem", muted: "off" };
-
-function ago(t) {
-  const s = Math.max(0, Date.now() / 1000 - t);
-  return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago"
-    : Math.round(s / 86400) + " d ago";
-}
-function modelOf(slot) { return slot.slice(slot.indexOf("/") + 1); }
-function upstreamOf(slot) { return slot.slice(0, slot.indexOf("/")); }
-function pct(part, whole) { return whole ? Math.round((100 * part) / whole) : 0; }
+// ago, modelOf, upstreamOf, pct and the skip words come from the dashboard's 12-format.js (SHARED in build_desktop.py)
 
 /** The checks in /status, as the web dashboard's health tiles judge them. `short` is the status bar's text for a fault. */
 function checks(s) {
   const r = s.router || {}, fl = s.freellmapi || {}, ol = s.ollama || [], g = s.guard || {}, mem = s.memory || {};
+  const flHealth = fl.health || {}, flMissing = flHealth.state === "not_installed";  // not installed is not "down"
   return [
     { title: "Router", tone: !r.installed ? "bad" : r.default ? "good" : "warn",
       short: !r.installed ? "Router not installed" : r.default ? null : "Router not in use",
@@ -22,8 +15,8 @@ function checks(s) {
         : (r.default ? "Hermes sends its requests through it" : "Installed, but Hermes uses another model provider")
           + (r.version ? ", v" + r.version : "") },
     { title: "FreeLLMAPI", tone: !fl.running ? "bad" : fl.healthy ? "good" : "warn",
-      short: !fl.running ? "FreeLLMAPI down" : fl.healthy ? null : "FreeLLMAPI not ready",
-      line: !fl.running ? "Not running"
+      short: !fl.running ? (flMissing ? "FreeLLMAPI not installed" : "FreeLLMAPI down") : fl.healthy ? null : "FreeLLMAPI not ready",
+      line: !fl.running ? (flMissing ? "Not installed" : flHealth.state === "port_moved" ? flHealth.title || "Moved to another port" : "Not running")
         : fl.healthy ? "Healthy" + (fl.ready != null ? ", " + fl.ready + (fl.ready === 1 ? " provider" : " providers") + " ready" : "")
           : "Answers, but " + (fl.reason || "is not ready") },
     { title: "Ollama", tone: !ol.length ? "muted" : ol.every((o) => o.running) ? "good" : "bad",

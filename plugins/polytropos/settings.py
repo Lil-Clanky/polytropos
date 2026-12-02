@@ -103,6 +103,7 @@ def view(config: dict, *, models: list[str], polymetis_skills: list[str], polyme
                               "default_route": cfg.default_route, "channel_hints": dict(cfg.channel_hints),
                               "classifier": classifier, "show_steps": cfg.show_steps, "save_traces": cfg.save_traces,
                               "cloud_window_default": cfg.cloud_window_default, "memory_to_cloud": cfg.memory_to_cloud,
+                              "ponytail_local": getattr(cfg, "ponytail_local", "strip"),  # p2-desktop
                               "context_windows": {u["name"]: u["context_window"] for u in upstreams}},
                    "upstreams": upstreams, "custom_upstreams": isinstance(raw, dict) and "upstreams" in raw,
                    "problem": problem,
@@ -309,3 +310,9 @@ def recorded(key: str) -> bool:
     """Whether uninstall should put a key back: Polytropos's own settings and the memory settings it writes, not
     Polymetis's, which stays installed after Polytropos goes."""
     return key.startswith((ROUTER + ".", POLYTROPOS + ".", MEMORY_STORE + "."))
+
+
+# --- p2-desktop: the Desktop's settings page switches ponytail's rules for local models (router setting ponytail_local).
+# Last in the module and once only, since p2-ponytail adds the key near the top too; the functions read it when called.
+ROUTER_KEYS = tuple(dict.fromkeys(ROUTER_KEYS + ("ponytail_local",)))
+# --- end p2-desktop

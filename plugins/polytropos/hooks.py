@@ -137,6 +137,11 @@ def on_pre_api_request(session_id, provider, base_url, **kwargs) -> None:
 
 def on_post_llm_call(session_id, **kwargs) -> None:
     _holder.release(session_id)
+    try:  # p2-desktop: the TUI widget's free quota pools, also without Hermes Desktop [180]
+        from .desktop_view import refresh_glance
+        refresh_glance(hermes_home())
+    except Exception:  # the widget never costs a turn
+        log.debug("the glance for the TUI widget was not refreshed", exc_info=True)
 
 
 def on_session_end(session_id, **kwargs) -> None:

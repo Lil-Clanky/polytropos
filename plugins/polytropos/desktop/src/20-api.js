@@ -15,9 +15,12 @@ POLY.setup.push((ctx) => {
   ctx.onDispose(() => {
     if (live === ctx) { live = null; view.set(EMPTY); }
   });
-  const poll = () => { if (!document.hidden) refresh(watching > 0); };
+  // The health also while the window is hidden, so the notifications (75-dk-notify.js) reach a minimized Desktop;
+  // today's numbers and the last route only while they can be seen.
+  const poll = () => refresh(watching > 0 && !document.hidden);
   ctx.setInterval(poll, POLL_MS);
-  ctx.addEventListener(document, "visibilitychange", poll);
+  // back in view: the health, and the live turns at once (25-dk-live.js) instead of at their next tick
+  ctx.addEventListener(document, "visibilitychange", () => { if (!document.hidden) { poll(); DkWake(); } });
   // The half lives on when the Desktop switches profile or connection, and ctx.rest asks the one shown at each call:
   // start over, a tick later, once Hermes points its requests there.
   const restart = () => { view.set(EMPTY); ctx.setTimeout(poll, 0); };
