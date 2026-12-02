@@ -14,4 +14,6 @@
 .poly-ach-share-title { margin: 0; font-family: var(--poly-display); font-size: 1.1rem; font-weight: 700; }
 .poly-ach-share-panel > p { margin: 0; font-size: 0.86rem; }
 .poly-ach-share-body { position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+/* in Hermes's dialog, whose header and footer pad themselves and whose content does not: the card keeps their inset */
+.poly-ach-share:not(.poly-ach-share-panel) > .poly-ach-share-body { padding: 8px 16px 0; }
 .poly-ach-share-card { display: block; width: 100%; max-width: 720px; height: auto; border: 1px solid var(--poly-line); }

@@ -3,6 +3,7 @@ with what the router did per local day. The router writes it, the dashboard read
 its profile, like the live turn files, so every profile can share the folder."""
 
 import datetime as _dt
+import hashlib
 from pathlib import Path
 
 from . import livefiles, paths
@@ -27,7 +28,30 @@ def new_day() -> dict:
     return {"requests": 0, "local": 0, "cloud": 0, "failed": 0, "cut": 0, "stopped": 0,
             "tokens": {"local": tokens(), "cloud": tokens()}, "served_by": {}, "providers": {}, "models": {},
             "classifier": {"calls": 0, "skipped": 0, "failed": 0}, "memory": {"stripped": 0, "dropped": 0},
-            "ponytail_stripped": 0, "local_streak": 0, "first": None, "last": None}
+            "ponytail_stripped": 0, "free_tokens": 0, "rescued": 0, "local_chats": {}, "local_streak": 0,
+            "first": None, "last": None}
+
+
+def chat_key(session: str) -> str:
+    """A chat as the tally and the achievements keep it: a short hash of its session id, never the id itself."""
+    return hashlib.sha256(session.encode("utf-8")).hexdigest()[:16]
+
+
+def went_on(record: dict) -> bool:
+    """FreeLLMAPI went on to another model: a failed hop names a model other than the one that answered."""
+    via, hops = record.get("served_by"), record.get("hops")
+    if not isinstance(via, str) or not via or not isinstance(hops, list):
+        return False
+    return any(isinstance(hop, dict) and isinstance(hop.get("model"), str) and hop["model"].lower() != via.lower()
+               for hop in hops)
+
+
+def rescued(record: dict) -> bool:
+    """Another model answered after one failed, and the answer was not cut: the router went on to the next model (the
+    answering slot is not among those it fell back from, else it kept a broken first answer), or FreeLLMAPI did."""
+    slot, fell = record.get("slot"), record.get("fell_back_from")
+    router = isinstance(fell, list) and bool(fell) and slot not in fell
+    return record.get("ended") != "cut" and (router or went_on(record))
 
 
 def merge(into: dict, day: dict, top: bool = True) -> dict:

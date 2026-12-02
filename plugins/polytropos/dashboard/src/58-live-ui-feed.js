@@ -125,18 +125,18 @@ function LiveChatHref(session) {
   return basePath() + "/chat?" + next.toString();
 }
 
-/** A link to a chat in Hermes, named by its title, else its session id. A plain click stays in the app; the click
-    does not reach a row around it. */
+/** A link to a chat in Hermes, named by its title, else "Untitled chat" as Ponytail names it, the id in its tooltip.
+    A plain click stays in the app; the click does not reach a row around it. */
 function LiveChatLink(props) {
   const href = LiveChatHref(props.session), title = props.title;
-  return h("a", { href: href, className: "poly-link poly-live-chat" + (title ? "" : " poly-mono"),
+  return h("a", { href: href, className: "poly-link poly-live-chat" + (title ? "" : " poly-muted"),
     title: title ? title + " (session " + props.session + ")" : "Session " + props.session,
     onClick: function (e) {
       if (e.stopPropagation) e.stopPropagation();
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
       navigate(href);
-    } }, title || props.session);
+    } }, title || "Untitled chat");
 }
 
 /** The chat of a turn: a link to it, and its platform. */

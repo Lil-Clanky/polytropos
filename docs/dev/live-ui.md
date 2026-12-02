@@ -33,6 +33,7 @@ The titles Hermes gave the chats that the live views name, so a row says "Fix th
   read-only (`mode=ro`) with a timeout of 0.5 s and closed again within the request, so it never changes the store and
   never opens another profile's. Hermes keeps the store in WAL mode; SQLite reads it so while Hermes holds it open,
   and when the `-wal` and `-shm` files are gone it makes them again, as for any reader.
+- `Cache-Control: no-store` (chat titles).
 - A chat without a title, an id that is not in the store, a missing, locked or broken store, or a store of another
   shape: the id is left out. The answer is never an error for these, so the page shows the ids.
 - A title has its runs of white space made one space and is cut to 120 characters, the last one `…`.
@@ -54,7 +55,7 @@ seconds of a running turn count from the server's `started`.
 | `LiveIsRunning(t)`, `LiveRunningTurns(feed)` | whether a turn object runs; the running ones, newest first as the server sends them |
 | `LiveTurnKey(x)` | `turn:<session>:<turn>` for a turn object or a trace line; `line:<keyOf(line)>` for a line without a turn id: from a router before 0.4.0, or of a turn the router named itself (`r<hex>` for a request of no known turn, `m<ms>` for a Hermes that names none; [live.md](live.md)), whose lines carry `turn: null` |
 | `LiveUseTitles(ids)` | a function from session id to its title, `""` while unknown. It asks `/sessions/titles` for the ids no component asked yet, up to 100 at a time, and an id without a title again after a minute, since Hermes titles a chat after its first answer. After a 404 it asks nothing more. |
-| `LiveChatHref(id)`, `LiveChatLink`, `LiveChatOf` | Hermes's address of a chat, `<base>/chat?resume=<id>`, keeping `profile` from the URL; the link (title, else the id; a plain click moves within the dashboard and does not reach a row around it); the link with the platform, or "no chat id" |
+| `LiveChatHref(id)`, `LiveChatLink`, `LiveChatOf` | Hermes's address of a chat, `<base>/chat?resume=<id>`, keeping `profile` from the URL; the link (title, else "Untitled chat" in the muted style, as Ponytail names it, with the id in its tooltip; a plain click moves within the dashboard and does not reach a row around it); the link with the platform, or "no chat id" |
 | `LiveClock(t)`, `LiveMoment(t)` | a time to the second in the page's language (`<html lang>`), with the date when it is not today; the full moment, for a `title` |
 | `LiveBeat()` | the dot that beats next to the word "running" |
 
@@ -167,10 +168,12 @@ Desktop receives it, with `LiveModelOfTurn`.
   in this slot no props. A resumed chat has `?resume=<session id>` in the address (Hermes keeps it there and changes it
   in place), read at every render: then only turns and lines of that session count. A new chat has none: then any
   turn or line with a session counts, and one without (a request of no chat) does not. With no such turn in `/live`
-  it reads the trace lines (`/traces?limit=50&kind=all`, every 60 s) and takes the newest that counts. The `title` and
-  a text for screen readers say whose turn it is: "this chat" for a resumed one (with: reload the page when Hermes
-  goes on under a new session, as after it compressed the chat, since the address keeps the old id until then), else
-  "this profile", since with several chats it can be another one. Nothing while it loads, without `/live` or without
+  it reads the trace lines (`/traces?limit=50&kind=all`, every 60 s) and takes the newest that counts. The `title`
+  says whose turn it is: "this chat" for a resumed one, which a text for screen readers repeats (with: reload the page
+  when Hermes goes on under a new session, as after it compressed the chat, since the address keeps the old id until
+  then), else "this profile", since with several chats it can be another one. A new chat's strip names its chat
+  "newest chat" and shows the note "With several chats this can be another one." to everyone, so the caveat needs no
+  hover. Nothing while it loads, without `/live` or without
   a turn that counts; a line with Try again when `/live` fails.
 - **`sessions:top`.** Today's turns from `/summary?days=7` (its requests when today's lines name no turn), the share a
   model on this machine answered, the failures and a link to the tab, because Hermes's own Sessions page names only

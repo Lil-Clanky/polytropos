@@ -77,7 +77,27 @@ def test_a_day_counts_what_the_router_did(tmp_path):
         "models": {"auto": 3, "complex": 1, "local": 2},
         "classifier": {"calls": 2, "skipped": 1, "failed": 1},
         "memory": {"stripped": 1, "dropped": 1}, "ponytail_stripped": 1, "local_streak": 2,
+        "free_tokens": 57, "rescued": 0, "local_chats": {},  # FreeLLMAPI's own counts, even of a cut answer
         "first": stamp(t), "last": stamp(t + 300)}}
+
+
+def test_a_day_keeps_what_the_achievements_count_after_the_traces_rotate(tmp_path):
+    day = TODAY - dt.timedelta(days=1)
+    t = at(day, 10)
+    data = counted(
+        tmp_path,
+        answered(t, CLOUD, usage={"in": 6000, "out": 4000}, fell_back_from=[LOCAL], session="s3"),  # rescued, free
+        answered(t + 1, CLOUD, served_by="groq/llama-3.3-70b", hops=[{"model": "gemini/gemini-2.5-flash"}]),
+        answered(t + 2, CLOUD, fell_back_from=[LOCAL], ended="cut"),  # cut: no rescue
+        answered(t + 3, CLOUD, fell_back_from=[CLOUD]),  # the router kept a broken first answer: no rescue
+        answered(t + 4, "ollama/qwen3:8b-cloud", usage={"in": 9, "out": 1}),  # not FreeLLMAPI: no free tokens
+        answered(t + 5, LOCAL, session="s1"), answered(t + 6, LOCAL, session="s1"), answered(t + 7, LOCAL, session="s2"),
+        answered(t + 8, LOCAL, session=""),
+        {"time": t + 9, "model": "auto", "slot": None, "ended": "failed", "session": "s4", "fell_back_from": [LOCAL]})
+    got = data["days"][day.isoformat()]
+    assert (got["free_tokens"], got["rescued"]) == (10_000, 2)
+    assert got["local_chats"] == {tallyfile.chat_key("s1"): 2, tallyfile.chat_key("s2"): 1}
+    assert "s1" not in json.dumps(data), "a chat is kept as a hash"
 
 
 def test_the_local_streak_runs_across_midnight_and_a_failure(tmp_path):

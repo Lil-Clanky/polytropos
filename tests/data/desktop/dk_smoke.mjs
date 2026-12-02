@@ -353,11 +353,11 @@ says(page.text(), "qwen3:8b, local");
 await key("ArrowLeft");
 assert.equal(selected(), "Overview");
 await key("End");
-assert.equal(selected(), "FreeLLMAPI");
+assert.equal(selected(), "Setup");
 await key("ArrowRight");
 assert.equal(selected(), "Now");
 await key("ArrowLeft");
-assert.equal(selected(), "FreeLLMAPI");
+assert.equal(selected(), "Setup");
 
 // Overview: the health, what needs attention with its fixes, today, the doctor and the versions
 await tab("Overview");

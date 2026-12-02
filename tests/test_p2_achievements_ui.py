@@ -89,6 +89,12 @@ def test_the_manifest_offers_the_pre_main_and_overlay_slots():
     assert 'POLY.views.push({ id: "achievements", label: "Achievements", order: 85, Component: AchView });' in bundle
 
 
+def test_the_share_card_keeps_the_dialogs_inset():
+    # Hermes's DialogContent has no padding of its own: without this the card image touches both edges
+    css = (DASHBOARD / "dist" / "style.css").read_text(encoding="utf-8")
+    assert ".poly-ach-share:not(.poly-ach-share-panel) > .poly-ach-share-body { padding: 8px 16px 0; }" in css
+
+
 @needs_node
 def test_the_desktop_says_new_unlocks_once(tmp_path):
     source = DESKTOP_PLUGIN.read_text(encoding="utf-8")

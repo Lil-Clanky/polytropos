@@ -25,7 +25,7 @@ BY_HAND = ("desktop",)  # steps only the user can mark done: Hermes Desktop keep
 NOT_UP = ("not_installed", "not_running", "port_moved")  # FreeLLMAPI states in which nothing answers
 READY = ("ok", "skipped", "na")
 # actions after which the gateway needs a restart to load what changed
-RESTART = {"install.memory", "ponytail.install", "ponytail.set_level", "install.rtk"}
+RESTART = {"install.memory", "ponytail.install", "install.rtk"}
 DESKTOP = ("Hermes Desktop has a Polytropos half: the route above the composer, a status chip and a Polytropos page. It "
            "stays off until you switch it on: in Hermes Desktop open Capabilities, Plugins, and turn on Polytropos. A "
            "half that is new to Desktop shows after Rescan there, the palette's Reload desktop plugins, or a restart. "
@@ -259,13 +259,14 @@ def _level_action() -> dict | None:
         arg = next((name for name, values in a.args.items() if "lite" in tuple(values)), None)
     except TypeError:  # an argument checked another way
         arg = None
-    return {"id": a.id, "label": a.label, "arg": arg, "restart": True} if arg else None
+    # ponytail reads its config.json on every turn, so a new level needs no restart (docs/dev/ponytail.md)
+    return {"id": a.id, "label": a.label, "arg": arg, "restart": False} if arg else None
 
 
 def ponytail_env(home: Path, environ=os.environ) -> dict:
     """What ponytail's level depends on, as this profile's gateway reads it when it starts: PONYTAIL_DEFAULT_MODE from
-    the profile's .env, where `hermes config set` and ponytail.set_level write it, and the folders of ponytail's
-    config.json. This process's own PONYTAIL_DEFAULT_MODE never counts: one dashboard serves every profile, and that
+    the profile's .env, where `hermes config set` writes it, and the folders of ponytail's config.json, where
+    ponytail.set_level writes the level. This process's own PONYTAIL_DEFAULT_MODE never counts: one dashboard serves every profile, and that
     value came from the profile it started in."""
     env = {name: environ[name] for name in ("XDG_CONFIG_HOME", "APPDATA") if environ.get(name)}
     try:

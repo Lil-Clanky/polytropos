@@ -93,6 +93,7 @@ def client(tmp_home, monkeypatch):
 def test_the_route_serves_the_profiles_titles(client):
     got = client.get("/api/plugins/polytropos/sessions/titles", params={"ids": " 20261202_101500_ab12 ,nope,20261202_101500_ab12"})
     assert got.status_code == 200 and got.json() == {"titles": {"20261202_101500_ab12": "Plan the trip"}}
+    assert got.headers["cache-control"] == "no-store"  # chat titles stay out of the browser's cache
 
 
 @pytest.mark.parametrize("ids", ["", " , ", "a b", "a;DROP TABLE sessions", "x" * 129, ",".join(f"s{i}" for i in range(101))])

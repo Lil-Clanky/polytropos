@@ -37,7 +37,8 @@ one whole), mode 0600, about 1 KB per day with requests.
   "providers": {"ollama": 9, "groq": 3, "freellmapi": 1},
   "models": {"auto": 12, "local": 2},
   "classifier": {"calls": 5, "skipped": 0, "failed": 1},
-  "memory": {"stripped": 4, "dropped": 1}, "ponytail_stripped": 9, "local_streak": 6,
+  "memory": {"stripped": 4, "dropped": 1}, "ponytail_stripped": 9, "free_tokens": 10524, "rescued": 1,
+  "local_chats": {"3f1c0e1b2a9d8c7e": 7, "9a0b1c2d3e4f5a6b": 2}, "local_streak": 6,
   "first": "2026-12-02T08:14:03+01:00", "last": "2026-12-02T17:52:40+01:00"}}}
 ```
 
@@ -69,6 +70,9 @@ line). Every request of the router counts once, a request of a tool loop too; th
 | `memory.stripped` | int | 1 when stored memories stayed out of its request to a cloud model (`memory_to_cloud: strip`) |
 | `memory.dropped` | int | 1 when recalled memory was left out of its request so that it fit a local model's window |
 | `ponytail_stripped` | int | 1 when ponytail's rules were left out of its request to a local model (`ponytail_local: strip`) |
+| `free_tokens` | int | `usage.in + usage.out` when FreeLLMAPI answered it (a `slot` that starts with `freellmapi/`, `local` not true) and sent both counts, a cut answer too. For Free Lunch |
+| `rescued` | int | 1 when another model answered after one failed and the answer was not `cut`: the router went on (`fell_back_from` is not empty and does not hold the answering `slot`), or FreeLLMAPI did (a `hops` entry names a `model` other than `served_by`). `tallyfile.rescued`, which the achievements' trace scan uses too. For Fallback Survivor |
+| `local_chats` | object | 1 to `tallyfile.chat_key(session)`, the first 16 hex digits of the SHA-256 of the chat's session id, when a model on this machine answered it and its line names a session. Never the id itself. For Open Weights Pilgrim, which counts each chat once across days |
 | `local_streak` | int | the highest `streak` that a request of the day reached. A run that began on an earlier day counts in full |
 | `first`, `last` | string or null | the moment the day's first and last request ended, ISO 8601 local time with its offset, to the second |
 

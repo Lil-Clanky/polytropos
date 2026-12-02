@@ -696,13 +696,14 @@ live_ui = importlib.import_module(_pkg.__name__ + ".live_ui")
 
 
 @router.get("/sessions/titles")
-def session_titles(ids: str = Query("", max_length=13_000)):
+def session_titles(response: Response, ids: str = Query("", max_length=13_000)):
     """{"titles": {id: title}} for 1 to 100 of this profile's chats, from Hermes's session store; ids as for
     /sessions/models."""
     try:
         wanted = live.session_ids(ids)
     except ValueError as error:
         return _LiveJSON({"error": str(error)}, status_code=400)
+    response.headers["Cache-Control"] = "no-store"  # chat titles: not for the browser's disk cache
     return live_ui.titles(_home(), wanted)
 # --- end p2-live-ui
 # --- p2-memory-ui: the Memory view's answers to Holographic's open questions. Shapes: docs/dev/memory-ui.md.

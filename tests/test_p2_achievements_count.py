@@ -226,6 +226,34 @@ def test_trace_lines_count_chats_free_tokens_and_rescues_once(profile):
                                                                        iso(t0 + 20))]
 
 
+def test_the_tally_counts_chats_free_tokens_and_rescues_whose_trace_lines_rotated_out(profile):
+    home, state = profile
+    s1, s2 = tallyfile.chat_key("s1"), tallyfile.chat_key("s2")
+    write_traces(state, [])
+    write_tally(state, str(home), {
+        D0.isoformat(): {**DAY0, "free_tokens": 6000, "rescued": 1, "local_chats": {s1: 2}},
+        D1.isoformat(): {**DAY1, "free_tokens": 5000, "rescued": 1, "local_chats": {s1: 1, s2: 1}}})
+    view = look(home, state)
+    assert [badge(view, i)["value"] for i in ("open_weights_pilgrim", "free_lunch", "fallback_survivor")] == \
+        [2, 11_000, 2], "a chat in two days counts once"
+    assert [badge(view, i)["tier"] for i in ("open_weights_pilgrim", "free_lunch", "fallback_survivor")] == \
+        ["Copper", "Copper", "Copper"]
+    saved = json.loads(ach.path(home).read_text())
+    assert saved["carry"]["until"] == D0.isoformat() and not saved["carry"]["day"]["local_chats"], \
+        "a folded day's chats stay out of the carry"
+    assert set(saved["trace"]["sessions"]) == {s1, s2}
+    again = look(home, state)
+    assert [badge(again, i)["value"] for i in ("open_weights_pilgrim", "free_lunch", "fallback_survivor")] == \
+        [2, 11_000, 2], "each counts once, also after its day went into the carry"
+    # a chat the traces counted first is the same chat in the tally
+    write_traces(state, [{"time": NOW - 60, "profile": str(home), "session": "s3", "slot": "ollama/qwen3:8b",
+                          "local": True}])
+    write_tally(state, str(home), {D1.isoformat(): {**DAY1, "local_chats": {s1: 1, s2: 1}},
+                                   TODAY.isoformat(): {"requests": 1, "local": 1, "last": stamp(TODAY, 17),
+                                                       "local_chats": {tallyfile.chat_key("s3"): 1}}})
+    assert badge(look(home, state), "open_weights_pilgrim")["value"] == 3
+
+
 def test_the_carry_keeps_the_days_the_tally_drops_and_counts_each_once(profile):
     home, state = profile
     old = TODAY - dt.timedelta(days=380)

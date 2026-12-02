@@ -105,6 +105,9 @@ function has(H, tree, texts, what) {
   texts.forEach(function (t) { H.assert(text.indexOf(t) >= 0, what + ": shows " + JSON.stringify(t) + " in " + JSON.stringify(text.slice(0, 2000))); });
 }
 
+/** The session that a row's chat link names in its tooltip: an untitled chat shows "Untitled chat". */
+function chatOf(H, tree) { const a = H.findAll(tree, H.hasClass("poly-live-chat"))[0]; return a ? a.props.title : ""; }
+
 function map(H, tree, i) {
   const maps = H.findAll(tree, function (n) { return n.props["aria-label"] === "Route of this turn"; });
   return i == null ? maps : maps[i];
@@ -114,7 +117,9 @@ async function nowCard(H) {
   const NOW = H.NOW, running = { "GET /live": { turns: [thinking(NOW), toolLoop(NOW)], now: NOW } };
   let v = await show(H, { routes: running });
   H.clean(v.root, v.tree, "live-ui running");
-  has(H, v.tree, ["2 turns running", "Thinking on cerebras/qwen-3-235b in the cloud", "Answering on qwen3:8b locally", "Plan the trip", "20261202_093000_cd34", "desktop"], "the Now card");
+  has(H, v.tree, ["2 turns running", "Thinking on cerebras/qwen-3-235b in the cloud", "Answering on qwen3:8b locally", "Plan the trip", "Untitled chat", "desktop"], "the Now card");
+  const untitled = H.findOne(v.tree, function (n) { return n.tag === "a" && H.textOf(n) === "Untitled chat"; }, "a chat without a title");
+  H.assert(untitled.props.title === "Session 20261202_093000_cd34" && H.hasClass("poly-muted")(untitled), "named as Ponytail names it, its id in the tooltip");
   H.assert.strictEqual(map(H, v.tree).length, 2, "a route map per running turn");
   has(H, map(H, v.tree, 0), ["Route: complex route", "classifier · 0.4 s", "Passed over: qwen3:8b", "too big for its window: needs 19k, window 8.2k",
     "Tried: auto", "stored memory stayed on this machine", "FreeLLMAPI tried: llama-3.3-70b", "groq, rate limited after 0.1 s", "2 more models",
@@ -213,7 +218,7 @@ async function routingLog(H) {
   v = await show(H, { url: "/polytropos?view=log", routes: { "GET /live": { turns: [], now: NOW }, "GET /traces": { rows: lines, more: false } } });
   rows = H.findAll(v.tree, function (n) { return n.tag === "tr" && n.props.tabIndex === 0; });
   H.assert.strictEqual(rows.length, 1, "two requests of one turn are one row");
-  has(H, rows[0], ["s-50", "telegram", "local", "cloud", "llama-3.3-70b", "1 failed", "3.5k / 340", "7.9 s", "2 requests"], "the turn's row");
+  has(H, rows[0], ["Untitled chat", "telegram", "local", "cloud", "llama-3.3-70b", "1 failed", "3.5k / 340", "7.9 s", "2 requests"], "the turn's row");
   H.click(rows[0]);
   v.tree = await v.root.settle(v.roots);
   H.clean(v.root, v.tree, "live-ui replay");
@@ -228,10 +233,11 @@ async function routingLog(H) {
   // titles from a server without the route: the ids, asked once
   v = await show(H, { url: "/polytropos?view=log", routes: Object.assign({ "GET /sessions/titles": 404 }, running) });
   H.clean(v.root, v.tree, "live-ui no titles");
-  has(H, v.tree, ["20261202_101500_ab12", "abc123456"], "ids without titles");
+  const named = H.findAll(v.tree, function (n) { return n.tag === "a" && H.textOf(n) === "Untitled chat"; }).map(function (n) { return n.props.title; });
+  H.assert(named.indexOf("Session 20261202_101500_ab12") >= 0, "chats without titles say Untitled chat, their ids in the tooltip: " + named);
   v.tree = await v.root.settle(v.roots);
   H.assert.strictEqual(v.env.calls.filter(function (c) { return c.url.indexOf(H.API + "/sessions/titles") === 0; }).length, 1, "a server without titles is asked once");
-  H.ok("live-ui: chats by id where the server has no titles");
+  H.ok("live-ui: untitled chats where the server has no titles");
 }
 
 function logRows(H, tree) { return H.findAll(tree, function (n) { return n.tag === "tr" && n.props.tabIndex === 0; }); }
@@ -283,11 +289,11 @@ async function routerNamed(H) {
   H.clean(v.root, v.tree, "live-ui router-named turns");
   let rows = logRows(H, v.tree);
   H.assert.strictEqual(rows.length, 2, "two router-named turns and their lines: two rows");
-  H.assert(!rows.some(H.hasClass("poly-live-row-running")) && H.textOf(rows[0]).indexOf("s-70") >= 0 && H.textOf(rows[1]).indexOf("no chat id") >= 0, "the lines' rows");
+  H.assert(!rows.some(H.hasClass("poly-live-row-running")) && H.textOf(rows[0]).indexOf("Untitled chat") >= 0 && H.textOf(rows[1]).indexOf("no chat id") >= 0, "the lines' rows");
   // before its line is in, such a turn is a row of its own
   v = await show(H, { url: "/polytropos?view=log", routes: { "GET /live": { turns: [hooks, aux], now: NOW }, "GET /traces": { rows: [lineOf(aux)], more: false } } });
   rows = logRows(H, v.tree);
-  H.assert(rows.length === 2 && H.textOf(rows[0]).indexOf("s-70") >= 0, "a finished turn whose line is not in yet stays a row");
+  H.assert(rows.length === 2 && H.textOf(rows[0]).indexOf("Untitled chat") >= 0, "a finished turn whose line is not in yet stays a row");
   H.ok("live-ui: turns the router named itself are one row each");
 }
 
@@ -307,7 +313,8 @@ async function filtered(H) {
   const rows = logRows(H, v.tree);
   H.assert.strictEqual(rows.length, 2, "two failed requests of one turn are two rows");
   rows.forEach(function (r) {
-    has(H, r, ["s-9", "UpstreamDown", "1.0 s"], "a failed request");
+    has(H, r, ["Untitled chat", "UpstreamDown", "1.0 s"], "a failed request");
+    H.assert.strictEqual(chatOf(H, r), "Session s-9");
     H.assert(H.textOf(r).indexOf("requests") < 0, "a request's row counts no requests");
   });
   has(H, v.tree, ["Requests, newest first."], "the table says its rows are requests");
@@ -337,7 +344,7 @@ async function vias(H) {
   let rows = logRows(H, v.tree);
   H.assert.strictEqual(rows.length, 5, "the live turn and four replayed ones");
   [["s-80", "FreeLLMAPI's cache"], ["s-t-81", "FreeLLMAPI's cache"], ["s-t-82", "FreeLLMAPI's replay of an earlier answer"], ["s-t-83", fusion], ["s-t-84", "mistral-small"]]
-    .forEach(function (c, i) { has(H, rows[i], c, "what answered behind auto, row " + i); });
+    .forEach(function (c, i) { H.assert.strictEqual(chatOf(H, rows[i]), "Session " + c[0]); has(H, rows[i], c.slice(1), "what answered behind auto, row " + i); });
   H.click(rows[0]);
   v.tree = await v.root.settle(v.roots);
   has(H, map(H, v.tree, 0), ["Answered: FreeLLMAPI's cache", "no model asked"], "the cache in the live turn's map");
@@ -366,7 +373,8 @@ async function stoppedTurn(H) {
   H.clean(v.root, v.tree, "live-ui stopped turn");
   const rows = H.findAll(v.tree, function (n) { return n.tag === "tr" && n.props.tabIndex === 0; });
   H.assert.strictEqual(rows.length, 1, "a finished turn of /live whose trace lines are not in yet is a row");
-  has(H, rows[0], ["s-60", "discord", "complex", "channel hint: discord", "Stopped by Hermes", "none", "3.0 s"], "a stopped turn");
+  H.assert.strictEqual(chatOf(H, rows[0]), "Session s-60");
+  has(H, rows[0], ["Untitled chat", "discord", "complex", "channel hint: discord", "Stopped by Hermes", "none", "3.0 s"], "a stopped turn");
   H.click(rows[0]);
   v.tree = await v.root.settle(v.roots);
   H.clean(v.root, v.tree, "live-ui stopped turn open");
@@ -383,9 +391,10 @@ async function strips(H) {
   let v = await show(H, { url: "/chat", routes: { "GET /live": { turns: [thinking(NOW), toolLoop(NOW)], now: NOW } } }, chat);
   H.clean(v.root, v.tree, "live-ui chat strip");
   const strip = H.findOne(v.tree, H.hasClass("poly-live-strip"), "the chat strip");
-  has(H, strip, ["Polytropos", "Thinking on cerebras/qwen-3-235b in the cloud", "chat", "Plan the trip", "Routing log"], "the chat strip");
+  has(H, strip, ["Polytropos", "Thinking on cerebras/qwen-3-235b in the cloud", "newest chat", "Plan the trip", "Routing log"], "the chat strip");
   H.assert(strip.props.title.indexOf("newest turn of this profile") >= 0 && strip.props.title.indexOf("which chat is on screen") >= 0, "its tooltip says whose turn it is");
-  H.assert(H.textOf(strip).indexOf("Hermes does not tell plugins which chat is on screen") >= 0, "and so does its text for screen readers");
+  const note = H.findOne(strip, H.hasClass("poly-live-strip-note"), "the note on whose turn it is");
+  H.assert(H.textOf(note) === "With several chats this can be another one." && !H.hasClass("poly-sr")(note), "and a note says so to everyone, without hover");
   H.assert(H.findAll(strip, H.hasClass("poly-live-mini")).length === 1 && H.findAll(strip, function (n) { return n.props["aria-label"] === "Route of this turn"; }).length === 0, "a small map, its words beside it");
   H.assert.strictEqual(H.findOne(strip, function (n) { return n.tag === "a" && H.textOf(n) === "Routing log"; }, "the tab link").props.href, "/polytropos?view=log");
   // idle: the last turn /live keeps, else the newest trace line, in one line
@@ -406,6 +415,7 @@ async function strips(H) {
   H.clean(v.root, v.tree, "live-ui chat strip resumed");
   const own = H.findOne(v.tree, H.hasClass("poly-live-strip"), "the resumed chat's strip");
   has(H, own, ["Last route: simple route · answered by qwen3:8b locally · 2.3 s", "Plan the trip", "the newest turn of this chat"], "the resumed chat's strip");
+  H.assert(H.textOf(own).indexOf("newest chat") < 0 && H.findAll(own, H.hasClass("poly-live-strip-note")).length === 0, "a resumed chat's strip names its own chat");
   H.assert(H.textOf(own).indexOf("Answering") < 0 && own.props.title.indexOf("newest turn of this chat") >= 0 && own.props.title.indexOf("which chat is on screen") < 0,
     "another chat's running turn does not take the strip, and the tooltip names this chat");
   const chatLines = { rows: [

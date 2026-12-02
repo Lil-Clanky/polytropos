@@ -2608,35 +2608,43 @@ function DoctorFix(props) {
   return m ? h(CopyCommand, { command: m[1], note: m[3] }) : h("div", { className: "poly-muted" }, props.text);
 }
 
-const DOCTOR_TONE = { fail: "bad", warn: "warn", ok: "ok", info: "plain" };
-
 function DoctorCard(props) {
   const [state, setState] = useState({ running: false, error: null, open: false, last: null, lines: [] });
   const last = state.last || (props.status || {}).doctor;  // the status is cached for a few seconds
   const counts = (last && last.counts) || {};
-  const poll = useRef(null);
-  useEffect(function () { return function () { clearTimeout(poll.current); }; }, []);
+  const poll = useRef(null), alive = useRef(true);
+  useEffect(function () { alive.current = true; return function () { alive.current = false; clearTimeout(poll.current); }; }, []);
+  function again() {  // while the page is hidden, wait until it shows again, as usePoll does
+    if (!document.hidden) { poll.current = setTimeout(watch, 2000); return; }
+    document.addEventListener("visibilitychange", function on() {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", on);
+      if (alive.current) watch();
+    });
+  }
   function watch() {
     api("/doctor").then(function (d) {
-      if (d.running) { poll.current = setTimeout(watch, 2000); return; }
+      if (!alive.current) return;
+      if (d.running) { again(); return; }
       const stopped = d.error || null;  // the server's verdict, by its own clock, with the run's output
       setState(function (s) { return Object.assign({}, s, { running: false, last: d.last, open: true, error: stopped, lines: stopped ? d.lines || [] : [] }); });
       notify(stopped ? "The doctor stopped early" : "Doctor finished", stopped ? "error" : "success");
       props.reload();
-    }, function (e) { setState(function (s) { return Object.assign({}, s, { running: false, error: problem(e) }); }); });
+    }, failed);
   }
+  function failed(e) { if (alive.current) setState(function (s) { return Object.assign({}, s, { running: false, error: problem(e) }); }); }
   function run() {
     setState(function (s) { return Object.assign({}, s, { running: true, error: null, lines: [] }); });
-    post("/doctor").then(watch, function (e) { setState(function (s) { return Object.assign({}, s, { running: false, error: problem(e) }); }); });
+    post("/doctor").then(watch, failed);
   }
   const results = (last && last.results) || [];
   const order = { fail: 0, warn: 1, info: 2, ok: 3 };
   const sorted = results.slice().sort(function (a, b) { return order[a.status] - order[b.status]; });
   return h(Card, { title: "Doctor", className: state.running ? "poly-running" : "",
-    extra: h(Button, { onClick: run, disabled: state.running, "aria-busy": state.running }, h(Icon, { name: "stethoscope" }), state.running ? " Running…" : " Run doctor") },
+    extra: h(Button, { onClick: run, disabled: state.running, "aria-busy": state.running }, h(Icon, { name: "stethoscope" }), state.running ? " Running the doctor…" : " Run the doctor") },
     h("div", { className: "poly-doctor-line" },
       last ? [h("span", { key: "t" }, "Last run " + ago(last.time)),
-        ["fail", "warn", "ok", "info"].filter(function (k) { return counts[k]; }).map(function (k) { return h(Badge, { key: k, tone: DOCTOR_TONE[k] }, counts[k] + " " + k); })]
+        ["fail", "warn", "ok", "info"].filter(function (k) { return counts[k]; }).map(function (k) { return h(Badge, { key: k, tone: PartsDoctorLookOf(k)[0] }, PartsDoctorCount(k, counts[k])); })]
         : h("span", { className: "poly-muted" }, "Not run from here yet. It checks FreeLLMAPI, the programs, the router settings and this machine; it starts no services.")),
     h(Problem, { text: state.error }),
     state.lines.length ? h("details", { className: "poly-job-log" }, h("summary", null, "Show the output"), h("pre", null, state.lines.join("\n"))) : null,
@@ -2646,7 +2654,8 @@ function DoctorCard(props) {
         return h("li", { key: i, className: "poly-doctor-" + r.status, style: { "--poly-i": i } },
           h("span", { className: "poly-doctor-status" }, r.status),
           h("span", null, h("strong", null, r.label), r.detail ? ": " + r.detail : "", r.fix ? h(DoctorFix, { text: r.fix }) : null));
-      }))) : null);
+      }))) : null,
+    h("p", { className: "poly-doctor-more" }, h(ViewLink, { view: "doctor" }, "Open the Doctor view ", h(Icon, { name: "arrow" }))));
 }
 
 POLY.views.push({ id: "overview", label: "Overview", order: 10, Component: Overview });
@@ -4850,18 +4859,18 @@ function LiveChatHref(session) {
   return basePath() + "/chat?" + next.toString();
 }
 
-/** A link to a chat in Hermes, named by its title, else its session id. A plain click stays in the app; the click
-    does not reach a row around it. */
+/** A link to a chat in Hermes, named by its title, else "Untitled chat" as Ponytail names it, the id in its tooltip.
+    A plain click stays in the app; the click does not reach a row around it. */
 function LiveChatLink(props) {
   const href = LiveChatHref(props.session), title = props.title;
-  return h("a", { href: href, className: "poly-link poly-live-chat" + (title ? "" : " poly-mono"),
+  return h("a", { href: href, className: "poly-link poly-live-chat" + (title ? "" : " poly-muted"),
     title: title ? title + " (session " + props.session + ")" : "Session " + props.session,
     onClick: function (e) {
       if (e.stopPropagation) e.stopPropagation();
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
       navigate(href);
-    } }, title || props.session);
+    } }, title || "Untitled chat");
 }
 
 /** The chat of a turn: a link to it, and its platform. */
@@ -5395,7 +5404,7 @@ function OnbLevel(props) {
     if (la) args[la.arg] = level;
     apply = entry && entry.available === true
       ? h(ActionButton, { key: level, action: entry, label: "Use level " + level, args: args,
-        onDone: function (result, error) { if (!error && props.onRestart) props.onRestart(); ctx.recheck(); } })
+        onDone: function (result, error) { if (!error && la.restart && props.onRestart) props.onRestart(); ctx.recheck(); } })
       : h(CopyCommand, { key: level, command: String(it.level_command || "").replace("{level}", level), note: "then restart the gateway" });
   }
   return h("div", { className: "poly-onb-level" },
@@ -8019,6 +8028,8 @@ const PartsDoctorLook = { fail: ["bad", "bad", "Problem", "problem"], warn: ["wa
   info: ["plain", "off", "Note", "note"], ok: ["ok", "ok", "OK", null] };
 
 function PartsDoctorLookOf(status) { return PartsDoctorLook[status] || ["plain", "off", String(status || "unknown")]; }
+/** A badge's words for `n` checks of status `k`: "2 problems", "9 OK". The Overview's doctor card says the same. */
+function PartsDoctorCount(k, n) { const look = PartsDoctorLookOf(k); return look[3] ? plural(n, look[3]) : num(n) + " OK"; }
 function PartsDoctorRankOf(status) { return status in PartsDoctorRank ? PartsDoctorRank[status] : 4; }
 
 /** Run the whole doctor: the server's doctor.run, followed through GET /parts/doctor, whose output shows below. */
@@ -8106,8 +8117,7 @@ function PartsDoctorView() {
         h(PartsDoctorRun, { byId: byId, actions: actions, running: running, onStarted: function () { setFast(true); reload(); } }),
         r ? h("span", null, "Last run " + ago(r.time)) : null,
         ["fail", "warn", "info", "ok"].filter(function (k) { return counts[k]; }).map(function (k) {
-          const look = PartsDoctorLookOf(k);
-          return h(Badge, { key: k, tone: look[0] }, look[3] ? plural(counts[k], look[3]) : num(counts[k]) + " OK");
+          return h(Badge, { key: k, tone: PartsDoctorLookOf(k)[0] }, PartsDoctorCount(k, counts[k]));
         })),
       h(PartsDoctorOutput, { doc: d })),
     !r ? h(Card, null, h(EmptyState, null, running ? "The doctor runs for the first time in this profile. Its results show here when it ends."
@@ -9959,8 +9969,8 @@ POLY.slots.push({ slot: "env:top", Component: FlEnvCard });
 // --- the strip on Hermes's Chat page (slot chat:top, p2-live-ui): the newest running turn of the chat as a small route
 // map with what it does now; when nothing runs, its last route in one line. Hermes gives a plugin there no props. A
 // resumed chat names itself in the address (?resume=<id>), so the strip follows that chat; a new chat does not, so the
-// strip shows the profile's newest turn of any chat and names it, which with several chats can be another one, as its
-// tooltip and its text for screen readers say.
+// strip shows the profile's newest turn of any chat and names it "newest chat", which with several chats can be another
+// one, as a short note beside it says to everyone and its tooltip says at length.
 
 const LiveStripTip = "Polytropos shows the newest turn of this profile here. Hermes does not tell plugins which chat is on screen, so with several chats this can be another chat than the one you see.";
 const LiveStripTipChat = "Polytropos shows the newest turn of this chat here. When Hermes goes on with the chat under a new session, as after it compressed the conversation, reload the page to follow it.";
@@ -9993,8 +10003,8 @@ function LiveChatStrip() {
     m.running ? h("span", { className: "poly-live-phase" }, words)
       : h("span", { className: "poly-live-strip-line" }, h("span", { className: "poly-muted" }, "Last route: "), LiveRouteLine(m)),
     h("span", { className: "poly-mono poly-muted" }, took != null ? seconds(took) : ago(when)),
-    m.session ? h("span", { className: "poly-live-strip-chat" }, h("span", { className: "poly-muted" }, "chat"), h(LiveChatLink, { session: m.session, title: titleOf(m.session) })) : null,
-    h("span", { className: "poly-sr" }, tip),
+    m.session ? h("span", { className: "poly-live-strip-chat" }, h("span", { className: "poly-muted" }, resume ? "chat" : "newest chat"), h(LiveChatLink, { session: m.session, title: titleOf(m.session) })) : null,
+    h("span", { className: resume ? "poly-sr" : "poly-muted poly-live-strip-note" }, resume ? tip : "With several chats this can be another one."),
     m.running ? h("span", { className: "poly-sr", role: "status" }, words) : null,
     h(ViewLink, { view: "log", className: "poly-link poly-live-strip-link" }, "Routing log"));
 }

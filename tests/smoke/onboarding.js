@@ -21,7 +21,7 @@ const PROVIDERS = [
 
 /** A profile half set up, as GET /onboarding/checklist shows it before the saved marks. */
 function liveSteps(o) {
-  const level = o.onbLevelAction ? { id: "ponytail.set_level", label: "Set ponytail's level", arg: "level", restart: true } : null;
+  const level = o.onbLevelAction ? { id: "ponytail.set_level", label: "Set ponytail's level", arg: "level", restart: false } : null;
   const steps = [
     o.onbKey ? step("freellmapi", "FreeLLMAPI runs", "ok", "It answers at http://127.0.0.1:3001, release 1.2.0.")
       : step("freellmapi", "FreeLLMAPI runs", "todo", "FreeLLMAPI is not running. Cloud models do not answer.",
@@ -267,7 +267,9 @@ async function ponytailLevel(H) {
   tree = await p.root.settle(p.roots);
   H.clean(p.root, tree, "a level set");
   H.assert.deepStrictEqual(posts(p.env), [[H.API + "/actions/ponytail.set_level", { args: { level: "lite" } }]], "the level goes as the action's argument");
-  byLabel(H, tree, "Copy the command hermes gateway restart");
+  H.assert(H.textOf(tree).indexOf("The gateway loads the change when it starts again.") < 0, "ponytail reads a new level on the next turn");
+  H.assert.strictEqual(allByLabel(H, tree, "Copy the command hermes gateway restart").length, 0, "no restart to copy");
+  H.assert.strictEqual(H.findAll(tree, H.button("Restart gateway")).length, 0, "no Restart gateway");
 
   p = await page(H, { url: "/polytropos?view=setup" });
   level(p.tree).props.onChange({ target: { value: "ultra" } });

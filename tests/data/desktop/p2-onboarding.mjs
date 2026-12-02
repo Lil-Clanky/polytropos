@@ -1,7 +1,8 @@
 // p2-onboarding in the Desktop half, in node: plugin.js with the stand-ins for React and the SDK, activated with a fake
 // ctx and a fake Polytropos API per profile. Checks that the half marks the checklist's Desktop step done and opens the
 // Polytropos page once as it starts, what the line above the composer says in each setup state, its buttons, and which
-// answers it drops. tests/test_p2_onboarding_desktop.py runs it next to plugin.mjs, react.mjs and sdk.mjs.
+// answers it drops. The page's welcome and Setup tab are in p2-onboarding-setup.mjs, whose hooks keep state.
+// tests/test_p2_onboarding_desktop.py runs it next to plugin.mjs, react.mjs and sdk.mjs.
 
 import assert from "node:assert/strict";
 import { createElement as h, effects } from "./react.mjs";
@@ -138,12 +139,12 @@ assert.deepEqual(ctx.asked, ["GET /onboarding/checklist", 'PUT /onboarding {"mar
 assert.deepEqual(calls.navigate, ["/polytropos"]);
 assert.equal(apis.default.desktop, "done");
 
-// After Later, with steps left: how far setup is, the next step, and where the checklist is.
+// After Later, with steps left: how far setup is, the next step, and the way to the page's Setup.
 let shown = await show(line);
-says(shown, "Polytropos setup: 5 of 8 steps done. Next: Connect FreeLLMAPI.", "Open Polytropos", "Don't remind me",
-     "The checklist is under Setup in the Polytropos tab of Hermes's web dashboard.");
+says(shown, "Polytropos setup: 5 of 8 steps done. Next: Connect FreeLLMAPI.", "Open Setup", "Don't remind me");
+assert.ok(!shown.includes("web dashboard"), "the checklist is on the Desktop's own page now");
 assert.equal(ctx.asked.length, 3, "a fresh answer is not asked again");
-button(line, "Open Polytropos").props.onClick();
+button(line, "Open Setup").props.onClick();
 assert.deepEqual(calls.navigate, ["/polytropos", "/polytropos"]);
 off(ctx);
 assert.equal(text(line), "", "nothing once the half is off");
@@ -170,12 +171,12 @@ for (const settings of [{ state: "seen" }, { state: "done" }, { state: "skipped"
   off(ctx);
 }
 
-// Don't remind me saves the web dashboard's Finish setup answer, and the line goes.
+// Don't remind me saves the web dashboard's Finish setup answer, then reads the checklist, and the line goes.
 apis.default = api({ desktop: "done" });
 ctx = await start();
 button(line, "Don't remind me").props.onClick();
 await settle();
-assert.equal(ctx.asked.at(-1), 'PUT /onboarding {"state":"done"}');
+assert.deepEqual(ctx.asked.slice(-2), ['PUT /onboarding {"state":"done"}', "GET /onboarding/checklist"]);
 assert.equal(apis.default.state, "done");
 assert.equal(text(line), "");
 off(ctx);
