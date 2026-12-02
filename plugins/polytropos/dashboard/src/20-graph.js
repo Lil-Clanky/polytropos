@@ -946,14 +946,15 @@
       });
     }, [order, look, selIndex, pinned, matched]);
 
+    const lang = document.documentElement.lang || undefined;  // the dashboard's language; this file stands alone, so no locale()
     const legend = useMemo(function () {
       const items = look.legend.map(function (it) {
-        return h("li", { key: (it.edge ? "e:" : "n:") + it.kind }, polyGraphSwatch(it), it.label + " " + it.count.toLocaleString("en-US"));
+        return h("li", { key: (it.edge ? "e:" : "n:") + it.kind }, polyGraphSwatch(it), it.label + " " + it.count.toLocaleString(lang));
       });
       if (look.hubs) items.push(h("li", { key: "hub" }, polyGraphSwatch({ hub: true }), "Hub, more than " + hubDegree + " links: " + look.hubs));
       if (look.groups > 1) items.push(h("li", { key: "groups" }, "Colours mark " + look.groups + " groups"));
       return items;
-    }, [look, hubDegree]);
+    }, [look, hubDegree, lang]);
 
     function go(at) {
       const i = order[at];
@@ -1003,8 +1004,8 @@
     const style = { height: typeof height === "number" ? height + "px" : height };
     if (!has) return h("div", { className: "poly-graph poly-graph-empty", style: style }, h("p", null, props.emptyText || "Nothing to show yet."));
     const shown = hover >= 0 && hover < layout.n ? hover : focused && activeIndex >= 0 ? activeIndex : selIndex;
-    const summary = (props.label ? props.label + ": " : "") + "a graph of " + layout.n.toLocaleString("en-US") + (layout.n === 1 ? " item" : " items") +
-      " and " + layout.m.toLocaleString("en-US") + (layout.m === 1 ? " link" : " links") + (look.hubs ? ", " + look.hubs + " of them hubs" : "") +
+    const summary = (props.label ? props.label + ": " : "") + "a graph of " + layout.n.toLocaleString(lang) + (layout.n === 1 ? " item" : " items") +
+      " and " + layout.m.toLocaleString(lang) + (layout.m === 1 ? " link" : " links") + (look.hubs ? ", " + look.hubs + " of them hubs" : "") +
       ". The list after it names every item.";
     function tool(label, text, onClick, extra) {
       return h("button", Object.assign({ type: "button", className: "poly-graph-btn", "aria-label": label, title: label, onClick: onClick }, extra), text);

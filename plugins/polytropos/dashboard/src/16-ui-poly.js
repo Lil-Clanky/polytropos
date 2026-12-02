@@ -64,7 +64,7 @@ function Count(props) {
   const n = props.value;
   if (!COUNTS || n !== Math.round(n) || n < 0 || n >= 1e9) return h("span", { className: "poly-count-text" }, num(n));
   return h("span", { className: "poly-count" },
-    h("span", { className: "poly-count-run poly-count-" + (n >= 1e6 ? 3 : n >= 1e3 ? 2 : 1), style: { "--poly-to": n }, "aria-hidden": "true" }),
+    h("span", { className: "poly-count-run poly-count-" + (n >= 1e6 ? 3 : n >= 1e3 ? 2 : 1), style: { "--poly-to": n, "--poly-sep": JSON.stringify(groupSep()) }, "aria-hidden": "true" }),
     h("span", { className: "poly-sr" }, num(n)));
 }
 

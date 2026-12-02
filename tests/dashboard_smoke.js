@@ -409,7 +409,7 @@ function load(options) {
     console: console, URL: URL, URLSearchParams: URLSearchParams,
     setTimeout: function () { return 0; }, clearTimeout: function () {}, setInterval: function () { return 0; }, clearInterval: function () {},
     location: location, history: history, navigation: navigation, navigator: {}, isSecureContext: false,
-    document: { hidden: false, addEventListener: function () {}, removeEventListener: function () {},
+    document: { hidden: false, documentElement: { lang: "en" }, addEventListener: function () {}, removeEventListener: function () {},
       createRange: function () { return { selectNodeContents: function () {} }; } },
     getSelection: function () { return { removeAllRanges: function () {}, addRange: function () {} }; },
     CSS: { registerProperty: function () {} },
@@ -880,6 +880,20 @@ async function doctorRun() {
   ok("a doctor run: the server's verdict, and the output of a failed run");
 }
 
+/** Numbers and dates follow the dashboard's language, which Hermes keeps on <html lang>. */
+async function dashboardLanguage() {
+  const env = load();
+  env.window.document.documentElement.lang = "de";
+  const root = env.root();
+  const tree = await root.settle([env.h(env.registered.page)]);
+  clean(root, tree, "German");
+  const text = textOf(tree);
+  assert(text.indexOf("1.234") >= 0 && text.indexOf("1,234") < 0, "numbers group the German way");
+  assert.strictEqual(findOne(tree, hasClass("poly-count-2"), "a count over a thousand").props.style["--poly-sep"], "\".\"", "so do the counters");
+  assert(text.indexOf("Montag") >= 0, "the week names its days in German");
+  ok("numbers and dates in the dashboard's language");
+}
+
 (async function main() {
   await withComponents();
   await withoutComponents();
@@ -892,6 +906,7 @@ async function doctorRun() {
   await draftsSurviveAProfileSwitch();
   await freellmapiTile();
   await doctorRun();
+  await dashboardLanguage();
   const H = { assert: assert, load: load, fixtures: fixtures, textOf: textOf, findAll: findAll, findOne: findOne,
     hasClass: hasClass, button: button, click: click, current: current, steps: steps, posts: posts, clean: clean, ok: ok,
     everyView: everyView, NOW: NOW, VERSION: VERSION, API: API };

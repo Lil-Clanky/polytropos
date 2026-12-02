@@ -74,7 +74,14 @@ function isMissing(error) {
 // --- src/12-format.js
 // --- formatting. A value the server did not send shows as "unknown": a word, which a screen reader says as one.
 
-function num(n) { return typeof n === "number" ? n.toLocaleString("en-US") : "unknown"; }
+/** The dashboard's language: Hermes keeps it on <html lang>, and its switcher changes it at any time. */
+function locale() { return document.documentElement.lang || undefined; }
+/** The locale's thousands separator, which a Count's counters draw between groups of three. */
+function groupSep() {
+  const group = new Intl.NumberFormat(locale()).formatToParts(1e6).filter(function (p) { return p.type === "group"; })[0];
+  return group ? group.value : "";
+}
+function num(n) { return typeof n === "number" ? n.toLocaleString(locale()) : "unknown"; }
 function plural(n, one, many) { return num(n) + " " + (n === 1 ? one : many || one + "s"); }
 function tokens(n) {
   if (typeof n !== "number") return "unknown";
@@ -87,8 +94,8 @@ function bytes(n) {
 function seconds(ms) { return typeof ms === "number" ? (ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s") : "unknown"; }
 function clock(t) {
   const d = new Date(t * 1000), today = new Date();
-  const hm = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  return d.toDateString() === today.toDateString() ? hm : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + " " + hm;
+  const hm = d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === today.toDateString() ? hm : d.toLocaleDateString(locale(), { day: "numeric", month: "short" }) + " " + hm;
 }
 function ago(t) {
   if (!t) return "never";
@@ -438,7 +445,7 @@ function Count(props) {
   const n = props.value;
   if (!COUNTS || n !== Math.round(n) || n < 0 || n >= 1e9) return h("span", { className: "poly-count-text" }, num(n));
   return h("span", { className: "poly-count" },
-    h("span", { className: "poly-count-run poly-count-" + (n >= 1e6 ? 3 : n >= 1e3 ? 2 : 1), style: { "--poly-to": n }, "aria-hidden": "true" }),
+    h("span", { className: "poly-count-run poly-count-" + (n >= 1e6 ? 3 : n >= 1e3 ? 2 : 1), style: { "--poly-to": n, "--poly-sep": JSON.stringify(groupSep()) }, "aria-hidden": "true" }),
     h("span", { className: "poly-sr" }, num(n)));
 }
 
@@ -1679,14 +1686,15 @@ function HelpList(props) {
       });
     }, [order, look, selIndex, pinned, matched]);
 
+    const lang = document.documentElement.lang || undefined;  // the dashboard's language; this file stands alone, so no locale()
     const legend = useMemo(function () {
       const items = look.legend.map(function (it) {
-        return h("li", { key: (it.edge ? "e:" : "n:") + it.kind }, polyGraphSwatch(it), it.label + " " + it.count.toLocaleString("en-US"));
+        return h("li", { key: (it.edge ? "e:" : "n:") + it.kind }, polyGraphSwatch(it), it.label + " " + it.count.toLocaleString(lang));
       });
       if (look.hubs) items.push(h("li", { key: "hub" }, polyGraphSwatch({ hub: true }), "Hub, more than " + hubDegree + " links: " + look.hubs));
       if (look.groups > 1) items.push(h("li", { key: "groups" }, "Colours mark " + look.groups + " groups"));
       return items;
-    }, [look, hubDegree]);
+    }, [look, hubDegree, lang]);
 
     function go(at) {
       const i = order[at];
@@ -1736,8 +1744,8 @@ function HelpList(props) {
     const style = { height: typeof height === "number" ? height + "px" : height };
     if (!has) return h("div", { className: "poly-graph poly-graph-empty", style: style }, h("p", null, props.emptyText || "Nothing to show yet."));
     const shown = hover >= 0 && hover < layout.n ? hover : focused && activeIndex >= 0 ? activeIndex : selIndex;
-    const summary = (props.label ? props.label + ": " : "") + "a graph of " + layout.n.toLocaleString("en-US") + (layout.n === 1 ? " item" : " items") +
-      " and " + layout.m.toLocaleString("en-US") + (layout.m === 1 ? " link" : " links") + (look.hubs ? ", " + look.hubs + " of them hubs" : "") +
+    const summary = (props.label ? props.label + ": " : "") + "a graph of " + layout.n.toLocaleString(lang) + (layout.n === 1 ? " item" : " items") +
+      " and " + layout.m.toLocaleString(lang) + (layout.m === 1 ? " link" : " links") + (look.hubs ? ", " + look.hubs + " of them hubs" : "") +
       ". The list after it names every item.";
     function tool(label, text, onClick, extra) {
       return h("button", Object.assign({ type: "button", className: "poly-graph-btn", "aria-label": label, title: label, onClick: onClick }, extra), text);
@@ -1795,7 +1803,7 @@ function Week(props) {
       style: { gridTemplateColumns: "repeat(" + Math.max(1, series.length) + ", minmax(0, 1fr))" } },
       series.map(function (d, i) {
         const total = dayTotal(d), date = new Date(d.day + "T12:00:00");
-        const label = many ? (i % 5 === 0 || i === series.length - 1 ? String(date.getDate()) : "") : date.toLocaleDateString("en-GB", { weekday: "short" });
+        const label = many ? (i % 5 === 0 || i === series.length - 1 ? String(date.getDate()) : "") : date.toLocaleDateString(locale(), { weekday: "short" });
         return h("div", { key: d.day, className: "poly-week-day", role: "listitem" },
           h("div", { className: "poly-week-total", "aria-hidden": "true" }, many ? "" : num(total)),
           h("div", { className: "poly-week-bar" },
@@ -1804,7 +1812,7 @@ function Week(props) {
               h("span", { className: "poly-week-cloud", style: { flexGrow: d.cloud } }),
               h("span", { className: "poly-week-local", style: { flexGrow: d.local } }))),
           h("div", { className: "poly-week-label", "aria-hidden": "true" }, label),
-          h("span", { className: "poly-sr" }, date.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }) + ": " +
+          h("span", { className: "poly-sr" }, date.toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" }) + ": " +
             plural(total, "request") + ", " + d.local + " local, " + d.cloud + " cloud" + (d.failed ? ", " + d.failed + " that no model took" : "")));
       })),
     h("ul", { className: "poly-legend poly-week-legend" },
