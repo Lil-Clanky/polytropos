@@ -4072,8 +4072,8 @@ function PmSettings(props) {
           h(ViewLink, { view: "skills" }, "Polymetis view"), "."),
         h(Field, { id: "poly-apply-tips", label: "Tips", help: "A hint in the user's message that names up to max_tips skills scoring at least min_score. Every model gets it, cloud and local; only a local request that smaller local requests shape drops it." },
           h(Switch, { id: "poly-apply-tips", label: "Tips", on: apply.indexOf("tips") >= 0, onChange: function (v) { set("apply", PmApply(apply, "tips", v)); } })),
-        h(Field, { id: "poly-apply-local", label: "Smaller requests for local models", help: "A request the Polytropos router sends to a local model keeps only the tools below, skill_view and the session's own skills, or no skill index at the level none. Cloud models get Hermes's request as it is." },
-          h(Switch, { id: "poly-apply-local", label: "Smaller requests for local models", on: localOn, onChange: function (v) { set("apply", PmApply(apply, "local_tools", v)); } }),
+        h(Field, { id: "poly-apply-local", label: "Smaller local requests", help: "A request the Polytropos router sends to a local model keeps only the tools below, skill_view and the session's own skills, or no skill index at the level none. Cloud models get Hermes's request as it is." },
+          h(Switch, { id: "poly-apply-local", label: "Smaller local requests", on: localOn, onChange: function (v) { set("apply", PmApply(apply, "local_tools", v)); } }),
           localOn && (router.installed === false || router.default === false) ? h("p", { className: "poly-pm-warn" }, router.installed === false
             ? "The Polytropos router is not installed in this profile, so this changes no request."
             : "The router is not this profile's default model, so no request goes through it and this changes nothing yet. The Polymetis view can make it the default.") : null),
@@ -5501,7 +5501,7 @@ const PartsScopeWords = { profile: "This profile", user: "Every profile of this 
 const PartsViewLinks = {
   polytropos: [["settings", "Settings"]], "polytropos-router": [["settings", "Router settings"], ["log", "Routing log"]],
   freellmapi: [["freellmapi", "FreeLLMAPI"], ["models", "Free cloud models"]], ollama: [["models", "Local models"]],
-  polymetis: [["settings", "Polymetis settings"], ["skills", "Skill choices"]], holographic: [["memory", "Memory"]],
+  polymetis: [["settings", "Polymetis settings"], ["skills", "Polymetis"]], holographic: [["memory", "Memory"]],
   "embedding-model": [["memory", "Memory"]], qmd: [["memory", "Notes search"]], "stack-canary": [["models", "Models"]],
 };
 const PartsHermesPages = { "/plugins": "Hermes's Plugins page", "/mcp": "Hermes's MCP page" };

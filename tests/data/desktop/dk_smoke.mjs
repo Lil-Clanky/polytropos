@@ -103,6 +103,8 @@ const API = {
     { id: "freellmapi.start", label: "Start FreeLLMAPI", confirm: null, available: true, why: null },
     { id: "router.make_default", label: "Make the router the default", available: true, why: null,
       confirm: "Hermes then sends every request through Polytropos." },
+    { id: "polymetis.disable", label: "Turn off Polymetis", available: true, why: null,
+      confirm: "Hermes unloads Polymetis from this profile's running gateway at once." },
   ] },
   "/actions/freellmapi.start": { job: "j1" },
   "/jobs/j1": { state: "done", result: { ok: true } },
@@ -122,6 +124,9 @@ const API = {
     return { saved: true, view: { polymetis: { ...POLYMETIS, values: pmSaved } } };
   },
   "/doctor": { running: true },
+  "/polymetis/state": { installed: true, enabled: true, mode: "tips", ablation: { configured: false, state: "off" },
+                        install: { enable: "hermes plugins enable polymetis", disable: "hermes plugins disable polymetis" } },
+  "/actions/polymetis.disable": { result: { enabled: false } },
 };
 
 function reply(path, opts) {
@@ -468,16 +473,19 @@ says(set.text(), "Not saved: Another save holds the settings now. Try again in a
 assert.equal(on("Send stored memories to cloud models"), "false");
 
 // Polymetis: its switches and numbers change here, its lists show here
-says(set.text(), "Polymetis", "Changes apply mostly from the next session.", "Pinned skills come first: git.",
-     "Blocked skills leave the index: none.", "Tools for local models clarify, memory.", "telegram: lean.");
-assert.deepEqual(["Give strong models a tip", "Smaller requests for local models", "Log Polymetis's choices"].map(on),
-                 ["true", "false", "true"]);
-await set.click("Smaller requests for local models", "switch");
+says(set.text(), "Polymetis", "On in this profile", "Mode: tips.", "Both switches off is watch mode",
+     "Every model gets it, cloud and local", "nothing changes for cloud models: git.", "Hermes still lists them to cloud models",
+     "besides skill_view: clarify, memory.", "telegram: lean.", "only while smaller local requests are on");
+lacks(set.text(), "strong models", "shadow mode", "leave the index", "no skill at all", "Skills view");
+assert.deepEqual(["Tips", "Smaller local requests", "Log the decisions"].map(on), ["true", "false", "true"]);
+await set.click("Smaller local requests", "switch");
 assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"apply":["tips","local_tools"]}');
-assert.equal(on("Smaller requests for local models"), "true");
-await set.click("Give strong models a tip", "switch");
+assert.equal(on("Smaller local requests"), "true");
+says(set.text(), "Mode: tips and smaller local requests.");
+await set.click("Tips", "switch");
 assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"apply":["local_tools"]}');
-assert.equal(on("Give strong models a tip"), "false");
+assert.equal(on("Tips"), "false");
+says(set.text(), "Mode: smaller local requests.");
 const field = (name) => set.find(name, "input");
 assert.equal(field("Least match for a tip").props.value, "5");
 field("Least match for a tip").props.onChange({ target: { value: "12.5" } });
@@ -496,14 +504,22 @@ await set.flush();
 assert.equal(ctx.asked.at(-1), 'PUT /settings/polymetis {"max_tips":9}');
 says(set.text(), "Not saved: expected a whole number from 0 to 5");
 assert.equal(field("Skills per tip").props.value, "2");  // the saved value again
+await set.click("Turn off Polymetis");  // asks first
+says(set.text(), "Hermes unloads Polymetis from this profile's running gateway at once.");
+const PM_STATE = API["/polymetis/state"];
+API["/polymetis/state"] = { ...PM_STATE, enabled: false, mode: "off" };
+await set.click("Turn off Polymetis");
+assert.ok(ctx.asked.includes('POST /actions/polymetis.disable {"args":{}}'));
+says(set.text(), "Off in this profile", "Hermes does not load Polymetis", "hermes plugins enable polymetis");
+API["/polymetis/state"] = PM_STATE;
 set.unmount();
 for (const [answer, shown, hidden] of [
   [{ router: { values: null, problem: "The Polytropos router is not installed in this profile." } },
-   "The Polytropos router is not installed in this profile.", "Give strong models a tip"],
-  [{ ...SETTINGS, polymetis: { installed: false } }, "Show the router's steps", "Give strong models a tip"],
+   "The Polytropos router is not installed in this profile.", "Least match for a tip"],
+  [{ ...SETTINGS, polymetis: { installed: false } }, "Show the router's steps", "Least match for a tip"],
   [new Error('500: {"detail":"config.yaml cannot be read"}'), "Could not be read: config.yaml cannot be read",
-   "Give strong models a tip"],
-  [never(), "Checking...", "Give strong models a tip"],
+   "Least match for a tip"],
+  [never(), "Checking...", "Least match for a tip"],
 ]) {
   API["/settings"] = answer;
   const other = mount(h(ctx.pages[0].render));
