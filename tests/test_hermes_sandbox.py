@@ -65,6 +65,30 @@ def test_run_oneshot_isolates_the_run(tmp_path, monkeypatch):
     assert kw["timeout"] == 5 and kw["stdin"] == subprocess.DEVNULL
 
 
+def test_run_oneshot_can_leave_a_running_gateway_alone(tmp_path, monkeypatch):
+    stopped = []
+    monkeypatch.setattr(hermes_sandbox, "stop_gateway", lambda home: stopped.append(home))
+    monkeypatch.setattr(hermes_sandbox.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="hi\n", stderr=""))
+    home = hermes_sandbox.make_home(tmp_path, {}, [])
+
+    hermes_sandbox.run_oneshot(home, "hi", provider="p", model="m", keep_gateway=True)  # one that serves the Webapp
+    assert stopped == []
+    hermes_sandbox.run_oneshot(home, "hi", provider="p", model="m")
+    assert stopped == [home, home]
+
+
+def test_the_demo_home_serves_the_webapp_only_when_asked(tmp_path):
+    import dashboard_demo
+    polymetis = tmp_path / "polymetis"  # a checkout, so nothing is cloned
+    polymetis.mkdir()
+    home = dashboard_demo.make_home(tmp_path, "http://f", "http://o", polymetis, webapp_port=9212)
+    config = yaml.safe_load((home / "config.yaml").read_text())
+    assert config["webapp"] == {"enabled": True, "host": "127.0.0.1", "port": 9212}
+    home = dashboard_demo.make_home(tmp_path, "http://f", "http://o", polymetis)  # the kept config drops it again
+    assert "webapp" not in yaml.safe_load((home / "config.yaml").read_text())
+
+
 def test_launch_snapshot_filters_labels_and_lists_agents(tmp_home, monkeypatch):
     listing = "PID\tStatus\tLabel\n12\t0\tai.hermes.gateway\n-\t0\tcom.apple.Finder\n-\t0\tio.github.lil-clanky.polytropos.x\n"
     monkeypatch.setattr(hermes_sandbox.sys, "platform", "darwin")
@@ -117,6 +141,22 @@ def test_stop_gateway_leaves_other_processes_alone(tmp_path):
             proc.kill()
             proc.wait()
     assert hermes_sandbox.stop_gateway(tmp_path / "missing") is False
+
+
+def test_stop_gateway_leaves_the_daemon_when_ps_cannot_run(tmp_path, monkeypatch):
+    home = tmp_path / "hermes"
+    gateway = subprocess.Popen(SLEEP + ["gateway", "run", "--quiet", "--idle-exit"])
+    try:
+        _pid_file(home, gateway.pid, home)
+
+        def no_ps(*args, **kwargs):
+            raise PermissionError(1, "Operation not permitted", "ps")
+        monkeypatch.setattr(hermes_sandbox.subprocess, "run", no_ps)
+        assert hermes_sandbox.stop_gateway(home) is False
+        assert gateway.poll() is None
+    finally:
+        gateway.kill()
+        gateway.wait()
 
 
 @posix

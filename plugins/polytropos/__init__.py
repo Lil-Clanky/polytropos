@@ -4,7 +4,7 @@ import sys
 import types
 from pathlib import Path
 
-from . import cli, hooks, slash
+from . import cli, hooks, redaction, slash
 
 try:
     from hermes_yaml import safe_load
@@ -42,6 +42,7 @@ def _stub_router() -> None:
 
 def register(ctx) -> None:
     _stub_router()
+    redaction.register(ctx)  # first, so the keys are masked before anything else can log one
     ctx.register_cli_command("polytropos", "Polytropos doctor, installer and FreeLLMAPI manager",
                              cli.setup_parser, cli.handle)
     ctx.register_command("polytropos", slash.handle,
@@ -51,6 +52,11 @@ def register(ctx) -> None:
     ctx.register_hook("pre_api_request", hooks.on_pre_api_request)
     ctx.register_hook("post_llm_call", hooks.on_post_llm_call)
     ctx.register_hook("on_session_end", hooks.on_session_end)
+    # --- p2-ponytail: tests after the last change and reuse %, for the Ponytail view (ponytail_ledger.py)
+    from . import ponytail_ledger
+    ctx.register_hook("post_tool_call", ponytail_ledger.on_post_tool_call)
+    # --- end p2-ponytail
+    hooks.connect_router(ctx)
     if ctx.get_config("vault_index", None) and hasattr(ctx, "register_tool"):  # the memory part set up a vault
         from . import vault
         vault.register(ctx, str(ctx.get_config("vault_index")))

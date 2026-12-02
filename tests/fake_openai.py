@@ -95,6 +95,7 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         body["_path"] = self.path
         body["_auth"] = self.headers.get("Authorization")
+        body["_headers"] = {name.lower(): value for name, value in self.headers.items()}
         fake.requests.append(body)
         if self.path.rstrip("/") != "/v1/chat/completions":
             return self._json(404, {"error": {"message": "not found"}})

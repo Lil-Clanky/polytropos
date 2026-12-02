@@ -68,6 +68,8 @@ def only(results):
 
 def test_hermes_tested_newer_missing(ctx):
     assert d.check_hermes(ctx)[0].status == "ok"
+    ctx.hermes_version = "0.23.3"  # [39]: versions.lock names it, so no permanent warning
+    assert only(d.check_hermes(ctx)).label == "Hermes v0.23.3 (tested)"
     ctx.hermes_version = "0.24.0"
     r = only(d.check_hermes(ctx))
     assert r.status == "warn" and "newer" in r.label
@@ -93,13 +95,27 @@ def test_plugins_match_records_by_source(ctx):
     assert [r.status for r in got] == ["fail"] * 3 and "not installed" in got[1].label
 
 
+def test_a_linked_plugin_checkout_is_no_failure(ctx, tmp_path):
+    ctx.pack = {"plugins": [{"repo": "Lil-Clanky/polytropos", "ref": "", "subdir": "plugins/polytropos"},
+                            {"repo": "owner/thing", "ref": SHA}]}
+    (ctx.hermes_home / "plugins" / "thing").mkdir(parents=True)  # a folder Hermes has no record of
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    try:
+        (ctx.hermes_home / "plugins" / "polytropos").symlink_to(checkout, target_is_directory=True)
+    except OSError:  # Windows without the right to make symlinks
+        pytest.skip("this machine cannot make symlinks")
+    assert [(r.status, r.label) for r in d.check_plugins(ctx)] == [
+        ("ok", "plugins: polytropos (linked)"), ("fail", "plugin owner/thing is not installed")]
+
+
 def test_ponytail_without_an_install_record_is_no_failure(ctx):
     pin = LOCK["plugins"]["ponytail"]
     ctx.pack = {"plugins": [{"repo": pin["repo"], "ref": pin["commit"], "name": "ponytail"}]}
     ctx.run = lambda argv, **kw: pytest.fail(f"unexpected command: {argv}")
     r = only(d.check_plugins(ctx))
-    assert r.status == "warn" and r.label == "plugin DietrichGebert/ponytail is not installed"
-    assert r.fix == "hermes polytropos install --only ponytail"
+    assert r.status == "info" and r.label == "plugin DietrichGebert/ponytail is not installed"
+    assert r.fix == "hermes polytropos install --only ponytail" and r.detail == "Polytropos works without it"
     (ctx.hermes_home / "plugins" / "ponytail" / ".git").mkdir(parents=True)  # as Polytropos 0.1.1 cloned it
     r = only(d.check_plugins(ctx))
     assert r.status == "info" and r.label == "plugin ponytail was installed without Hermes's installer"
@@ -108,7 +124,23 @@ def test_ponytail_without_an_install_record_is_no_failure(ctx):
 def test_freellmapi_not_running(ctx):
     ctx.http_get = lambda url, headers: (0, b"")
     r = only(d.check_freellmapi(ctx))
-    assert r.status == "fail" and "not running" in r.label and r.fix == "hermes polytropos install"
+    assert r.status == "fail" and "not running" in r.label and r.fix == "hermes polytropos install --only freellmapi"
+    state = State()
+    set_mode(state, "freellmapi", "external")
+    save_state(state)
+    r = only(d.check_freellmapi(ctx))  # an install would put a managed FreeLLMAPI in place of the user's own
+    assert r.fix == "" and "external mode" in r.detail
+    ctx.platform = "win32"
+    assert "desktop app" in only(d.check_freellmapi(ctx)).detail
+
+
+def test_freellmapi_root_is_the_address_setup_wrote_else_the_port_freellmapi_uses_now(ctx, monkeypatch):
+    monkeypatch.setattr(d.board.paths, "freellmapi_port", lambda: 31416)  # the desktop app moved after the import
+    assert d.freellmapi_root(ctx.hermes_home) == "http://127.0.0.1:31416"
+    write_config(ctx, "plugins:\n  entries:\n    polytropos-router:\n      upstreams:\n"
+                      "        freellmapi: {base_url: \"http://127.0.0.1:3001/v1\"}\n"
+                      "      routes: {complex: [freellmapi/auto]}\n")
+    assert d.freellmapi_root(ctx.hermes_home) == "http://127.0.0.1:3001"
 
 
 def test_freellmapi_port_taken_by_another_program(ctx):
@@ -166,7 +198,7 @@ def test_node_outside_freellmapis_range_fails_unless_freellmapi_is_external(ctx)
     node = {"version": "v18.20.0"}
     ctx.run = lambda argv, **kw: SimpleNamespace(returncode=0, stdout=node["version"] + "\n", stderr="")
     r = only(d.check_node(ctx))  # FreeLLMAPI is not installed yet
-    assert r.status == "fail" and "v18.20.0" in r.label and "https://nodejs.org" in r.fix
+    assert r.status == "fail" and "v18.20.0" in r.label and "https://nodejs.org" in r.detail and r.fix == ""
     state = State()
     set_mode(state, "freellmapi", "managed")
     save_state(state)
@@ -258,6 +290,7 @@ def test_old_router_section(ctx):
 
 
 def test_programs(ctx):
+    ctx.which = lambda name: None  # no rtk on PATH: the copy Polytropos installs counts
     ctx.run = FakeRun(versions={"rtk": LOCK["rtk"]["version"], "graphify": "0.0.1", "canary": "", "ollama": "0.30.0"})
     got = d.check_programs(ctx)
     assert got[0].status == "ok" and f"rtk {LOCK['rtk']['version']}" in got[0].label
@@ -271,6 +304,15 @@ def test_programs(ctx):
     use_shared(state, "stack-canary", str(ctx.hermes_home), version=LOCK["stack-canary"]["ref"][:7], installed_by_us=True)
     save_state(state)
     assert f"stack-canary {LOCK['stack-canary']['ref'][:7]}" in d.check_programs(ctx)[0].label
+
+
+def test_programs_read_the_rtk_on_path(ctx):
+    brew = "/opt/homebrew/bin/rtk"
+    ctx.which = lambda name: brew if name == "rtk" else None
+    ctx.run = FakeRun(versions={"rtk": "1.2.0"})
+    rtk = next(r for r in d.check_programs(ctx) if r.id == "rtk")
+    assert [brew, "--version"] in ctx.run.calls
+    assert rtk.status == "info" and "rtk 1.2.0" in rtk.label and rtk.fix == ""  # install would not change it
 
 
 def test_program_checks_use_the_machine_from_the_context(ctx, monkeypatch):
@@ -300,9 +342,9 @@ def test_canary_failing_local_model(ctx, monkeypatch):
 
 def test_canary_local_result_fail_for_a_routed_slot(ctx, monkeypatch):
     fake_matrix(monkeypatch, [])
-    shared_canary.save_local_results({"freellmapi/auto": "fail"})
+    shared_canary.save_local_results({"freellmapi/auto:smart": "fail"})  # the default complex route
     r = only(d.check_canary(ctx))
-    assert r.status == "warn" and "freellmapi/auto" in r.label
+    assert r.status == "warn" and "freellmapi/auto:smart" in r.label
 
 
 @pytest.mark.parametrize("ram, model, window, status", [
@@ -311,6 +353,7 @@ def test_canary_local_result_fail_for_a_routed_slot(ctx, monkeypatch):
     (16 * GB, "qwen3.5:0.8b", 32768, "warn"),
     (16 * GB, "mystery", 8192, "info"),
     (32 * GB, "llama3:70b", 131072, "info"),
+    (16 * GB, "gpt-oss:120b-cloud", 32768, "info"),  # Ollama runs it in its cloud, as the router knows
 ])
 def test_fit(ctx, ram, model, window, status):
     write_config(ctx, f"""
@@ -372,12 +415,15 @@ def test_profiles(ctx):
     assert len(d.check_profiles(ctx)) == 2
 
 
-def test_ponytail_and_superpowers_only_when_installed(ctx):
-    assert d.check_ponytail(ctx) == [] and d.check_superpowers(ctx) == []
+def test_ponytail_only_when_installed_and_no_line_for_superpowers(ctx, monkeypatch):
+    for name in ("PONYTAIL_DEFAULT_MODE", "XDG_CONFIG_HOME"):  # the level from the test's own home only
+        monkeypatch.delenv(name, raising=False)
+    assert d.check_ponytail(ctx) == []
     (ctx.hermes_home / "plugins" / "ponytail").mkdir()
     (ctx.hermes_home / "plugins" / "superpowers").mkdir()
-    assert "PONYTAIL_DEFAULT_MODE=off" in only(d.check_ponytail(ctx)).detail
-    assert "not verified" in only(d.check_superpowers(ctx)).label
+    r = only(d.check_ponytail(ctx))
+    assert "about 700 tokens" in r.label and "PONYTAIL_DEFAULT_MODE" in r.detail and "config.json" in r.detail
+    assert not hasattr(d, "check_superpowers") and "superpowers" not in d.PARTS  # [147]: no line nobody can act on
 
 
 def test_sleep(ctx):
@@ -420,3 +466,13 @@ def test_format_report_layout():
                    "  warn  2 files: a, b\n"
                    "        do this\n"
                    "  info  RAM")
+
+
+def test_a_secret_in_the_built_in_memory_is_no_holographic_result(ctx, monkeypatch):
+    write_config(ctx, "memory:\n  provider: builtin\n")
+    (ctx.hermes_home / "memories").mkdir()
+    (ctx.hermes_home / "memories" / "MEMORY.md").write_text("my key is sk-live-1234567890")
+    monkeypatch.setattr(d, "_redact", lambda: lambda text: text.replace("sk-live-1234567890", "[REDACTED]"))
+    warn, info = d.run_checks(ctx, (d.check_memory,))
+    assert (warn.label.startswith("MEMORY.md may hold a secret"), warn.part) == (True, "polytropos")
+    assert (info.label, info.part) == ("memory provider: builtin", "holographic")

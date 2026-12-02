@@ -55,22 +55,26 @@ def sandbox_env(home: Path) -> dict[str, str]:
 
 
 def run_oneshot(home: Path, prompt: str, *, provider: str, model: str, timeout_s: int = 180,
-                hermes: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
+                hermes: Path | None = None, env: dict | None = None,
+                keep_gateway: bool = False) -> subprocess.CompletedProcess:
     """Run one turn with ``hermes -z PROMPT --provider P -m M`` (one-shot mode: final text on
     stdout) in ``<root>/work``, with the sandbox environment and stdin closed. The gateway daemon
     of *home* is stopped before and after the run, so no run is served with older plugin code or
     ``.env`` values and none is left behind. *hermes* and *env*: another Hermes than ``HERMES_BIN``,
-    and an environment of its own instead of ``sandbox_env(home)``."""
+    and an environment of its own instead of ``sandbox_env(home)``. keep_gateway: leave a running
+    gateway alone, such as one that serves the Webapp."""
     work = home.parent / "work"
     work.mkdir(exist_ok=True)
-    stop_gateway(home)
+    if not keep_gateway:
+        stop_gateway(home)
     try:
         return subprocess.run(
             [str(hermes or HERMES_BIN), "-z", prompt, "--provider", provider, "-m", model],
             cwd=work, env=env or sandbox_env(home), stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=timeout_s)
     finally:
-        stop_gateway(home)
+        if not keep_gateway:
+            stop_gateway(home)
 
 
 def stop_gateway(home: Path, timeout_s: float = 30) -> bool:
@@ -83,8 +87,11 @@ def stop_gateway(home: Path, timeout_s: float = 30) -> bool:
         pid, argv = int(info["pid"]), info["argv"]
     except (OSError, ValueError, KeyError, TypeError):
         return False
-    command = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)],
-                             capture_output=True, text=True).stdout.strip()
+    try:
+        command = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)],
+                                 capture_output=True, text=True).stdout.strip()
+    except OSError:  # no ps to check the command line with (a macOS sandbox forbids the setuid ps): leave it be
+        return False
     # Arguments after the program only: Hermes's launcher runs main.py from inline source, so argv[0] is not shown.
     if (Path(info.get("hermes_home") or "").resolve() != home.resolve() or not isinstance(argv, list) or len(argv) < 2
             or not command.endswith(" " + " ".join(map(str, argv[1:])))):

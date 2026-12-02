@@ -9,6 +9,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
 
+from . import board, doctor
 from ._shared import bridge, guard
 from .awake import AwakeHolder
 from .cli import hermes_home
@@ -47,12 +48,23 @@ def _enabled(key: str) -> bool:
     return bool(_get_config(key, True))
 
 
+def _freellmapi_port() -> int | None:
+    """The port of the FreeLLMAPI address that setup wrote [139], read again at most every 30 seconds."""
+    try:
+        home = hermes_home()
+        return urlparse(board.cached(("freellmapi-root", str(home)), lambda: doctor.freellmapi_root(home),
+                                     ttl=30.0)).port
+    except Exception as exc:  # an unreadable config is the doctor's business; the usual port still counts
+        log.debug("FreeLLMAPI's address not readable: %s", type(exc).__name__)
+        return None
+
+
 def _is_local(base_url) -> bool:
     try:
         url = urlparse(str(base_url))
         host = url.hostname
         port = url.port or {"http": 80, "https": 443}.get(url.scheme)
-        if not host or port == ROUTER_PORT:
+        if not host or port in {ROUTER_PORT, _freellmapi_port()} - {None}:
             return False
         return host == "localhost" or ipaddress.ip_address(host).is_loopback
     except ValueError:
@@ -91,6 +103,30 @@ def on_pre_llm_call(session_id, user_message, conversation_history, is_first_tur
     return None
 
 
+def on_llm_execution(request, next_call, provider=None, session_id="", turn_id="", platform="", **kwargs):
+    """``llm_execution`` middleware: name the session and turn of each router request in headers. The router takes
+    them out before it forwards the request (docs/dev/live.md); requests to other providers pass as they are.
+    Not ``llm_request`` middleware: for that, Hermes deep-copies every request of every provider."""
+    if provider != ROUTER or not session_id or not turn_id or not isinstance(request, dict):
+        return next_call()
+    headers = request.get("extra_headers")
+    headers = {**(headers if isinstance(headers, dict) else {}), bridge.SESSION_HEADER: str(session_id),
+               bridge.TURN_HEADER: str(turn_id), bridge.PLATFORM_HEADER: str(platform or "")}
+    return next_call({**request, "extra_headers": headers})
+
+
+def connect_router(ctx) -> None:
+    """Hand the router what it has no ctx for: the exact session and turn of each request, and this profile's
+    session events, which the Desktop shows."""
+    try:  # the live view must never cost the plugin its other parts
+        if hasattr(ctx, "register_middleware"):
+            ctx.register_middleware("llm_execution", on_llm_execution)
+        if hasattr(ctx, "emit_to_session"):
+            bridge.set_emitter(str(hermes_home()), ctx.emit_to_session)
+    except Exception as exc:
+        log.warning("router connection not set up: %s", type(exc).__name__)
+
+
 def on_pre_api_request(session_id, provider, base_url, **kwargs) -> None:
     with _records_lock:
         _records[session_id] = (provider, base_url, kwargs.get("model"))
@@ -101,6 +137,11 @@ def on_pre_api_request(session_id, provider, base_url, **kwargs) -> None:
 
 def on_post_llm_call(session_id, **kwargs) -> None:
     _holder.release(session_id)
+    try:  # p2-desktop: the TUI widget's free quota pools, also without Hermes Desktop [180]
+        from .desktop_view import refresh_glance
+        refresh_glance(hermes_home())
+    except Exception:  # the widget never costs a turn
+        log.debug("the glance for the TUI widget was not refreshed", exc_info=True)
 
 
 def on_session_end(session_id, **kwargs) -> None:

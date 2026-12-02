@@ -1,0 +1,7 @@
+/* the card on Hermes's Models page: who answered auto */
+.poly-lm-tally .poly-section { margin-top: 12px; }
+.poly-lm-answered { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.poly-lm-answered li { display: grid; grid-template-columns: minmax(0, 15rem) minmax(3rem, 1fr) auto; align-items: center; gap: 10px; font-size: 0.86rem; }
+.poly-lm-who { overflow-wrap: anywhere; }  /* a long name wraps: cut off, its end could not be read from a keyboard */
+.poly-lm-count { color: var(--poly-muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .poly-lm-answered li { grid-template-columns: minmax(0, 1fr) auto; } .poly-lm-answered .poly-bar { display: none; } }

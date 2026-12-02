@@ -1,0 +1,2 @@
+/* the strip on Hermes's Sessions page (74-slot-live-ui-sessions.js); its frame is the chat strip's */
+.poly-live-failed { display: inline-flex; align-items: center; gap: 6px; color: var(--poly-bad-text); }

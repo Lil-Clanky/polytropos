@@ -61,12 +61,30 @@ def test_summary_counts_today_and_the_week():
                line(today, turn="t1", session="s", served_by="groq/x", usage={"in": 50, "out": 5}, classifier_ms=400,
                     skipped=[{"slot": "ollama/llama3.2:3b", "why": "window", "need": 9000, "window": 8192}],
                     memory="stripped", fell_back_from=["ollama/llama3.2:3b"]),
-               line(today, slot=None, error="UpstreamDown", turn="t2", session="s")]
+               line(today, slot=None, error="UpstreamDown", turn="t2", session="s"),
+               line(today, slot=None, ended="stopped")]  # stopped before a model took it: neither local nor cloud
     s = board.summary(records, cfg, NOW, days=2)
-    assert (s["requests"], s["turns"], s["local"], s["cloud"], s["failed"], s["fallbacks"]) == (3, 2, 1, 1, 1, 1)
+    assert (s["requests"], s["turns"], s["local"], s["cloud"], s["failed"], s["fallbacks"]) == (4, 2, 1, 1, 1, 1)
     assert s["skipped"] == {"window": 1} and s["memory"] == {"stripped": 1} and s["classifier_ms"] == 500
-    assert s["tokens"] == {"in": 150, "out": 25} and s["served_by"] == [{"name": "groq/x", "count": 1}]
+    assert s["tokens"] == {"in": 150, "out": 25}
+    assert s["served_by"] == [{"name": "ollama/llama3.2:3b", "count": 1}, {"name": "groq/x", "count": 1}]
     assert [(d["local"], d["cloud"], d["failed"]) for d in s["series"]] == [(1, 0, 0), (1, 1, 1)]
+
+
+def test_answered_by_names_the_slot_when_freellmapi_names_no_model():
+    s = board.summary([line(NOW - 60, served_by="cache"), line(NOW - 30, served_by=[1])], router_cfg(), NOW, days=1)
+    assert s["served_by"] == [{"name": "freellmapi/auto", "count": 2}]
+
+
+def test_where_a_line_ran_is_what_the_router_wrote_not_todays_config():
+    from polytropos_router.config import parse_config
+    cfg = parse_config({"upstreams": {"freellmapi": {"base_url": "http://127.0.0.1:3001/v1"}},  # ollama is gone
+                        "routes": {"simple": ["freellmapi/auto"], "complex": ["freellmapi/auto"]}})
+    records = [line(NOW - 60, slot="ollama/qwen3:8b", local=True), line(NOW - 30)]
+    s = board.summary(records, cfg, NOW, days=1)
+    assert (s["local"], s["cloud"]) == (1, 1) and [(d["local"], d["cloud"]) for d in s["series"]] == [(1, 1)]
+    assert [r["time"] for r in board.log(records, cfg, "local")["rows"]] == [NOW - 60]
+    assert [r["local"] for r in board.log(records, cfg)["rows"]] == [False, True]
 
 
 def test_the_log_filters_newest_first_and_pages():
@@ -103,24 +121,22 @@ def fake_get(responses):
 
 
 def test_quota_keeps_the_key_on_the_server_and_says_why_it_is_missing():
-    cfg = router_cfg()
+    base = "http://127.0.0.1:3001"
     forecast = {"generated_at": "x", "pools": [{"platform": "groq", "pool": "groq::account", "remaining": 5,
                                                 "limit": 100, "low_balance": True}]}
     get = fake_get({"http://127.0.0.1:3001/v1/quota-forecast": (200, forecast),
                     "http://127.0.0.1:3001/v1/providers": (200, {"providers": [{"platform": "groq"}],
                                                                  "counts": {"healthy": 1}})})
-    q = board.quota(cfg, "sk-secret", get=get)
+    q = board.quota(base, "sk-secret", get=get)
     assert q["available"] and q["pools"][0]["low_balance"] and q["add_key"] == "http://127.0.0.1:3001/keys"
     assert "sk-secret" not in json.dumps(q) and {k for _, k in get.seen} == {"sk-secret"}
-    assert board.quota(cfg, None, get=fake_get({}))["reason"] == "FreeLLMAPI is not running"
-    assert board.quota(cfg, None, get=fake_get({"http://127.0.0.1:3001/v1/quota-forecast": (401, None)})
+    assert board.quota(base, None, get=fake_get({}))["reason"] == "FreeLLMAPI is not running"
+    assert board.quota(base, None, get=fake_get({"http://127.0.0.1:3001/v1/quota-forecast": (401, None)})
                        )["reason"] == "No FREELLMAPI_API_KEY in this profile"
-    assert "no such endpoint" in board.quota(cfg, "k", get=fake_get(
+    assert "no such endpoint" in board.quota(base, "k", get=fake_get(
         {"http://127.0.0.1:3001/v1/quota-forecast": (404, None)}))["reason"]
-    from dataclasses import replace
-    odd = replace(cfg.upstreams["freellmapi"], base_url="javascript:alert(1)//")
-    assert board.quota(replace(cfg, upstreams={"freellmapi": odd}), None,
-                       get=fake_get({}))["add_key"] is None  # the tab links to it, so only http and https
+    assert board.quota("javascript:alert(1)", None, get=fake_get({}))["add_key"] is None  # a link: http and https only
+    assert board.quota("https://me:S3cret@nas.example", None, get=fake_get({}))["add_key"] == "https://nas.example/keys"
 
 
 def test_a_keyed_request_never_follows_a_redirect():
@@ -186,7 +202,10 @@ def test_skills_reads_polymetis_whatever_its_folder_hash(tmp_path):
         "apply": ["tips"], "pin": ["pdf"]}}}}}))
     s = board.skills(home, NOW)
     assert s["installed"] and s["version"] == "0.1.0" and s["apply"] == ["tips"] and s["pin"] == ["pdf"]
-    assert s["levels"] == {"none": 1} and s["tips"] == {"turns": 2, "hits": 1} and s["used"] == 1
+    # --- p2-polymetis-ui [84]: these lines name no tip_given, so Polymetis held both tips back and none counts as used
+    assert s["levels"] == {"none": 1} and s["used"] == 1
+    assert s["tips"] == {"turns": 0, "hits": 0} and s["would_tip"] == {"turns": 2, "hits": 1}
+    # --- end p2-polymetis-ui
     assert s["unused"] == ["ghost"] and s["index"] == 3 and s["recent"][0]["level"] == "none"
     assert board.skills(tmp_path / "nobody", NOW) == {"installed": False, "version": None, "apply": [], "pin": [],
                                                       "block": [], "records": 0, "recent": []}
@@ -243,6 +262,19 @@ def test_a_probe_is_kept_for_a_few_seconds():
     assert board.cached(("k", "test"), make, ttl=10, now=lambda: clock[0]) == 3
 
 
+def test_a_value_made_while_it_was_forgotten_is_not_kept():
+    calls = []
+
+    def make():
+        calls.append(1)
+        if len(calls) == 1:
+            board.forget(("k", "race"))  # an action changed what make() reads, while make() read it
+        return len(calls)
+    assert board.cached(("k", "race"), make) == 1  # its caller still gets an answer
+    assert board.cached(("k", "race"), make) == 2  # made again: the first may predate the change
+    assert board.cached(("k", "race"), make) == 2
+
+
 def test_the_manifest_names_the_plugin_as_hermes_needs():
     folder = ROOT / "plugins" / "polytropos" / "dashboard"
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
@@ -274,7 +306,8 @@ def test_the_api_routes_answer(tmp_home, monkeypatch):
     assert client.get("/api/plugins/polytropos/traces?kind=nope").status_code == 400
     assert client.get("/api/plugins/polytropos/summary").json()["requests"] == 1
     assert client.get("/api/plugins/polytropos/skills").json()["installed"] is False
-    assert client.get("/api/plugins/polytropos/doctor").json() == {"running": False, "exit_code": None, "last": None}
+    assert client.get("/api/plugins/polytropos/doctor").json() == {"running": False, "exit_code": None, "last": None,
+                                                                   "job": None, "error": None, "lines": []}
 
     # a save, through stand-ins for Hermes's config functions
     (home / "config.yaml").write_text(yaml.safe_dump({"model": {"api_key": "${FREELLMAPI_API_KEY}"}}))
@@ -283,12 +316,20 @@ def test_the_api_routes_answer(tmp_home, monkeypatch):
     hc.save_config = lambda data: (home / "config.yaml").write_text(yaml.safe_dump(data))
     monkeypatch.setitem(sys.modules, "hermes_cli", type(sys)("hermes_cli"))
     monkeypatch.setitem(sys.modules, "hermes_cli.config", hc)
+    hp = type(sys)("hermes_cli.platforms")
+    hp.get_all_platforms = lambda: {"telegram": type("P", (), {"label": "📱 Telegram"})(),
+                                    "whatsapp_cloud": type("P", (), {"label": "WhatsApp Cloud"})()}
+    monkeypatch.setitem(sys.modules, "hermes_cli.platforms", hp)
     monkeypatch.setattr(api.board, "router_config", lambda h: None)
     monkeypatch.setattr(api, "models_view", lambda h: {"local": [], "cloud": {}})
     url = "/api/plugins/polytropos/settings/"
     saved = client.put(url + "router", json={"show_steps": False, "default_route": "simple"})
     assert saved.status_code == 200 and sorted(saved.json()["saved"]) == [
         "plugins.entries.polytropos-router.default_route", "plugins.entries.polytropos-router.show_steps"]
+    view = saved.json()["view"]  # one list of Hermes's platforms for the route and the level per platform
+    assert view["router"]["platforms"][:2] == [{"name": "telegram", "label": "Telegram"},
+                                               {"name": "whatsapp_cloud", "label": "WhatsApp Cloud"}]
+    assert view["router"]["platforms"] == view["polymetis"]["platforms"]
     written = yaml.safe_load((home / "config.yaml").read_text())
     assert written["plugins"]["entries"]["polytropos-router"] == {"show_steps": False, "default_route": "simple"}
     assert written["model"]["api_key"] == "${FREELLMAPI_API_KEY}"

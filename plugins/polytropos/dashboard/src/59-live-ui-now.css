@@ -1,0 +1,11 @@
+/* the Overview's Now card (59-live-ui-now.js) */
+.poly-live-turns { display: flex; flex-direction: column; gap: 12px; list-style: none; margin: 0; padding: 0; }
+.poly-live-turn + .poly-live-turn { padding-top: 12px; border-top: 1px solid var(--poly-line); }
+.poly-live-turn-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 0.86rem; }
+.poly-live-turn-head .poly-live-beat { align-self: center; }
+.poly-live-turn-head .poly-live-chat-of, .poly-live-idle .poly-live-chat-of { flex-direction: row; align-items: baseline; gap: 6px; }
+.poly-live-phase { font-weight: 600; }
+.poly-live-count { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--poly-ok-text); }
+.poly-live-idle { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 0.86rem; }
+.poly-live-idle-line { margin: 0; overflow-wrap: anywhere; }
+.poly-live-idle .poly-live-map { align-self: stretch; }

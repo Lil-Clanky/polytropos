@@ -1,5 +1,6 @@
 """Memory guard: host signals, a verdict, Ollama helpers and a watchdog."""
 
+import dataclasses
 import functools
 import http.client
 import json
@@ -128,14 +129,62 @@ def _free_disk(disk_path: Path | None) -> int | None:
         return None
 
 
+# --- p2-local-models: the Windows limits from the profile's settings [137]
+GUARD_KEYS = {"guard_load_warning_pct": "load_warning_pct", "guard_load_critical_pct": "load_critical_pct"}
+_limits_read: dict[Path, tuple[int, Limits]] = {}
+
+
+def _profile_home() -> Path:
+    try:
+        from hermes_constants import get_hermes_home  # the profile Hermes bound to this request or process
+        return Path(get_hermes_home())
+    except Exception:  # outside Hermes
+        from . import paths
+        return paths.hermes_home()
+
+
+def _whole(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 50 <= value <= 99
+
+
+def configured_limits(home: Path | None = None) -> Limits:
+    """The limits with the profile's own Windows thresholds (Settings, This machine), read again when config.yaml
+    changes. The defaults when it sets none, or a pair that the settings would refuse."""
+    path = (home or _profile_home()) / "config.yaml"
+    try:
+        stamp = path.stat().st_mtime_ns
+    except OSError:
+        return Limits()
+    if (seen := _limits_read.get(path)) and seen[0] == stamp:
+        return seen[1]
+    limits = Limits()
+    try:
+        try:
+            from hermes_yaml import safe_load  # Hermes reads YAML through ruamel; PyYAML is not one of its core dependencies
+        except ImportError:
+            from yaml import safe_load
+        own = safe_load(path.read_text(encoding="utf-8")) or {}
+        for key in ("plugins", "entries", "polytropos", "settings"):
+            own = own.get(key) if isinstance(own, dict) else None
+        values = {field: own[key] for key, field in GUARD_KEYS.items() if isinstance(own, dict) and _whole(own.get(key))}
+        candidate = dataclasses.replace(limits, **values)
+        if candidate.load_warning_pct < candidate.load_critical_pct:
+            limits = candidate
+    except Exception:  # no YAML reader here, or a broken file: the defaults
+        pass
+    _limits_read[path] = (stamp, limits)
+    return limits
+# --- end p2-local-models
+
+
 def read_signals(*, platform: str = sys.platform, run=subprocess.run, read_text=_read_file,
-                 memory_status=_memory_status, disk_path: Path | None = None, limits: Limits = Limits()) -> Signals:
+                 memory_status=_memory_status, disk_path: Path | None = None, limits: Limits | None = None) -> Signals:
     if platform == "darwin":
         pressure, swap = _mac_pressure(run), _mac_swap(run)
     elif platform.startswith("linux"):
-        pressure, swap = _linux_pressure(read_text, limits), _linux_swap(read_text)
-    elif platform == "win32":
-        pressure, swap = _windows_pressure(memory_status, limits), None  # GlobalMemoryStatusEx has no swap use
+        pressure, swap = _linux_pressure(read_text, limits or Limits()), _linux_swap(read_text)
+    elif platform == "win32":  # p2-local-models: without limits given, the profile's own [137]
+        pressure, swap = _windows_pressure(memory_status, limits or configured_limits()), None  # no swap use here
     else:
         pressure, swap = "unknown", None
     return Signals(pressure, swap, _free_disk(disk_path))

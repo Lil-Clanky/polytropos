@@ -1,12 +1,15 @@
 """A Hermes dashboard with the Polytropos tab and made-up data, to try the tab on this machine.
 
-    python scripts/dashboard_demo.py --hermes PATH_TO_HERMES [--root .sandbox/dashboard] [--port 9200]
+    python scripts/dashboard_demo.py --hermes PATH_TO_HERMES [--root .sandbox/dashboard] [--port 9200] [--webapp]
 
 It starts two stand-in servers that play FreeLLMAPI and Ollama, builds a sandbox Hermes home with the pack's plugins
 linked from this checkout (edits to the tab's JavaScript and CSS show after a browser reload; Python edits need a
-restart of this script), writes a week of made-up router traces, and starts `hermes dashboard`. Every --every seconds
-it sends a real turn through Hermes and the router to the stand-ins, so the routing log moves. Nothing reaches the
-machine's own Hermes home, FreeLLMAPI or Ollama: the sandbox has its own HOME and HERMES_HOME. Ctrl+C stops it all.
+restart of this script), writes a week of made-up router traces, a notes folder and Holographic facts for the Memory
+view, and starts `hermes dashboard`. Every --every seconds it sends a real turn through Hermes and the router to the
+stand-ins, so the routing log moves. Nothing reaches the machine's own Hermes home, FreeLLMAPI or Ollama: the sandbox
+has its own HOME and HERMES_HOME. Ctrl+C stops it all.
+With --webapp it also serves Hermes's Desktop in a browser (`hermes webapp`, on the port + 12), so the Desktop half
+can be tried there.
 """
 
 import argparse
@@ -32,9 +35,9 @@ from hermes_sandbox import REPO, run_oneshot, sandbox_env  # noqa: E402
 PROVIDERS = ["groq", "cerebras", "google", "mistral", "openrouter"]
 ROUTED = ["groq/llama-3.3-70b-versatile", "cerebras/qwen-3-235b-a22b", "google/gemini-2.5-flash",
           "mistral/mistral-small-latest"]
-LOCAL_MODELS = {  # name: (size in bytes, parameter size, family)
+LOCAL_MODELS = {  # name: (size in bytes, parameter size, family); the embedding model as versions.lock names it
     "llama3.2:3b": (2_019_393_189, "3.2B", "llama"), "qwen3:4b": (2_620_788_260, "4.0B", "qwen3"),
-    "gemma3:1b": (815_319_791, "1.0B", "gemma3"), "nomic-embed-text:latest": (274_302_450, "137M", "nomic-bert")}
+    "gemma3:1b": (815_319_791, "1.0B", "gemma3"), "nomic-embed-text:v1.5": (274_302_450, "137M", "nomic-bert")}
 CLASSIFY = re.compile(r"code|debug|plan|refactor|research|write|analy", re.I)
 PROMPTS = ["hi, how are you today?", "what time is it in Tokyo?", "write a small python function that adds numbers",
            "plan a three-day trip to Lisbon", "thanks!", "debug this: list index out of range",
@@ -53,6 +56,7 @@ class StandIns:
         self.used["openrouter"] = 186  # one pool nearly used up, so the tab shows what LOW looks like
         self.models = dict(LOCAL_MODELS)
         self.calls = itertools.count()
+        self.fl = FlDashboard(self)  # p2-freellmapi-ui: FreeLLMAPI's dashboard API, for the FreeLLMAPI view
         self.servers = [self._server(freellmapi_port, "freellmapi"), self._server(ollama_port, "ollama")]
 
     def _server(self, port: int, role: str) -> ThreadingHTTPServer:
@@ -105,6 +109,8 @@ class _Handler(BaseHTTPRequestHandler):
         role, si, path = self.server.role, self.server.stand_ins, self.path.split("?")[0].rstrip("/")
         if path == "/_seen":  # what the stand-ins got, to check what reached a "cloud" and a "local" model
             return self._send(200, [s for s in si.seen if s["role"] == role][-40:])
+        if fl_route(self, "GET"):  # p2-freellmapi-ui
+            return
         if role == "freellmapi":
             if path == "/livez":
                 return self._send(200, {"status": "ok", "version": "0.16.36", "uptime_s": 4242,
@@ -150,6 +156,8 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         role, si, path = self.server.role, self.server.stand_ins, self.path.split("?")[0].rstrip("/")
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if fl_route(self, "POST", body):  # p2-freellmapi-ui: before seen, which must never hold a pasted key
+            return
         si.seen.append({"role": role, "path": path, "body": body, "auth": self.headers.get("Authorization")})
         del si.seen[:-200]
         if path == "/v1/chat/completions":
@@ -172,6 +180,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         self._send(200, {})
+
+    # --- p2-freellmapi-ui
+    def do_PATCH(self):  # FreeLLMAPI's provider switch
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if not fl_route(self, "PATCH", body):
+            self._send(404, {"error": "not found"})
+    # --- end p2-freellmapi-ui
 
     def _chat(self, body: dict) -> None:
         role, si = self.server.role, self.server.stand_ins
@@ -246,6 +261,195 @@ def _vector(text: str) -> list[float]:
     return [((seed[i % 32] + i) % 97) / 97 - 0.5 for i in range(64)]
 
 
+# --- p2-freellmapi-ui
+# FreeLLMAPI's dashboard API (server/src/routes/auth.ts, settings.ts, keys.ts, health.ts and analytics.ts's summary),
+# /v1/usage and its root page, as far as the FreeLLMAPI view asks them, shaped like tests/fake_freellmapi.py. Sessions
+# come the way the desktop app hands them to a loopback caller. A key pasted into the key helper is never kept, logged
+# or sent back.
+FL_UNIFIED = "freellmapi-" + "5eed" * 12  # db/index.ts's shape; Connect saves it in the sandbox's .env
+FL_PLATFORMS = {  # platform: (FreeLLMAPI's label, needs no key, kind); a part of FreeLLMAPI's list
+    "groq": ("Groq", False, "chat"), "cerebras": ("Cerebras", False, "chat"),
+    "google": ("Google AI Studio", False, "chat"), "mistral": ("Mistral", False, "chat"),
+    "openrouter": ("OpenRouter", False, "chat"), "cloudflare": ("Cloudflare Workers AI", False, "chat"),
+    "zhipu": ("Zhipu AI (Z.ai)", False, "chat"), "cohere": ("Cohere", False, "chat"),
+    "nvidia": ("NVIDIA NIM", False, "chat"), "huggingface": ("HuggingFace Router", False, "chat"),
+    "kilo": ("Kilo Gateway (no key needed)", True, "chat"), "ovh": ("OVH AI Endpoints (no key needed)", True, "chat"),
+    "aihorde": ("AI Horde (no key needed, slow)", True, "chat"),
+    "tavily": ("Tavily (1,000 searches/month)", False, "search"),
+    "parallel": ("Parallel (no key needed)", True, "search")}
+FL_WINDOWS = {"groq": "rolling_window", "cerebras": "fixed_calendar", "google": "fixed_calendar",
+              "mistral": "provider_reported", "openrouter": "fixed_calendar"}  # each request pool's reset
+
+
+def _fl_iso(t: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
+
+
+class FlDashboard:
+    """The stand-in's FreeLLMAPI dashboard: sessions, key rows (as /v1/providers has them), the keyless offer and this
+    month's use."""
+
+    def __init__(self, stand_ins: "StandIns"):
+        self.si, self.lock, self.sessions = stand_ins, threading.Lock(), set()
+        checked, failing = _fl_iso(time.time() - 3600), {"cerebras": "rate_limited", "openrouter": "invalid"}
+        self.keys = [{"id": n, "platform": p, "label": label, "status": failing.get(p, "healthy"), "enabled": True,
+                      "keyless": False, "maskedKey": "****", "maskedProxyUrl": "",
+                      "lastHealthError": "401 from the provider" if p == "openrouter" else None,
+                      "lastCheckedAt": checked}
+                     for n, (p, label) in enumerate([("groq", "main"), ("groq", "spare"), ("cerebras", ""),
+                                                     ("google", ""), ("mistral", ""), ("openrouter", "")], 1)]
+        self.offer = ["ovh", "aihorde"]  # the keyless providers FreeLLMAPI offers to turn on
+        self.month = {k["id"]: random.randint(600, 5000) for k in self.keys}  # requests before the demo started
+
+    def handle(self, method: str, path: str, auth: str | None, body) -> tuple | None:
+        if path == "" and method == "GET":
+            page = "<h1>FreeLLMAPI stand-in</h1><p>FreeLLMAPI's own dashboard would be here.</p>"
+            return 200, page, None, "text/html"
+        if path == "/v1/usage" and method == "GET":
+            return 200, self.usage()
+        if not path.startswith("/api/"):
+            return None
+        body = body if isinstance(body, dict) else {}
+        with self.lock:
+            if path.startswith("/api/auth/"):
+                return self._auth(method, path, body)
+            if not (auth or "").startswith("Bearer ") or auth[7:] not in self.sessions:
+                return 401, {"error": {"message": "Authentication required", "type": "authentication_error"}}
+            return self._api(method, path, body) or (404, {"error": {"message": "Not found"}})
+
+    def _auth(self, method: str, path: str, body: dict) -> tuple:
+        if path == "/api/auth/status":
+            return 200, {"needsSetup": False, "authenticated": False, "email": None, "desktop": True}
+        if path == "/api/auth/desktop-session" and method == "POST":
+            token = os.urandom(16).hex()
+            self.sessions.add(token)
+            return 200, {"token": token}
+        if path == "/api/auth/login" and method == "POST":  # no password account: the desktop session is the way in
+            return 401, {"error": {"message": "Invalid email or password", "type": "authentication_error"}}
+        return 404, {"error": {"message": "Not found"}}
+
+    def _api(self, method: str, path: str, body: dict) -> tuple | None:
+        if path == "/api/settings/api-key" and method == "GET":
+            return 200, {"apiKey": FL_UNIFIED}
+        if path == "/api/settings/version" and method == "GET":
+            return 200, {"version": "0.16.36"}
+        if path == "/api/keys/providers" and method == "GET":
+            rows = [{"platform": p, "name": name, "kind": kind, "keyless": keyless,
+                     "configured": any(k["platform"] == p for k in self.keys),
+                     "keyCount": sum(k["platform"] == p for k in self.keys),
+                     "enabledKeyCount": sum(k["platform"] == p and k["enabled"] for k in self.keys)}
+                    for p, (name, keyless, kind) in FL_PLATFORMS.items()]
+            configured = sum(r["configured"] for r in rows)
+            return 200, {"providers": rows, "summary": {"total": len(rows), "configured": configured,
+                                                        "unconfigured": len(rows) - configured}}
+        if path == "/api/keys" and method == "GET":
+            return 200, self.keys
+        if path == "/api/keys" and method == "POST":
+            platform, key = body.get("platform"), str(body.get("key") or "").strip()
+            if platform not in FL_PLATFORMS:
+                return 400, {"error": {"message": "Invalid enum value"}}
+            if not key and not FL_PLATFORMS[platform][1]:
+                return 400, {"error": {"message": "key is required"}}
+            row = self._row(platform, str(body.get("label") or ""), keyless=not key)
+            return (201 if key else 200), {"id": row["id"], "platform": platform, "label": row["label"],
+                                           "maskedProxyUrl": "", "maskedKey": row["maskedKey"], "status": "unknown",
+                                           "enabled": True, "modelsAvailable": 4, "notice": None}
+        if path.startswith("/api/keys/platform/") and method == "PATCH":
+            platform, enabled = path.rpartition("/")[2], body.get("enabled")
+            if platform not in FL_PLATFORMS:
+                return 400, {"error": {"message": f"Invalid platform '{platform}'"}}
+            if not isinstance(enabled, bool):
+                return 400, {"error": {"message": "enabled must be a boolean"}}
+            rows = [k for k in self.keys if k["platform"] == platform]
+            for row in rows:
+                row["enabled"] = enabled
+            return 200, {"success": True, "enabled": enabled, "updatedKeys": len(rows)}
+        if path == "/api/keys/keyless-available" and method == "GET":
+            return 200, {"providers": [{"platform": p, "name": FL_PLATFORMS[p][0]} for p in self.offer]}
+        if path == "/api/keys/keyless-available/enable" and method == "POST":
+            enabled = list(self.offer)
+            for platform in enabled:
+                self._row(platform, "", keyless=True)
+            return 200, {"enabled": enabled}
+        if path == "/api/keys/keyless-available/dismiss" and method == "POST":
+            self.offer = []
+            return 200, {"ok": True}
+        if (match := re.fullmatch(r"/api/health/check/(\d+)", path)) and method == "POST":
+            row = next((k for k in self.keys if k["id"] == int(match.group(1))), None)
+            if row is None:  # services/health.ts: an id without a key row is status 'error', not a 404
+                return 200, {"keyId": int(match.group(1)), "status": "error"}
+            if row["status"] == "unknown":  # a key just added; the stand-in's providers take every key
+                row["status"] = "healthy"
+            row["lastCheckedAt"] = _fl_iso(time.time())
+            return 200, {"keyId": row["id"], "status": row["status"]}
+        if path == "/api/health" and method == "GET":
+            return 200, {"platforms": [], "keys": [], "quotaStates": self.quota_states(), "degradation": None,
+                         "keyStore": {"decryptable": True}}
+        if path == "/api/analytics/summary" and method == "GET":  # routes/analytics.ts; here every range is this month
+            return 200, {"totalRequests": sum(self.month.values()) + sum(self.si.used.values())}
+        return None
+
+    def _row(self, platform: str, label: str, *, keyless: bool) -> dict:
+        row = {"id": max((k["id"] for k in self.keys), default=0) + 1, "platform": platform, "label": label,
+               "status": "unknown", "enabled": True, "keyless": keyless, "maskedKey": "" if keyless else "****",
+               "maskedProxyUrl": "", "lastHealthError": None, "lastCheckedAt": None}
+        self.keys.append(row)
+        self.offer = [p for p in self.offer if p != platform]
+        return row
+
+    def quota_states(self) -> list[dict]:
+        """Every request pool of /v1/quota-forecast with its reset window, and the token pools the forecast leaves out:
+        Groq's per minute, Cerebras's with a balance FreeLLMAPI does not know, Mistral's refilling one."""
+        now = time.time()
+        day_end = _fl_iso(now - now % 86400 + 86400)
+        rows = [{"platform": p["platform"], "quotaPoolKey": p["pool"], "metric": "requests", "limit": p["limit"],
+                 "remaining": p["remaining"], "resetAt": day_end, "resetStrategy": FL_WINDOWS[p["platform"]]}
+                for p in self.si.quota()["pools"]]
+        used = self.si.used
+        return rows + [
+            {"platform": "groq", "quotaPoolKey": "groq::account", "metric": "tokens", "limit": 500_000,
+             "remaining": max(0, 500_000 - used["groq"] * 700), "resetAt": _fl_iso(now - now % 60 + 60),
+             "resetStrategy": "rolling_window"},
+            {"platform": "cerebras", "quotaPoolKey": "cerebras::account", "metric": "tokens", "limit": 1_000_000,
+             "remaining": None, "resetAt": day_end, "resetStrategy": "fixed_calendar"},
+            {"platform": "mistral", "quotaPoolKey": "mistral::account", "metric": "tokens", "limit": 1_000_000,
+             "remaining": max(0, 1_000_000 - used["mistral"] * 900), "resetAt": None, "resetStrategy": "token_bucket"}]
+
+    def usage(self) -> dict:
+        """This month's requests and tokens per provider and per key; today's stand-in traffic counts on each
+        provider's first key."""
+        now = time.gmtime()
+        year, month = (now.tm_year + 1, 1) if now.tm_mon == 12 else (now.tm_year, now.tm_mon + 1)
+        with self.lock:
+            first, by_key = {}, []
+            for k in self.keys:
+                lead = first.setdefault(k["platform"], k["id"]) == k["id"]
+                requests = self.month.get(k["id"], 0) + (self.si.used.get(k["platform"], 0) if lead else 0)
+                by_key.append({"keyId": k["id"], "platform": k["platform"], "label": k["label"],
+                               "enabled": k["enabled"], "requests": requests, "tokens": requests * 640,
+                               "requestCap": None, "tokenCap": 2_000_000 if k["id"] == 2 else None})
+        by_platform = [{"platform": p, "requests": sum(k["requests"] for k in by_key if k["platform"] == p),
+                        "tokens": sum(k["tokens"] for k in by_key if k["platform"] == p)} for p in first]
+        by_platform.append({"platform": "removed", "requests": 37, "tokens": 23_680})  # keys deleted this month
+        return {"object": "usage", "month": time.strftime("%Y-%m", now),
+                "resetsAt": f"{year:04d}-{month:02d}-01T00:00:00.000Z",
+                "requests": sum(r["requests"] for r in by_platform), "tokens": sum(r["tokens"] for r in by_platform),
+                "byPlatform": by_platform, "byKey": by_key}
+
+
+def fl_route(handler: BaseHTTPRequestHandler, method: str, body=None) -> bool:
+    """Answer a request to the FreeLLMAPI stand-in that FlDashboard knows; False for every other request."""
+    if handler.server.role != "freellmapi":
+        return False
+    path = handler.path.split("?")[0].rstrip("/")
+    answer = handler.server.stand_ins.fl.handle(method, path, handler.headers.get("Authorization"), body)
+    if answer is None:
+        return False
+    handler._send(*answer)
+    return True
+# --- end p2-freellmapi-ui
+
+
 # --- the sandbox home
 
 def router_settings(freellmapi: str, ollama: str) -> dict:
@@ -279,13 +483,63 @@ def polymetis(root: Path) -> Path | None:
     return folder
 
 
-def make_home(root: Path, freellmapi: str, ollama: str) -> Path:
-    """The sandbox home with the plugins linked from this checkout, so the tab's files are the ones you edit."""
+NOTES = {  # the demo's notes folder: [[wikilinks]] (five to notes that do not exist), #tags, front matter, a Markdown link
+    "Home.md": "---\naliases: [my place]\ntags: [place]\n---\nI live on the Oudegracht in [[Utrecht]] and cycle to [[Work]] "
+               "on the bike from [[E-bike research|my e-bike notes]].\n",
+    "Work.md": "The office is at the [[Utrecht]] Science Park, 25 minutes by bike from [[Home]]. Team: [[Ana]], [[Joost]]. "
+               "#work\n",
+    "Utrecht.md": "City notes. The market is on Saturday, see [[Groceries]]. #place\n",
+    "Ana.md": "Ana leads [[Project Lisbon]] since October and prefers calls in the morning. #people\n",
+    "Joost.md": "Joost runs the [[Homelab]] at work. Birthday in March. #people\n",
+    "Project Lisbon.md": "---\ntags: [project, travel]\n---\nThree days in May with [[Ana]]. Money in [[Budget 2026]]. "
+                         "Days: [[Lisbon day 1]], [[Lisbon day 2]], [[Lisbon day 3]].\n",
+    "Trips/Lisbon day 1.md": "Alfama on foot, tram 28, dinner in Bairro Alto. Back to [[Project Lisbon]]. #travel\n",
+    "Trips/Lisbon day 2.md": "Belem and the queue at [[Pasteis de Belem]]. #travel #food\n",
+    "Trips/Lisbon day 3.md": "Sintra by train, back in time for the flight. See the [[Packing list]]. #travel\n",
+    "Packing list.md": "- passport\n- rain jacket\n- the charger stays home with the [[E-bike research|e-bike]]\n#travel\n",
+    "Budget 2026.md": "Travel 1,200 euro, [[E-bike research|e-bike]] 2,500 euro, [[Homelab]] 400 euro. #money\n",
+    "E-bike research.md": "Comparing the [[Cortina E-Common]], the [[VanMoof S5]] and the [[Gazelle Ultimate]] for 25 km a "
+                          "day in town. #research #bike\n",
+    "Homelab.md": "A Mac mini with [[Hermes]] and [[Ollama]]. See [[Local models]]. #tech\n",
+    "Hermes.md": "The agent. It routes with [[Polytropos]] and remembers with [[Holographic]]. #tech\n",
+    "Polytropos.md": "Sends each turn to a [[Local models|local model]] or to a free cloud model through [[FreeLLMAPI]]. "
+                     "#tech\n",
+    "FreeLLMAPI.md": "One key for the free tiers of Groq, Cerebras, Google and Mistral. #tech\n",
+    "Ollama.md": "llama3.2:3b for short chats, nomic-embed-text for search by meaning. #tech\n",
+    "Local models.md": "Which model does which job: see [[Ollama]]. qwen3:4b for tool calls. #tech\n",
+    "Holographic.md": "Keeps facts from chats, with trust, names and history. Related: [[Second brain]]. #tech #memory\n",
+    "Second brain.md": "How I keep notes: daily notes, a [[Reading list]] and [[Ideas]]. #memory\n",
+    "Reading list.md": "- The Pragmatic Programmer\n- [[Thinking in Systems]]\n#books\n",
+    "Ideas.md": "A Hermes skill that plans bike routes around [[Utrecht]]. #ideas\n",
+    "Groceries.md": "Saturday market: bread, cheese, fruit. #home\n",
+    "Recipes/Shakshuka.md": "Eggs, tomatoes and peppers, after the market (see [[Groceries]]). #food\n",
+    "Recipes/Pastel de nata.md": "Bake them at home after [[Project Lisbon]]. #food\n",
+    "Daily/2026-11-28.md": "Called [[Ana]] about the flights for [[Project Lisbon]]. #daily\n",
+    "Daily/2026-11-30.md": "Set up [[Polytropos]] on the [[Homelab]]. #daily\n",
+    "Daily/2026-12-01.md": "Test ride on the [[VanMoof S5]], notes in [[E-bike research]]. #daily\n",
+    "Daily/2026-12-02.md": "Dentist at 14:00. [[Joost]] asked about the [[Homelab]]. #daily\n",
+    "Inbox.md": "To sort: who wrote [[Thinking in Systems]]? Ask [[Ana]] about the hotel. Commute: [Work](Work.md)\n",
+}
+
+
+def seed_notes(folder: Path) -> None:
+    """The demo's notes folder, written once: a later edit in it stays."""
+    if folder.exists():
+        return
+    for rel, text in NOTES.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(text, encoding="utf-8")
+
+
+def make_home(root: Path, freellmapi: str, ollama: str, polymetis_checkout: Path | None = None, *,
+              webapp_port: int | None = None) -> Path:
+    """The sandbox home with the plugins linked from this checkout, so the tab's files are the ones you edit. With
+    ``webapp_port`` the home's gateway also serves the Desktop in a browser there."""
     home = root / "hermes"
     (home / "plugins").mkdir(parents=True, exist_ok=True)
     (root / "home").mkdir(exist_ok=True)
     links = {"polytropos": REPO / "plugins" / "polytropos", "polytropos_router": REPO / "plugins" / "polytropos_router"}
-    if (pm := polymetis(root)) is not None:
+    if (pm := polymetis_checkout or polymetis(root)) is not None:
         links["polymetis"] = pm
     for name, target in links.items():
         link = home / "plugins" / name
@@ -296,10 +550,14 @@ def make_home(root: Path, freellmapi: str, ollama: str) -> Path:
                 continue  # a real folder someone put there stays
         link.symlink_to(target, target_is_directory=True)
     enabled = ["polytropos"] + (["polymetis"] if "polymetis" in links else [])
+    seed_notes(root / "notes")  # the Memory view draws them as a graph, also without Holographic
+    # vault_index as vault.index_name names it, so a later `install --only memory --vault` keeps this index
+    vault = {"vault": str(root / "notes"),
+             "vault_index": "polytropos-" + hashlib.sha256(str(home).encode()).hexdigest()[:10]}
     config = {"model": {"provider": "polytropos-router", "default": "auto"},
               "plugins": {"enabled": enabled, "entries": {
                   "polytropos-router": router_settings(freellmapi, ollama),
-                  "polytropos": {"settings": {"awake": False}},
+                  "polytropos": {"settings": {"awake": False, **vault}},
                   "polymetis": {"settings": {"log": True}}}},
               "updates": {"check": False}}
     path = home / "config.yaml"
@@ -307,7 +565,14 @@ def make_home(root: Path, freellmapi: str, ollama: str) -> Path:
         old = yaml.safe_load(path.read_text()) or {}
         old.setdefault("plugins", {}).setdefault("entries", {}).setdefault("polytropos-router", {})
         old["plugins"]["entries"]["polytropos-router"]["upstreams"] = router_settings(freellmapi, ollama)["upstreams"]
+        mine = old["plugins"]["entries"].setdefault("polytropos", {}).setdefault("settings", {})
+        for key, value in vault.items():  # a home made before the notes folder gets it; one set in the tab stays
+            mine.setdefault(key, value)
         config = old
+    if webapp_port:
+        config["webapp"] = {"enabled": True, "host": "127.0.0.1", "port": webapp_port}
+    else:
+        config.pop("webapp", None)  # a demo without --webapp leaves no listener on a fixed port
     path.write_text(yaml.safe_dump(config, sort_keys=False))
     (home / ".env").write_text("FREELLMAPI_API_KEY=sandbox-fake-key\n")
     return home
@@ -397,6 +662,79 @@ def seed_polymetis(home: Path, now: float) -> bool:
     return True
 
 
+FACTS = [  # (text, names, trust or None for Holographic's default, origin, ended); names match notes, so they bridge
+    ("I live in Utrecht, on the Oudegracht", ["Utrecht"], None, "said", False),
+    ("I cycle to work at the Utrecht Science Park, 25 minutes each way", ["Utrecht"], None, "said", False),
+    ("Ana leads Project Lisbon", ["Ana", "Project Lisbon"], None, "said", False),
+    ("Ana does not lead Project Lisbon", ["Ana", "Project Lisbon"], None, "said", False),  # contradicts the one above
+    ("Ana leads project Lisbon", ["Ana", "Project Lisbon"], None, "inferred", False),  # a near duplicate
+    ("Ana prefers calls in the morning", ["Ana"], None, "said", False),
+    ("Joost runs the Homelab at work", ["Joost", "Homelab"], None, "said", False),
+    ("Joost's birthday is in March", ["Joost"], None, "said", False),
+    ("Project Lisbon is three days in May", ["Project Lisbon"], None, "said", False),
+    ("The travel budget for Project Lisbon was 1,000 euro", ["Project Lisbon"], None, "said", True),  # ended
+    ("The travel budget for Project Lisbon is 1,200 euro", ["Project Lisbon"], None, "said", False),
+    ("The flight to Lisbon leaves from Amsterdam", ["Project Lisbon"], None, "said", False),
+    ("The user probably wants a VanMoof S5", ["VanMoof S5"], 0.25, "inferred", False),  # weak trust
+    ("I ride about 25 km a day in town", [], None, "said", False),
+    ("The e-bike budget is 2,500 euro", [], None, "said", False),
+    ("The Homelab is a Mac mini with Hermes and Ollama", ["Homelab", "Hermes", "Ollama"], None, "said", False),
+    ("Hermes routes turns with Polytropos", ["Hermes", "Polytropos"], None, "said", False),
+    ("Ollama runs llama3.2:3b for short chats", ["Ollama"], None, "said", False),
+    ("FreeLLMAPI holds the keys for the free cloud models", ["FreeLLMAPI"], None, "said", False),
+    ("I go to the Saturday market in Utrecht", ["Utrecht"], None, "said", False),
+    ("My dentist appointment is at 14:00 on 2 December", [], None, "said", False),
+    ("I am reading Thinking in Systems", [], 0.35, "inferred", False),
+    ("The old setup sent every turn to the cloud", ["Hermes"], None, "said", True),  # ended
+]
+
+# exit 1 when a Hermes process, once it booted onto the packages Hermes installed for its plugins, has no numpy
+NUMPY = ("import importlib.util as u\nif u.find_spec('hermes_bootstrap'): import hermes_bootstrap\n"
+         "raise SystemExit(u.find_spec('numpy') is None)")
+SEED = """
+import json, sys
+from plugins.memory import import_provider_module
+store = import_provider_module("holographic", "store").MemoryStore(sys.argv[1])
+try:
+    for text, names, trust, origin, ended in json.loads(sys.argv[2]):
+        fid, made = store.add_fact_status(text, trust=trust, entities=names, source={"via": "demo", "origin": origin})
+        if made and ended:
+            store.end_fact(fid)
+finally:
+    store.close()
+"""
+
+
+def seed_memory(home: Path, env: dict, hermes: Path) -> None:
+    """Holographic as the sandbox's memory, set up as the tab's Set up memory does (embeddings from the Ollama
+    stand-in), and FACTS in its store, once. If that fails, the Memory view shows the notes only."""
+    db, python = home / "memory_store.db", hermes.parent / ("python.exe" if os.name == "nt" else "python")
+    if not (home / "plugins" / "holographic" / "plugin.yaml").is_file():
+        done = subprocess.run([str(hermes), "polytropos", "install", "--only", "memory", "--yes"], env=env,
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900)
+        if done.returncode:
+            print(f"Holographic was not set up, so the Memory view shows only the notes: {done.stdout.strip()[-300:]}")
+            return
+    elif python.is_file() and subprocess.run([str(python), "-I", "-c", NUMPY], env=env, capture_output=True,
+                                             stdin=subprocess.DEVNULL, timeout=120).returncode:
+        # a home set up before the memory part installed Holographic's packages: numpy, for search by meaning
+        done = subprocess.run([str(hermes), "plugins", "install", "holographic", "--force", "--enable", "--yes-deps"],
+                              env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900)
+        if done.returncode:
+            print(f"Holographic's packages were not installed, so it finds facts by their words only: "
+                  f"{(done.stdout + done.stderr).strip()[-300:]}")
+    if db.is_file():  # seeded before, or the agent wrote it: either way it stays
+        return
+    if not python.is_file():
+        print(f"No Python next to {hermes}, so Holographic starts without facts.")
+        return
+    # -I: without the working folder on sys.path, whose plugins/ folder would hide Hermes's own plugins package
+    done = subprocess.run([str(python), "-I", "-c", SEED, str(db), json.dumps(FACTS)], env=env, capture_output=True,
+                          text=True, timeout=300)
+    if done.returncode:
+        print(f"No facts were written into Holographic: {done.stderr.strip()[-300:]}")
+
+
 # --- running it
 
 def wrapper(root: Path, hermes: Path) -> Path:
@@ -415,16 +753,36 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=REPO / ".sandbox" / "dashboard")
     parser.add_argument("--port", type=int, default=9200)
     parser.add_argument("--every", type=float, default=30, help="seconds between real turns; 0 for none")
+    parser.add_argument("--polymetis", type=Path, help="a Polymetis checkout to link instead of the pack's pin")
+    parser.add_argument("--webapp", action="store_true",
+                        help="also serve Hermes's Desktop in a browser (the first build needs node and the network)")
+    parser.add_argument("--webapp-dist", type=Path, help="a prebuilt Webapp bundle to serve instead of building one")
     args = parser.parse_args()
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     stand_ins = StandIns(args.port + 10, args.port + 11)
-    home = make_home(root, f"http://127.0.0.1:{args.port + 10}", f"http://127.0.0.1:{args.port + 11}")
+    home = make_home(root, f"http://127.0.0.1:{args.port + 10}", f"http://127.0.0.1:{args.port + 11}",
+                     args.polymetis.resolve() if args.polymetis else None,
+                     webapp_port=args.port + 12 if args.webapp else None)
     env = sandbox_env(home)
     env["PATH"] = f"{wrapper(root, args.hermes.resolve())}{os.pathsep}{env.get('PATH', '')}"
+    seed_memory(home, env, args.hermes.absolute())
     seed_traces(Path(env["HOME"]) / ".local" / "state" / "polytropos" / "router-traces.jsonl", str(home), time.time())
     (root / "logs").mkdir(exist_ok=True)
     log = open(root / "logs" / "dashboard.log", "ab")
+    gateway = None
+    if args.webapp:
+        if args.webapp_dist:
+            env["HERMES_WEBAPP_DIST"] = str(args.webapp_dist.resolve())  # Hermes serves it as is and never builds
+        built = subprocess.run([str(args.hermes), "webapp", "--build-only"], env=env, stdin=subprocess.DEVNULL,
+                               stdout=log, stderr=subprocess.STDOUT)
+        if built.returncode:
+            print(f"The Webapp bundle could not be built; see {root / 'logs' / 'dashboard.log'}.")
+            log.close()
+            stand_ins.stop()
+            return 1
+        gateway = subprocess.Popen([str(args.hermes), "gateway", "run"], env=env, stdout=log, stderr=subprocess.STDOUT,
+                                   stdin=subprocess.DEVNULL, start_new_session=True)
     dashboard = subprocess.Popen([str(args.hermes), "dashboard", "--isolated", "--no-open", "--port", str(args.port)],
                                  env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                  start_new_session=True)
@@ -435,6 +793,11 @@ def main() -> int:
           f"Ollama stand-in: http://127.0.0.1:{args.port + 11}\n"
           f"Dashboard (when it says ready in {root / 'logs' / 'dashboard.log'}): "
           f"http://localhost:{args.port}/polytropos", flush=True)
+    if args.webapp:  # never `hermes webapp` here: its one-use sign-in link must not land in the demo's log
+        dist = f" HERMES_WEBAPP_DIST={env['HERMES_WEBAPP_DIST']}" if args.webapp_dist else ""
+        print(f"Desktop in a browser: http://127.0.0.1:{args.port + 12}. Sign in with a one-use link that\n"
+              f"  env HERMES_HOME={home} HOME={env['HOME']}{dist} {args.hermes} webapp\n"
+              "opens, then turn Polytropos on in Capabilities, Plugins (the browser keeps that choice).", flush=True)
 
     def traffic() -> None:  # a real turn now and then, on its own thread so that a stop never waits for one
         prompts, seeded = itertools.cycle(PROMPTS), False
@@ -442,7 +805,7 @@ def main() -> int:
             prompt = next(prompts)
             try:
                 done = run_oneshot(home, prompt, provider="polytropos-router", model="auto", hermes=args.hermes,
-                                   env=env, timeout_s=300)
+                                   env=env, timeout_s=300, keep_gateway=args.webapp)
                 print(f"turn: {prompt!r} -> exit {done.returncode}", flush=True)
             except Exception as error:  # a slow or broken turn must not end the demo
                 print(f"turn: {prompt!r} -> {type(error).__name__}", flush=True)
@@ -455,12 +818,16 @@ def main() -> int:
             if dashboard.poll() is not None:
                 print(f"The dashboard stopped with exit code {dashboard.returncode}; see the log.")
                 return 1
+            if gateway and gateway.poll() is not None:
+                print(f"The gateway stopped with exit code {gateway.returncode}; see the log.")
+                return 1
     finally:
-        os.killpg(dashboard.pid, signal.SIGTERM)
-        try:
-            dashboard.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            os.killpg(dashboard.pid, signal.SIGKILL)
+        for process in filter(None, (dashboard, gateway)):
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
         stand_ins.stop()
         log.close()
     return 0
