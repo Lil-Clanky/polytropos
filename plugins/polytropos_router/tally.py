@@ -1,8 +1,9 @@
 """The daily tally (docs/dev/tally.md): what the router did per profile and local day, kept for 400 days, so lasting
 numbers such as achievements and savings outlive the traces, which rotate within days.
 
-One JSON file per profile, rewritten whole at the end of each request under a lock that holds across processes. A
-count that cannot get the lock within moments waits in memory for the next request, or for the process's exit."""
+One JSON file per profile, rewritten whole under a lock that holds across processes, by a thread of the router's
+process about FLUSH_DELAY_S after a burst of requests, so no request waits for the disk. A count that cannot get the
+lock within moments waits in memory for the next write, or for the process's exit."""
 
 import atexit
 import contextlib
@@ -19,14 +20,17 @@ from ._shared import tallyfile
 from .decisions import SAME_ROUTES
 from .live import _replace
 
-LOCK_WAIT_S = 0.05  # a request waits at most this long for another process's write
+LOCK_WAIT_S = 0.05  # a write waits at most this long for another process's write
 EXIT_WAIT_S = 2.0
+FLUSH_DELAY_S = 2.0  # the requests of a tool loop go out in one write
 logger = logging.getLogger("hermes_plugins.polytropos_router")
 
 _pending: dict[Path, tuple[str | None, list[dict]]] = {}  # file -> (profile, trace records not counted yet)
 _cache: dict[Path, tuple[tuple, dict]] = {}  # file -> (its stat after this process wrote it, its data)
 _lock = threading.Lock()  # guards _pending
 _writing = threading.Lock()  # one write per process at a time: a file lock does not order a process's own threads
+_wakeup = threading.Event()  # counts wait for the writer thread
+_writer: threading.Thread | None = None
 
 if sys.platform == "win32":
     import msvcrt
@@ -62,9 +66,36 @@ def count(folder: Path, profile: str | None, record: dict) -> None:
         path = tallyfile.path(profile, folder)
         with _lock:
             _pending.setdefault(path, (profile, []))[1].append(record)
-        flush(path, LOCK_WAIT_S)
+        _wake()
     except Exception as problem:
         logger.debug("polytropos-router: tally not written yet: %s", type(problem).__name__)
+
+
+def _wake() -> None:
+    global _writer
+    _wakeup.set()
+    with _lock:
+        if _writer is None or not _writer.is_alive():
+            _writer = threading.Thread(target=_write_loop, name="polytropos-tally", daemon=True)
+            _writer.start()
+
+
+def _write_loop() -> None:
+    while True:
+        _wakeup.wait()
+        _wakeup.clear()
+        time.sleep(FLUSH_DELAY_S)
+        try:
+            drain()
+        except Exception as problem:  # busy, or the disk refused: the counts wait for the next round
+            logger.debug("polytropos-router: tally not written yet: %s", type(problem).__name__)
+            _wakeup.set()
+
+
+def drain(wait: float = LOCK_WAIT_S) -> None:
+    """Write every count that waits, now."""
+    for path in list(_pending):
+        flush(path, wait)
 
 
 def flush(path: Path, wait: float) -> None:
@@ -100,9 +131,22 @@ def flush(path: Path, wait: float) -> None:
 
 @atexit.register
 def _at_exit() -> None:
+    if _writing.acquire(timeout=EXIT_WAIT_S):  # the writer thread's write in flight ends first
+        _writing.release()
     for path in list(_pending):
         with contextlib.suppress(Exception):
             flush(path, EXIT_WAIT_S)
+
+
+def _forked() -> None:
+    """A forked child writes only its own counts, with a thread of its own: those waiting are the parent's to write."""
+    global _lock, _writing, _wakeup, _writer
+    _pending.clear()
+    _lock, _writing, _wakeup, _writer = threading.Lock(), threading.Lock(), threading.Event(), None
+
+
+if hasattr(os, "register_at_fork"):  # Windows never forks
+    os.register_at_fork(after_in_child=_forked)
 
 
 @contextlib.contextmanager

@@ -18,7 +18,7 @@ headers:
 | Header | Value |
 |---|---|
 | `X-Polytropos-Session` | Hermes's session id |
-| `X-Polytropos-Turn` | Hermes's turn id |
+| `X-Polytropos-Turn` | Hermes's turn id, `<session>:<task>:<8 hex>`: about 150 characters in a `local-` session. The router keeps it whole up to 512 characters, as Polymetis hashes the whole id; the other two up to 128 |
 | `X-Polytropos-Platform` | the gateway platform, such as `desktop`, `cli`, `whatsapp` |
 
 The router takes every `X-Polytropos-*` header out of the request before anything else, so none reaches an upstream.

@@ -21,6 +21,14 @@ def _traces_in_tmp(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("state")))
 
 
+@pytest.fixture(autouse=True)
+def _tally_written_on_call(monkeypatch):
+    """The router writes its daily tally from a thread seconds after a request. In tests tally.drain() writes it, so
+    no write lands in a later test that patches os.replace."""
+    from polytropos_router import tally
+    monkeypatch.setattr(tally, "_wake", lambda: None)
+
+
 @pytest.fixture
 def fake_openai():
     with FakeOpenAI() as fake:

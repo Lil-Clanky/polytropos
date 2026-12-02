@@ -350,6 +350,18 @@ def test_the_plugin_headers_name_the_turn_and_never_leave_the_router(local, clou
     assert (record["session"], record["turn"], record["platform"]) == ("s1", "t1", "desktop")
 
 
+def test_a_long_hermes_turn_id_is_kept_whole(local, cloud, tmp_path):
+    sid = "local-" + "a" * 64  # a CLI or Desktop session; Hermes's turn id is <session>:<task>:<8 hex>
+    ids = [f"{sid}:{sid}:{tail}" for tail in ("1111aaaa", "2222bbbb")]  # 150 characters each
+    cloud.script(CLS, SIMPLE, CLS, SIMPLE)
+    rc = router(local, cloud, trace_path=tmp_path / "t.jsonl", profile="/p")
+    for i, tid in enumerate(ids):
+        rc.chat.completions.create(model="auto", messages=turn(f"hoi {i}"), extra_headers={
+            "X-Polytropos-Session": sid, "X-Polytropos-Turn": tid, "X-Polytropos-Platform": "cli"})
+    assert [r["turn"] for r in traced(tmp_path / "t.jsonl")] == ids  # Polymetis hashes the whole id
+    assert sorted(t["turn"] for t in turns_in(tmp_path / "live")) == ids  # two turns, two live files
+
+
 def test_a_channel_hint_follows_the_exact_platform(local, cloud, tmp_path):
     remember_turn(TurnInfo("other-chat", "telegram", "hoi", time.time(), "t-9"))
     cfg = config(local, cloud, channel_hints={"desktop": "complex"})
@@ -494,16 +506,43 @@ def test_a_turn_file_is_replaced_whole(tmp_path):
 
     def read():
         while not stop.is_set():
-            seen.append(livefiles.read(path))
-    reader = threading.Thread(target=read)
+            seen.append(bool(livefiles.read(path).get("steps")))  # a flag, not the 200 KB object
+    reader = threading.Thread(target=read, daemon=True)  # a failed write never keeps pytest from exiting
     reader.start()
-    for n in range(200):
-        live._replace(path, json.dumps({**big, "n": n}))
-    stop.set()
-    reader.join()
-    assert seen and all(s.get("steps") for s in seen)  # never half a file
+    try:
+        for n in range(200):
+            try:
+                live._replace(path, json.dumps({**big, "n": n}))
+            except PermissionError:  # Windows: the reader held the file through every retry; the router drops it too
+                if sys.platform != "win32":
+                    raise
+    finally:
+        stop.set()
+        reader.join()
+    assert seen and all(seen)  # never half a file
     assert [p.name for p in path.parent.iterdir()] == ["a.json"]  # and no temp file left behind
     assert sys.platform == "win32" or stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("busy, written", [(2, True), (3, False)])
+def test_a_replace_tries_three_times_while_the_file_is_open(tmp_path, monkeypatch, busy, written):
+    path, calls, replace = tmp_path / "a.json", [], live.os.replace
+    path.write_text('{"old": true}')
+
+    def flaky(src, dst):
+        calls.append(dst)
+        if len(calls) <= busy:
+            raise PermissionError(13, "Access is denied")  # Windows: a reader has the file open
+        replace(src, dst)
+    monkeypatch.setattr(live.os, "replace", flaky)
+    if written:
+        live._replace(path, '{"new": true}')
+    else:
+        with pytest.raises(PermissionError):
+            live._replace(path, '{"new": true}')
+    assert len(calls) == min(busy + 1, 3)
+    assert json.loads(path.read_text()) == ({"new": True} if written else {"old": True})
+    assert [p.name for p in tmp_path.iterdir()] == ["a.json"]  # no temp file left behind
 
 
 def test_steps_close_together_are_written_together(tmp_path, monkeypatch):

@@ -170,9 +170,11 @@ def _identity(kwargs: dict) -> TurnInfo | None:
     else:
         del kwargs["extra_headers"]
 
-    def value(name: str) -> str:
-        return str(ours.get(name.lower()) or "")[:128]
-    session, turn = value(SESSION_HEADER), value(TURN_HEADER)
+    def value(name: str, cap: int = 128) -> str:
+        return str(ours.get(name.lower()) or "")[:cap]
+    # Hermes's turn id is <session>:<task>:<8 hex>, 150 characters in a "local-" session; Polymetis, the live files and
+    # the Desktop key on the whole id, so its cap only bounds a broken header
+    session, turn = value(SESSION_HEADER), value(TURN_HEADER, 512)
     return TurnInfo(session, value(PLATFORM_HEADER), "", time.time(), turn) if session and turn else None
 
 

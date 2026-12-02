@@ -159,15 +159,18 @@ def configured_limits(home: Path | None = None) -> Limits:
         return seen[1]
     limits = Limits()
     try:
-        import yaml
-        own = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        try:
+            from hermes_yaml import safe_load  # Hermes reads YAML through ruamel; PyYAML is not one of its core dependencies
+        except ImportError:
+            from yaml import safe_load
+        own = safe_load(path.read_text(encoding="utf-8")) or {}
         for key in ("plugins", "entries", "polytropos", "settings"):
             own = own.get(key) if isinstance(own, dict) else None
         values = {field: own[key] for key, field in GUARD_KEYS.items() if isinstance(own, dict) and _whole(own.get(key))}
         candidate = dataclasses.replace(limits, **values)
         if candidate.load_warning_pct < candidate.load_critical_pct:
             limits = candidate
-    except Exception:  # no yaml here, or a broken file: the defaults
+    except Exception:  # no YAML reader here, or a broken file: the defaults
         pass
     _limits_read[path] = (stamp, limits)
     return limits

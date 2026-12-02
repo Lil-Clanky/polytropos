@@ -221,6 +221,7 @@ def test_ollama_fit_against_fake():
 
 
 def test_ollama_fit_reads_a_bare_name_as_latest_and_refuses_an_unpulled_model(caplog):
+    guard._warn_not_pulled.cache_clear()  # the warning is logged once per process and model
     info = {"llama.block_count": 28, "llama.attention.head_count_kv": 8, "llama.embedding_length": 3072, "llama.attention.head_count": 24}
     routes = {
         ("GET", "/api/ps"): (200, {"models": [{"name": "loaded:latest", "size": 10**9}]}),
