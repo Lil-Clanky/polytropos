@@ -15,7 +15,7 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from . import board, ponytail
-from ._shared import canary, guard
+from ._shared import canary, guard, paths
 from .freellm import PORT, FreeLLM, api_key
 from .programs import LINUX_OLLAMA, WINDOWS_OLLAMA, installed_version, is_current, programs, rtk_skipped
 from .services import ServiceManager
@@ -172,6 +172,37 @@ def loopback(url: str) -> bool:
         return False
 
 
+# freellmapi work package [125]: why /readyz answers 503 (server/src/routes/status.ts), and what to do
+NOT_READY = {
+    "no_upstreams_configured": ("it has no provider keys", "Add a provider key on the Polytropos tab"),
+    "all_upstreams_unhealthy": ("every provider key fails its health check", "Test the keys on the Polytropos tab"),
+    "all_upstreams_rate_limited": ("every provider is rate limited", ""),
+    "db_unreachable": ("it cannot reach its database", "Restart FreeLLMAPI"),
+}
+
+
+def _start_fix(ctx: DoctorContext, fl: FreeLLM, services: ServiceManager) -> str:
+    """How to start this machine's FreeLLMAPI (freellmapi work package)."""
+    if ctx.platform == "win32":
+        return ("Open FreeLLMAPI's desktop app; install it from the Microsoft Store if it is missing: "
+                "https://apps.microsoft.com/detail/9PBN6G8K2B7F")
+    if fl.current_tag():  # the service Polytropos runs
+        return services.manual_start_hint()
+    return "Open FreeLLMAPI's desktop app" if paths.freellmapi_desktop_configs() else "hermes polytropos install --only freellmapi"
+
+
+def _not_ready(ctx: DoctorContext, root: str) -> list[CheckResult]:
+    status, body = ctx.http_get(root.rstrip("/") + "/readyz", {})
+    if status != 503:
+        return []
+    try:
+        reason = json.loads(body).get("reason")
+    except (TypeError, ValueError, AttributeError):
+        reason = None
+    what, fix = NOT_READY.get(reason, ("it is not ready", ""))
+    return [CheckResult("warn", f"FreeLLMAPI cannot serve cloud turns: {what}", fix=fix)]
+
+
 def check_freellmapi(ctx: DoctorContext) -> list[CheckResult]:
     services = ServiceManager(platform=ctx.platform, run=ctx.run, home=ctx.home)
     root = freellmapi_root(ctx.hermes_home)
@@ -184,12 +215,10 @@ def check_freellmapi(ctx: DoctorContext) -> list[CheckResult]:
                             "upstreams.freellmapi.base_url of the polytropos-router entry in config.yaml")]
     if not found.listening:
         label = f"FreeLLMAPI is not running on {where}"
-        if ctx.platform == "win32":  # Polytropos runs no FreeLLMAPI there
-            return [CheckResult("fail", label, "On Windows FreeLLMAPI runs as its own desktop app: open it")]
-        if load_state().shared.get("freellmapi", {}).get("mode") == "external":  # an install would replace it
+        if ctx.platform != "win32" and load_state().shared.get("freellmapi", {}).get("mode") == "external":
             return [CheckResult("fail", label, "FreeLLMAPI runs in external mode, so Polytropos does not start it. "
-                                               "Start it where it runs")]
-        return [CheckResult("fail", label, fix="hermes polytropos install --only freellmapi")]
+                                               "Start it where it runs")]  # an install would replace it
+        return [CheckResult("fail", label, fix=_start_fix(ctx, fl, services))]
     if not found.is_freellmapi:
         return [CheckResult("fail", f"port {port} is used by a program that is not FreeLLMAPI",
                             f"FreeLLMAPI cannot start while it is taken. Stop that program or free port {port}, then "
@@ -207,7 +236,7 @@ def check_freellmapi(ctx: DoctorContext) -> list[CheckResult]:
                             f"it returned HTTP {status}" if status > 0 else "FreeLLMAPI did not answer")]
     mode = load_state().shared.get("freellmapi", {}).get("mode") or "mode unknown"
     tag = fl.current_tag() if mode == "managed" else ""  # an external FreeLLMAPI's tag is not known
-    return [CheckResult("ok", f"FreeLLMAPI{' ' + tag if tag else ''}, {mode}, {where}")]
+    return [CheckResult("ok", f"FreeLLMAPI{' ' + tag if tag else ''}, {mode}, {where}")] + _not_ready(ctx, root)
 
 
 def check_node(ctx: DoctorContext) -> list[CheckResult]:
