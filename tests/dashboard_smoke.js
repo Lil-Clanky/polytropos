@@ -827,6 +827,30 @@ async function draftsSurviveAProfileSwitch() {
   ok("settings drafts across a switch of profile");
 }
 
+/** The FreeLLMAPI tile says the server's health state, as the attention list does: info stays ok. Without a state (its
+    check failed) it says whether FreeLLMAPI answers. */
+async function freellmapiTile() {
+  const cases = [
+    [{ state: "no_key", level: "fail", title: "Connect FreeLLMAPI to this profile" }, "bad", "Connect FreeLLMAPI to this profile"],
+    [{ state: "providers_limited", level: "warn", title: "Every FreeLLMAPI provider is rate limited" }, "warn", "Every FreeLLMAPI provider is rate limited"],
+    [{ state: "client_profile_key", level: "info", title: "Quota needs FreeLLMAPI's unified key" }, "ok", "Quota needs FreeLLMAPI's unified key"],
+    [{ state: "healthy", level: "ok", title: "FreeLLMAPI is healthy" }, "ok", "Healthy · 3 providers ready"],
+    [null, "ok", "Healthy · 3 providers ready"],
+  ];
+  for (const c of cases) {
+    const label = "health " + (c[0] ? c[0].state : "null");
+    const status = function () { const s = fixtures()["GET /status"](); s.freellmapi.health = c[0]; return s; };
+    const env = load({ routes: { "GET /status": status } });
+    const root = env.root();
+    const tree = await root.settle([env.h(env.registered.page)]);
+    clean(root, tree, label);
+    const tile = findOne(tree, function (n) { return hasClass("poly-tile")(n) && textOf(n).indexOf("FreeLLMAPI") === 0; }, "the FreeLLMAPI tile");
+    assert(hasClass("poly-tile-" + c[1])(tile), label + ": the tile is " + c[1]);
+    assert(textOf(tile).indexOf(c[2]) >= 0, label + ": the tile says " + c[2]);
+  }
+  ok("the FreeLLMAPI tile follows the server's health state");
+}
+
 (async function main() {
   await withComponents();
   await withoutComponents();
@@ -837,6 +861,7 @@ async function draftsSurviveAProfileSwitch() {
   await nothingPassedOver();
   await followsHermesRouter();
   await draftsSurviveAProfileSwitch();
+  await freellmapiTile();
   const H = { assert: assert, load: load, fixtures: fixtures, textOf: textOf, findAll: findAll, findOne: findOne,
     hasClass: hasClass, button: button, click: click, current: current, steps: steps, posts: posts, clean: clean, ok: ok,
     everyView: everyView, NOW: NOW, VERSION: VERSION, API: API };
