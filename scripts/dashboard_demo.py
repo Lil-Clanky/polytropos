@@ -688,6 +688,9 @@ FACTS = [  # (text, names, trust or None for Holographic's default, origin, ende
     ("The old setup sent every turn to the cloud", ["Hermes"], None, "said", True),  # ended
 ]
 
+# exit 1 when a Hermes process, once it booted onto the packages Hermes installed for its plugins, has no numpy
+NUMPY = ("import importlib.util as u\nif u.find_spec('hermes_bootstrap'): import hermes_bootstrap\n"
+         "raise SystemExit(u.find_spec('numpy') is None)")
 SEED = """
 import json, sys
 from plugins.memory import import_provider_module
@@ -705,13 +708,21 @@ finally:
 def seed_memory(home: Path, env: dict, hermes: Path) -> None:
     """Holographic as the sandbox's memory, set up as the tab's Set up memory does (embeddings from the Ollama
     stand-in), and FACTS in its store, once. If that fails, the Memory view shows the notes only."""
+    db, python = home / "memory_store.db", hermes.parent / ("python.exe" if os.name == "nt" else "python")
     if not (home / "plugins" / "holographic" / "plugin.yaml").is_file():
         done = subprocess.run([str(hermes), "polytropos", "install", "--only", "memory", "--yes"], env=env,
                               capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900)
         if done.returncode:
             print(f"Holographic was not set up, so the Memory view shows only the notes: {done.stdout.strip()[-300:]}")
             return
-    db, python = home / "memory_store.db", hermes.parent / ("python.exe" if os.name == "nt" else "python")
+    elif python.is_file() and subprocess.run([str(python), "-I", "-c", NUMPY], env=env, capture_output=True,
+                                             stdin=subprocess.DEVNULL, timeout=120).returncode:
+        # a home set up before the memory part installed Holographic's packages: numpy, for search by meaning
+        done = subprocess.run([str(hermes), "plugins", "install", "holographic", "--force", "--enable", "--yes-deps"],
+                              env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900)
+        if done.returncode:
+            print(f"Holographic's packages were not installed, so it finds facts by their words only: "
+                  f"{(done.stdout + done.stderr).strip()[-300:]}")
     if db.is_file():  # seeded before, or the agent wrote it: either way it stays
         return
     if not python.is_file():

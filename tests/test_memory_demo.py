@@ -45,3 +45,23 @@ def test_an_older_demo_home_gets_the_notes_and_keeps_its_settings(tmp_path):
         {"plugins": {"entries": {"polytropos": {"settings": {"awake": True, "vault": "/x"}}}}}))
     home = make_home(tmp_path)
     assert settings(home) == {"awake": True, "vault": "/x", "vault_index": vault.index_name(home)}
+
+
+@pytest.mark.parametrize("numpy, reinstalled", [(True, False), (False, True)])
+def test_an_older_demo_home_gets_holographics_packages(tmp_path, monkeypatch, numpy, reinstalled):
+    home, hermes = tmp_path / "hermes", tmp_path / "bin" / "hermes"
+    (home / "plugins" / "holographic").mkdir(parents=True)
+    (home / "plugins" / "holographic" / "plugin.yaml").write_text("name: holographic\n")
+    (home / "memory_store.db").write_text("")  # seeded before: only the packages are in question
+    hermes.parent.mkdir()
+    (hermes.parent / "python").write_text("")
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        return demo.subprocess.CompletedProcess(command, 0 if numpy or command[0] == str(hermes) else 1, "", "")
+    monkeypatch.setattr(demo.subprocess, "run", run)
+    demo.seed_memory(home, {}, hermes)
+    assert calls[0][-1] == demo.NUMPY
+    install = [str(hermes), "plugins", "install", "holographic", "--force", "--enable", "--yes-deps"]
+    assert calls[1:] == ([install] if reinstalled else [])
