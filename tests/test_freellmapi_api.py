@@ -136,7 +136,7 @@ def test_add_to_status_fills_in_the_card(fake, tmp_home, monkeypatch):
     monkeypatch.setattr(fl.paths, "freellmapi_port", lambda: int(fake.url.rsplit(":", 1)[1]))
     fake.forecast["pools"] = [
         {"platform": "groq", "pool": "groq::account", "used": 990, "remaining": 10, "limit": 1000,
-         "remaining_pct": 1, "reset_at": iso(3600), "low_balance": True, "seconds_until_reset": 3600,
+         "remaining_pct": 1, "reset_at": iso(7200), "low_balance": True, "seconds_until_reset": 7200,
          "rate_per_min": 2, "estimated_exhaustion_at": iso(300)},
         {"platform": "kilo", "pool": "kilo::default", "used": None, "remaining": None, "limit": 200,
          "remaining_pct": None, "reset_at": None, "low_balance": False, "seconds_until_reset": None,
@@ -155,6 +155,27 @@ def test_add_to_status_fills_in_the_card(fake, tmp_home, monkeypatch):
     assert [p["pool"] for p in h["low_pools"]] == ["groq::account"]
     assert h["port"]["configured"] == h["port"]["expected"] and h["port"]["explicit"] is False
     assert UNIFIED not in json.dumps(data)
+
+
+def test_low_pools_leave_out_what_the_outlook_does_not_rate(fake, tmp_home, monkeypatch):
+    home = tmp_home / ".hermes"
+    home.mkdir()
+    monkeypatch.setattr(fl.service, "kind", lambda: "desktop")
+    monkeypatch.setattr(fl.paths, "freellmapi_port", lambda: int(fake.url.rsplit(":", 1)[1]))
+
+    def low(platform, **extra):
+        return {"platform": platform, "pool": f"{platform}::default", "used": 95, "remaining": 5, "limit": 100,
+                "remaining_pct": 5, "low_balance": True, "rate_per_min": None, "estimated_exhaustion_at": None,
+                **extra}
+    fake.forecast["pools"] = [
+        low("groq", reset_at=iso(1800), seconds_until_reset=1800),  # a per-minute window: refills within the hour
+        low("cerebras", remaining=0, reset_at=None, seconds_until_reset=None),  # its reset passed: an old reading
+        low("google", reset_at=iso(7200), seconds_until_reset=7200)]
+    data = {"freellmapi": {"url": fake.url}}
+    fl.add_to_status(data, home, UNIFIED, now=NOW)
+    assert [p["pool"] for p in data["freellmapi"]["health"]["low_pools"]] == ["google::default"]
+    items = [i["id"] for i in fl.freellmapi_attention(data) if i["id"].startswith("freellmapi.quota.")]
+    assert items == ["freellmapi.quota.google::default"]
 
 
 def router_address(home: Path, url: str) -> None:

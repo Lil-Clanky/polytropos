@@ -105,7 +105,6 @@ The quota and getting-started texts follow FreeLLMAPI's own code (MIT, credited 
 
 ## Asked of freellmapi_api.py
 
-Two things this view works around, for the owner of the FreeLLMAPI backend:
+One thing this view works around, for the owner of the FreeLLMAPI backend:
 
-- `health.low_pools`, and so the attention items `freellmapi.quota.<pool>`, include pools that refill within the hour (a per-minute window). The outlook and the notice leave them out by the rule above, but the attention list still shows them. Filtering them there, with the pool's window, would make the three agree.
 - `_forecast_pool` and `_health_pools` drop a `reset_at` that has passed but keep `remaining`, so an empty pool without a reset time can be an old reading or one that never had a reset. Sending the passed reset (or a `stale: true`) would let the view say which.

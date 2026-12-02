@@ -71,7 +71,7 @@ The release comes from the managed tag (`current` link), or from `GET /api/setti
 | `lan_access` | The desktop app's `lanAccess` setting, `null` without the app |
 | `login_start` | Windows only, else `null`. `{"kind": "store", "enabled", "fix"}` for the Store app (`fix` is `freellmapi.login_start` until the Startup shortcut exists), `{"kind": "exe", "enabled", "fix": null, "how"}` for the `.exe`, where `enabled` can be `null` when the registry could not be read |
 | `router_replaced` | `{"model", "base_url"}` when FreeLLMAPI's own Connect Hermes made a custom provider at FreeLLMAPI the default model, so turns skip the router [75]; else `null` |
-| `low_pools` | Forecast pools (shape as in [quota](#get-freellmapiquota)) that FreeLLMAPI marks low or expects to run dry within an hour. Only with the unified key; cached 30 seconds |
+| `low_pools` | Forecast pools (shape as in [quota](#get-freellmapiquota)) that FreeLLMAPI marks low or expects to run dry within an hour, except a pool that refills within the hour and an empty pool without a reset time, as the outlook rates them. Only with the unified key; cached 30 seconds |
 | `logging_providers` | Enabled providers that log or may share prompts: Kilo, AI Horde, OVH |
 | `update` | `{"tag", "pinned"}` when the managed release differs from the pin in `versions.lock`, else `null` |
 

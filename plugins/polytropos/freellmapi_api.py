@@ -472,12 +472,21 @@ def _managed_tag() -> str:
     return freellm.FreeLLM(node="node").current_tag()  # the release the managed service runs, e.g. v0.16.36
 
 
+def _rated(pool: dict, now: float) -> bool:
+    """As the outlook rates a pool (FreeLLMAPI's quota-balance.ts): not one that refills within the hour, nor an empty
+    one whose reset passed (_forecast_pool already dropped it), so attention, the notice and the Desktop agree."""
+    reset = _when(pool["reset_at"])
+    if reset is not None:
+        return reset - now >= 3600
+    return not (isinstance(pool["remaining"], (int, float)) and pool["remaining"] <= 0)
+
+
 def _low_pools(base: str, key: str, now: float, call: Call) -> list[dict]:
     status, forecast = call("GET", f"{base}/v1/quota-forecast", key=key, timeout=3.0)
     if status != 200 or not isinstance(forecast, dict):
         return []
     pools = [_forecast_pool(p, {}, now) for p in forecast.get("pools") or [] if isinstance(p, dict)]
-    return [p for p in pools if p["low_balance"] or p["runs_out_soon"]]
+    return [p for p in pools if (p["low_balance"] or p["runs_out_soon"]) and _rated(p, now)]
 
 
 def add_to_status(data: dict, home: Path, key: str | None, *, call: Call = call, now: float | None = None) -> None:
