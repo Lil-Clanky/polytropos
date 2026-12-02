@@ -641,17 +641,18 @@ def check_memory(ctx: DoctorContext) -> list[CheckResult]:
 
 def stale_router(hermes_home: Path) -> tuple[str, str] | None:
     """(the router version that chats run, the installed one) when the newest trace line, written after the router's
-    files changed, names another version. Hermes keeps the plugin code it loaded until the gateway restarts, and says
+    files changed, names another build (paths.build_id), or for a line from before builds another version; with the
+    builds added when the versions are the same. Hermes keeps the plugin code it loaded until the gateway restarts, and says
     nowhere which code that is, so the router's own trace lines are the only witness. Without traces: None."""
     folder = board._plugin_folder(hermes_home, "polytropos-router")
     installed = board.plugin_version(folder) if folder else None
-    try:
-        changed = (folder / "plugin.yaml").stat().st_mtime if installed else None
-    except OSError:
-        return None
+    build, changed = paths.build_id(folder) if installed else ("", 0.0)  # its code, and when that last changed
     last = next((r for r in reversed(board.traces(str(hermes_home))) if r.get("v")), None) if changed else None
     when = last.get("time") if last else None
-    if not isinstance(when, (int, float)) or when < changed or str(last["v"]) == installed:
+    if not isinstance(when, (int, float)) or when < changed:
+        return None
+    old = str(last["v"])
+    if (last["build"] == build) if last.get("build") else old == installed:  # a line before the build stamp: versions
         return None
     # --- p2-parts [30]: a gateway that started after that line loaded the router's files as they are now, so a
     # restart clears the notice before the next turn writes a line. Hermes creates gateway.pid once, at its start.
@@ -661,7 +662,9 @@ def stale_router(hermes_home: Path) -> tuple[str, str] | None:
     except OSError:  # no gateway of this profile's own, or it stopped: the trace line decides
         pass
     # --- end p2-parts
-    return str(last["v"]), installed
+    if old == installed:  # two builds of one version
+        return f"{old} (build {last['build']})", f"{installed} (build {build})"
+    return old, installed
 
 
 def check_gateway_code(ctx: DoctorContext) -> list[CheckResult]:

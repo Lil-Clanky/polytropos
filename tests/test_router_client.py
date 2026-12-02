@@ -8,6 +8,7 @@ import threading
 import time
 import types
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import ANY
 
@@ -19,7 +20,7 @@ from fake_openai import FakeOpenAI
 from test_guard import Fake as FakeOllama
 from polytropos_router import client as client_mod
 from polytropos_router import trace
-from polytropos_router._shared import bridge, guard
+from polytropos_router._shared import bridge, guard, paths
 from polytropos_router._shared.bridge import TurnInfo, remember_turn
 from polytropos_router._shared.canary import Cell, Matrix
 from polytropos_router.client import RouterClient, RouterError, UpstreamDown
@@ -245,7 +246,7 @@ def test_trace_file_mode(local, cloud, tmp_path):
     rc.chat.completions.create(model="auto", messages=turn("private words"))
     list(rc.chat.completions.create(model="auto", messages=turn("private words") + TOOL_STEP, stream=True))
     assert sys.platform == "win32" or stat.S_IMODE(path.stat().st_mode) == 0o600  # Windows keeps no mode bits
-    expected = {"time": ANY, "v": client_mod.VERSION, "profile": None, "session": None, "platform": None,
+    expected = {"time": ANY, "v": client_mod.VERSION, "build": client_mod.BUILD, "profile": None, "session": None, "platform": None,
                 "turn": None, "tier": "simple", "reason": "classifier", "slot": "ollama/llama3.2:3b",
                 "served_by": None, "retried": False, "fell_back_from": [], "failed": [], "skipped": [],
                 "memory_mode": "strip", "tokens_est": ANY, "duration_ms": ANY, "ended": "done", "model": "auto",
@@ -253,6 +254,7 @@ def test_trace_file_mode(local, cloud, tmp_path):
     first = {**expected, "usage": {"in": 1, "out": 1}, "classifier_ms": ANY}  # the second reuses the decision
     assert [json.loads(line) for line in path.read_text().splitlines()] == [first, {**expected, "ttft_ms": ANY}]
     assert "private" not in path.read_text() and re.fullmatch(r"\d+\.\d+\.\d+", client_mod.VERSION)
+    assert client_mod.BUILD == paths.build_id(Path(client_mod.__file__).parent)[0]  # what the doctor compares
 
 
 def test_watchdog_trip_aborts_local_and_falls_back(local, cloud, monkeypatch):

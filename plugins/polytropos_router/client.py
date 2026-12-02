@@ -23,7 +23,7 @@ from openai.types.chat import ChatCompletionChunk
 from . import live, memory, ponytail, tally, trace
 from ._shared import canary, guard, livefiles
 from ._shared.bridge import PLATFORM_HEADER, SESSION_HEADER, TURN_HEADER, TurnInfo, lookup_turn
-from ._shared.paths import state_dir
+from ._shared.paths import build_id, state_dir
 from .classifier import classify
 from .config import FLOOR, PINNED, RouterConfig, Slot, Upstream, chain, models, on_machine, pinned, window
 from .decisions import SAME_ROUTES, Decision, DecisionCache, decide, last_user
@@ -62,6 +62,7 @@ def _version() -> str:
 
 
 VERSION = _version()
+BUILD = build_id(Path(__file__).parent)[0]  # the code this process loaded: the doctor finds a gateway that runs older
 # FreeLLMAPI files requests by client (server/src/lib/client-classifier.ts), Hermes's under hermes-agent
 USER_AGENT = f"hermes-agent polytropos-router/{VERSION}"
 
@@ -949,7 +950,7 @@ class RouterClient:
         try:  # a trace must never fail the turn, nor replace the error that ended it
             label = _label(call.slot) if call.slot and call.ended != "failed" else None
             turn = call.turn
-            record = {"time": time.time(), "v": VERSION, "profile": self._profile,
+            record = {"time": time.time(), "v": VERSION, "build": BUILD, "profile": self._profile,
                       "session": turn.session_id if turn else None, "platform": turn.platform if turn else None,
                       "turn": (getattr(turn, "turn_id", "") or None) if turn else None,
                       "tier": call.decision.tier, "reason": call.decision.reason, "slot": label,

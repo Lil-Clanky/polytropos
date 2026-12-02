@@ -67,6 +67,36 @@ def test_graphify_skill_names_an_old_copy(tmp_path):
     assert doctor.graphify_skill(tmp_path, "0.9.100") is None
 
 
+def test_a_gateway_that_runs_an_older_build_of_the_same_version_is_found(tmp_home):
+    home = tmp_home / ".hermes"
+    router = home / "plugins" / "polytropos-router"
+    router.mkdir(parents=True)
+    (router / "plugin.yaml").write_text("name: polytropos-router\nversion: 0.4.0\n")
+    (router / "client.py").write_text("PHASES = ('answering',)\n")
+    (router / "__pycache__").mkdir()
+    (router / "__pycache__" / "client.cpython-313.pyc").write_bytes(b"compiled")
+    build, changed = paths.build_id(router)
+    (router / "__pycache__" / "client.cpython-313.pyc").write_bytes(b"compiled again")  # not code that counts
+    assert paths.build_id(router) == (build, changed) and len(build) == 12
+    traces = paths.state_dir() / "router-traces.jsonl"
+    traces.parent.mkdir(parents=True, exist_ok=True)
+    stamps = iter(range(1, 100))
+
+    def last(**line):
+        traces.write_text(json.dumps({"time": changed + 10, "v": "0.4.0", "profile": str(home), **line}) + "\n")
+        stamp = int(changed * 1e9) + next(stamps) * 10**6  # the reader caches by size and time
+        os.utime(traces, ns=(stamp, stamp))
+        return doctor.stale_router(home)
+
+    assert last(build="000000000000") == ("0.4.0 (build 000000000000)", f"0.4.0 (build {build})")
+    assert last(build=build) is None
+    assert last() is None  # a line from before the build stamp: the versions decide
+    assert last(build="000000000000", v="0.3.2") == ("0.3.2", "0.4.0")
+    (home / "gateway.pid").write_text("1")
+    os.utime(home / "gateway.pid", (changed + 20, changed + 20))  # a gateway that started after the line
+    assert last(build="000000000000") is None
+
+
 def test_a_gateway_that_runs_old_router_code_is_found_in_the_traces(tmp_home):
     home = tmp_home / ".hermes"
     router = home / "plugins" / "polytropos-router"
