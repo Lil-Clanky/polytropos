@@ -269,11 +269,27 @@ def run_doctor():
     return {"running": True}
 
 
-# --- router WP: what the router does while a turn runs (docs/dev/live.md) ---
+# --- router WP: live turns, the models of each chat (docs/dev/live.md) and the daily tally (docs/dev/tally.md) ---
 live = importlib.import_module(_pkg.__name__ + ".live")
+tally = importlib.import_module(_pkg.__name__ + ".tally")
 
 
 @router.get("/live")
 def live_turns():
     return live.turns(str(_home()))
+
+
+@router.get("/sessions/models")
+def session_models(ids: str = Query("", max_length=13_000)):
+    try:
+        wanted = live.session_ids(ids)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    home = _home()
+    return live.session_models(board.traces(str(home)), wanted, board.router_config(home))
+
+
+@router.get("/tally")
+def router_tally(days: int = Query(30, ge=1, le=tally.MAX_DAYS)):
+    return tally.tally(str(_home()), days)
 # --- end router WP ---
