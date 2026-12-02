@@ -12,7 +12,7 @@ from test_router_client import (acted, classified, cloud, config, fresh_state, l
 from test_router_live import fresh_live, kinds, traced, turns_in  # noqa: F401
 
 FAST, SMART, AUTO = Slot("freellmapi", "auto:fast"), Slot("freellmapi", "auto:smart"), Slot("freellmapi", "auto")
-QWEN = Slot("ollama", "qwen3:8b")
+QWEN, OSS = Slot("ollama", "qwen3:8b"), Slot("ollama", "gpt-oss:120b-cloud")
 
 
 def test_the_defaults_rank_by_speed_and_by_intelligence():
@@ -35,7 +35,8 @@ def _config(simple, complex_, default_route="complex", hints=None):
     ((FAST,), (SMART,), False),
     ((QWEN, AUTO), (AUTO,), False),  # a local model can take the turn: the answer counts
     ((AUTO, QWEN), (AUTO,), False),  # also further down the chain
-], ids=["one-model", "same-first", "fast-smart", "local-first", "local-later"])
+    ((OSS, FAST), (OSS,), True),  # an Ollama cloud model runs elsewhere: nothing here can skip it
+], ids=["one-model", "same-first", "fast-smart", "local-first", "local-later", "ollama-cloud"])
 def test_the_classifier_is_skipped_only_when_its_answer_cannot_change_the_model(simple, complex_, same):
     cfg = _config(simple, complex_)
     asked = []

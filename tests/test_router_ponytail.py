@@ -4,8 +4,8 @@ import pytest
 
 from polytropos_router import ponytail
 from polytropos_router.config import ConfigError, Slot, parse_config
-from test_router_client import (CLS, MODEL, SIMPLE, acted, cloud, config, fresh_state, local, router,  # noqa: F401
-                                steps_of, turn)
+from test_router_client import (CLS, MODEL, SIMPLE, acted, classified, cloud, config, fresh_state, local,  # noqa: F401
+                                router, steps_of, turn)
 from test_router_live import fresh_live, traced, turns_in  # noqa: F401
 
 RULES = ("PONYTAIL MODE ACTIVE — level: full\n\n# Ponytail\n\nKeep it short.\n\n## Levels\n\n"
@@ -74,6 +74,17 @@ def test_local_models_get_the_turn_without_ponytail_and_it_shows(local, cloud, t
     (live_turn,) = turns_in(tmp_path / "live")
     trying = next(s for s in live_turn["steps"] if s["kind"] == "trying")
     assert trying["detail"] == {"ponytail": "stripped"}
+
+
+@pytest.mark.parametrize("setting, classifier", [("strip", "freellmapi"), ("keep", "freellmapi"), ("strip", "ollama")],
+                         ids=["strip", "keep", "local-classifier"])
+def test_the_classifier_never_gets_ponytails_rules(local, cloud, setting, classifier):
+    local.script(CLS, SIMPLE)
+    cloud.script(CLS, SIMPLE)
+    cfg = config(local, cloud, ponytail_local=setting, classifier=Slot(classifier, CLS))
+    router(local, cloud, cfg).chat.completions.create(model="auto", messages=turn("hi\n\n" + RULES))
+    (asked,) = classified(local) + classified(cloud)
+    assert asked["messages"][-1]["content"] == "hi"  # they say nothing about the tier, whatever ponytail_local says
 
 
 def test_cloud_models_get_ponytail_as_hermes_sent_it(local, cloud, tmp_path):

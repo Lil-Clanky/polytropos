@@ -195,13 +195,13 @@ def test_recall_gives_way_before_the_local_model_does(local, cloud, tmp_path, ho
 # --- the trace
 
 def test_the_trace_names_turn_profile_answering_model_and_usage(local, cloud, tmp_path):
-    remember_turn(TurnInfo("s1", "whatsapp", "hoi", time.time(), "t-7"))
+    named = {"X-Polytropos-Session": "s1", "X-Polytropos-Turn": "t-7", "X-Polytropos-Platform": "whatsapp"}
     cloud.script(CLS, COMPLEX)
     cloud.script("auto", {"content": "ok", "headers": ROUTED}, {"content": "streamed", "headers": ROUTED})
     path = tmp_path / "traces.jsonl"
     rc = router(local, cloud, trace_path=path, profile="/home/me/.hermes")
-    rc.chat.completions.create(model="auto", messages=turn("hoi"))
-    list(rc.chat.completions.create(model="auto", messages=turn("hoi"), stream=True,
+    rc.chat.completions.create(model="auto", messages=turn("hoi"), extra_headers=named)
+    list(rc.chat.completions.create(model="auto", messages=turn("hoi"), stream=True, extra_headers=named,
                                     stream_options={"include_usage": True}))
     first, second = (json.loads(line) for line in path.read_text().splitlines())
     assert {k: first[k] for k in ("profile", "session", "platform", "turn", "served_by", "usage")} == {

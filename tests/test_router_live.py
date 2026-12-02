@@ -21,6 +21,7 @@ from polytropos_router._shared import bridge, livefiles
 from polytropos_router._shared.bridge import TurnInfo, remember_turn
 from polytropos_router.client import UpstreamDown
 from polytropos_router.config import Slot
+from polytropos_router.streams import GuardedStream
 from test_router_client import (CLS, CRITICAL, MODEL, NORMAL, SIMPLE, TOOL_STEP, TOOLS, acted, cloud,  # noqa: F401
                                 config, down, fresh_state, local, router, steps_of, text_of, turn)
 
@@ -169,6 +170,58 @@ def test_a_stream_the_user_stops_ends_as_stopped(local, cloud, tmp_path):
     assert (record["ended"], record["slot"]) == ("stopped", "ollama/llama3.2:3b") and "error" not in record
 
 
+def test_a_turn_stopped_before_any_answer_is_no_failure(local, cloud, tmp_path):
+    cloud.script(CLS, SIMPLE)
+    local.script(MODEL, {"content": "slow", "delay": 3})
+    rc = router(local, cloud, trace_path=tmp_path / "t.jsonl")
+    errors = []
+
+    def work():
+        try:
+            rc.chat.completions.create(model="auto", messages=turn("hoi"))
+        except Exception as error:
+            errors.append(error)
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    deadline = time.monotonic() + 2
+    while not acted(local) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    rc.close()  # the user stops the turn while the local model has not answered yet
+    worker.join(2)
+    assert isinstance(errors[0], openai.APIConnectionError)
+    (record,) = traced(tmp_path / "t.jsonl")
+    assert (record["ended"], record["slot"]) == ("stopped", None) and "error" not in record  # the board counts errors
+    (t,) = turns_in(tmp_path / "live")
+    assert (t["phase"], t["steps"][-1]["why"]) == ("stopped", None)
+
+
+def test_a_tool_call_is_answering_from_its_first_part():
+    def chunk(delta, finish=None):
+        return {"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+    def call(arguments):
+        return [chunk({"role": "assistant", "content": ""}),
+                chunk({"tool_calls": [{"index": 0, "function": {"name": "write_file", "arguments": ""}}]}),
+                chunk({"tool_calls": [{"index": 0, "function": {"arguments": arguments}}]}), chunk({}, "tool_calls")]
+    pulled, phases = [], []
+
+    def upstream(chunks):
+        for c in chunks:
+            pulled.append(c)
+            yield c
+
+    def on_phase(kind):
+        phases.append((kind, len(pulled)))
+
+    def retry():
+        return upstream([chunk({"content": "ok"}), chunk({}, "stop")])
+    assert len(list(GuardedStream(upstream(call('{"path": "a"}')), tools=TOOLS, retry=None, on_phase=on_phase))) == 4
+    assert phases == [("answering", 2)]  # at its first part, not once the held call goes out at the end
+    phases.clear()
+    assert len(list(GuardedStream(upstream(call("{bad")), tools=TOOLS, retry=retry, on_phase=on_phase))) == 2
+    assert [kind for kind, _ in phases] == ["answering", "answering"]  # the next model answers anew
+
+
 @pytest.mark.parametrize("reply, why, words", [({"status": 429}, "HTTP 429", "failed: HTTP 429"),
                                                ({"content": "maybe"}, "ambiguous", "gave no clear answer")])
 def test_a_classifier_failure_says_why(local, cloud, tmp_path, reply, why, words):
@@ -304,6 +357,18 @@ def test_a_channel_hint_follows_the_exact_platform(local, cloud, tmp_path):
     rc.chat.completions.create(model="auto", messages=turn("hoi"), extra_headers=IDENTITY)
     (t,) = turns_in(tmp_path / "live")
     assert (t["tier"], t["reason"], acted(cloud)) == ("complex", "hint:desktop", ["auto"])
+
+
+def test_a_request_without_the_headers_in_a_turn_the_hooks_named_is_a_turn_of_its_own(local, cloud, tmp_path):
+    remember_turn(TurnInfo("s1", "desktop", "hoi", time.time(), "t1"))  # hooks that name turns add the headers too
+    cfg = config(local, cloud, channel_hints={"desktop": "simple"})
+    rc = router(local, cloud, cfg, trace_path=tmp_path / "t.jsonl", profile="/p")
+    rc.chat.completions.create(model="auto", messages=turn("hoi"), extra_headers=IDENTITY)
+    rc.chat.completions.create(model="auto", messages=turn("hoi"))  # Hermes's title call: the same text, no headers
+    chat, title = sorted(turns_in(tmp_path / "live"), key=lambda t: t["session"] is None)
+    assert (chat["session"], chat["turn"], kinds(chat).count("started")) == ("s1", "t1", 1)
+    assert (title["session"], title["turn"][0], title["reason"]) == (None, "r", "hint:desktop")  # the chat's hint
+    assert [(r["session"], r["turn"]) for r in traced(tmp_path / "t.jsonl")] == [("s1", "t1"), (None, None)]
 
 
 def test_a_turn_from_an_older_copy_of_the_bridge_still_gets_its_file(local, cloud, tmp_path):

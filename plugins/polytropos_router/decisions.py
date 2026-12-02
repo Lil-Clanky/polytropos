@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from ._shared.bridge import lookup_turn, message_text
-from .config import PINNED, RouterConfig, Slot, chain
+from .config import PINNED, RouterConfig, Slot, chain, on_machine
 
 SAME_ROUTES = "routes identical"  # why the router did not ask the classifier
 
@@ -64,10 +64,10 @@ class DecisionCache:
 
 
 def same_routes(cfg: RouterConfig) -> bool:
-    """Every route the classifier can lead to starts with the same model and none holds a model on a local upstream,
-    so its answer cannot change which model gets the turn."""
+    """Every route the classifier can lead to starts with the same model and none holds a model on this machine, so
+    its answer cannot change which model gets the turn."""
     chains = [chain(cfg, t) for t in dict.fromkeys(("simple", "complex", cfg.default_route)) if t in cfg.routes]
-    return len({c[:1] for c in chains}) == 1 and not any(cfg.upstreams[s.upstream].local for c in chains for s in c)
+    return len({c[:1] for c in chains}) == 1 and not any(on_machine(cfg, s) for c in chains for s in c)
 
 
 def decide(cfg: RouterConfig, messages: list, *, classify_fn: Callable[[str], str | None], turn=None,

@@ -192,12 +192,14 @@ def load_config(hermes_home: Path) -> tuple[RouterConfig, list[str]]:
 
 def window(cfg: RouterConfig, slot: Slot) -> int:
     up = cfg.upstreams[slot.upstream]
+    if up.local and not on_machine(cfg, slot):  # an Ollama cloud model: the upstream's window is for its local models
+        return cfg.cloud_window_default
     return up.context_window or (0 if up.local else cfg.cloud_window_default)
 
 
 def _cloud_windows(cfg: RouterConfig) -> list[tuple[Slot, int]]:
     return [(s, window(cfg, s)) for slots in cfg.routes.values() for s in slots
-            if not cfg.upstreams[s.upstream].local]
+            if not on_machine(cfg, s)]
 
 
 def chain(cfg: RouterConfig, tier: str) -> tuple[Slot, ...]:
@@ -231,8 +233,8 @@ def reported_context(cfg: RouterConfig, model: str = "auto") -> int:
     ``local`` the largest local window."""
     if model == "local" or (model in cfg.routes and model not in ("auto", "cloud")):
         slots = pinned(cfg, "local") if model == "local" else chain(cfg, model)
-        cloud = [window(cfg, s) for s in slots if not cfg.upstreams[s.upstream].local]
-        local = [window(cfg, s) for s in slots if cfg.upstreams[s.upstream].local]
+        cloud = [window(cfg, s) for s in slots if not on_machine(cfg, s)]
+        local = [window(cfg, s) for s in slots if on_machine(cfg, s)]
         return max(FLOOR, min(cloud) if cloud else max(local, default=FLOOR))
     return max(FLOOR, min((w for _, w in _cloud_windows(cfg)), default=FLOOR))
 

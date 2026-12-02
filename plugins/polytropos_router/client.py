@@ -571,8 +571,10 @@ class RouterClient:
         model = kwargs.get("model")
         model = model if isinstance(model, str) and model in models(self.cfg) else "auto"
         # per request: the plugin's headers name the turn; without them the hooks' guess from the last user message,
-        # which two sessions can share
-        turn = exact or (lookup_turn(found[1]) if found else None)
+        # which two sessions can share. Hooks that store Hermes's turn id also put the headers on each request of that
+        # turn, so a request without them is one of Hermes's own calls, such as a title: a turn of its own
+        guess = lookup_turn(found[1]) if found and not exact else None
+        turn = exact or (None if getattr(guess, "turn_id", "") else guess)
         request = live.begin(self._live_folder(), self._profile, turn)
         try:
             decision, fresh, why = self._decision(messages, turn, request, model)
@@ -652,6 +654,8 @@ class RouterClient:
 
         def on_close():
             watchdog.close()
+            if call.model == "local" and stream.error is not None:  # nor a stream of local that broke off
+                _local_only(stream.error)
             self._finish(call, stream.ended or "stopped", stream.error)  # no end yet: the caller stopped reading
 
         def on_phase(kind: str) -> None:  # the first reasoning chunk, then the first answer chunk
@@ -722,9 +726,9 @@ class RouterClient:
 
         if request is not None:
             request.step("classifying", _label(slot), self._local(slot))
-        # recalled memory says nothing about the tier, and the classifier is a cloud model by default
-        verdict = classify(create, slot, memory.without_recall(text), max_tokens=self.cfg.classifier_max_tokens,
-                           timeout_s=self.cfg.classifier_timeout_s)
+        # recalled memory and ponytail's rules say nothing about the tier; the classifier is a cloud model by default
+        verdict = classify(create, slot, ponytail._cut(memory.without_recall(text)),
+                           max_tokens=self.cfg.classifier_max_tokens, timeout_s=self.cfg.classifier_timeout_s)
         if verdict is None and not why:
             why.append("ambiguous")
         return verdict
@@ -734,7 +738,7 @@ class RouterClient:
         hard = []
         # local and cloud: every route's models on this machine, or elsewhere; else the chain of the turn's route
         for s in pinned(cfg, call.model) if call.model in PINNED else chain(cfg, decision.tier):
-            local = self.cfg.upstreams[s.upstream].local  # only local slots have hard filters
+            local = self._local(s)  # only models on this machine have hard filters
             need = local and _need(self._kwargs_for(call, s))
             why = local and self._unusable(s, need)
             if why:
@@ -762,7 +766,7 @@ class RouterClient:
     def _unusable(self, slot: Slot, need: int) -> str | None:
         """Why a local slot fails the hard filters (``window``, ``guard`` or ``fit``), else None."""
         up = self.cfg.upstreams[slot.upstream]
-        if not up.local:
+        if not self._local(slot):  # an Ollama cloud model takes no memory here, and its window is a cloud one
             return None
         if need > window(self.cfg, slot):
             return "window"
@@ -776,12 +780,12 @@ class RouterClient:
         up, label = self.cfg.upstreams[slot.upstream], _label(slot)
         private = self.cfg.memory_to_cloud == "strip" and (not up.local or memory.cloud_model(slot.model))
         request = call.kwargs
-        if up.local:
+        if self._local(slot):
             if label not in call.shaped:
                 # The hooks see the request whole: Polymetis knows its session by the full text of the user messages.
                 size = window(self.cfg, slot)
                 shaped, variant = _shape(call.kwargs, slot, size)
-                if self.cfg.ponytail_local == "strip" and self._local(slot):
+                if self.cfg.ponytail_local == "strip":
                     lighter = ponytail.strip(shaped)
                     if lighter is not shaped:
                         shaped = lighter
@@ -868,14 +872,14 @@ class RouterClient:
     def _start(self, kwargs: dict, slot: Slot, call: _Call | None = None) -> tuple[Any, contextlib.ExitStack | None]:
         """Send the request to one slot. A stream gets back the stack that stops its watchdog. The upstream's
         X-Routed-Via and fallback headers go to ``call``."""
-        up = self.cfg.upstreams[slot.upstream]
-        if up.local and not guard.judge(self._guard_read()).allowed:  # fresh signals right before a local call
+        local = self._local(slot)
+        if local and not guard.judge(self._guard_read()).allowed:  # fresh signals right before a local call
             raise _Refused
         client = self._upstream(slot.upstream)
         completions = client.chat.completions
         raw = getattr(completions, "with_raw_response", None)  # the headers; test doubles have none
         with contextlib.ExitStack() as stack:
-            if up.local:
+            if local:
                 stack.enter_context(guard.Watchdog(interval_s=WATCHDOG_INTERVAL_S, read=self._guard_read,
                                                    on_trip=lambda reason: self._trip(slot, client, call, reason)))
             request = {**kwargs, "model": slot.model}
@@ -924,7 +928,7 @@ class RouterClient:
         call.ended = kind
         call.live.end(kind, label, self._local(call.slot) if label else None, why, usage=call.usage, **call.timing(),
                       **({"pressure": pressure} if pressure else {}))
-        self._trace(call, error if label is None else None)
+        self._trace(call, error if kind == "failed" else None)  # a stop is no failure, also before any answer
 
     def _trace(self, call: _Call, error: BaseException | None = None) -> None:
         """One line per request, without message text. ``error``: no model took the request, and the line says why."""

@@ -36,13 +36,14 @@ def _config():
     return cfg
 
 
-def classify_api_error(error, **_) -> dict | None:
+def classify_api_error(error, model=None, **_) -> dict | None:
     """Hermes asks the provider how to treat its errors (agent/error_classifier.py, _profile_verdict). An upstream
     that is not running is no reason to retry: Hermes then tries its fallback providers, or shows the message. An error
-    of the model local never goes on to a fallback provider, which can be a cloud one."""
+    of the model local never goes on to a fallback provider, which can be a cloud one. ``model``: the session's model,
+    which Hermes passes, so that an error Hermes raises itself on local, such as a stale stream, stays here too."""
     if isinstance(error, LocalOnly) and error.overflow:  # too big for every local window: a compressed one may fit
         return {"reason": "context_overflow", "should_compress": True, "should_fallback": False}
-    if getattr(error, LOCAL_ONLY, False):
+    if getattr(error, LOCAL_ONLY, False) or model == "local":
         return {"reason": "unknown", "retryable": False, "should_fallback": False}
     if isinstance(error, UpstreamDown):
         return {"reason": "unknown", "retryable": False, "should_fallback": True}
