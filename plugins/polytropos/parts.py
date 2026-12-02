@@ -15,7 +15,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import actions, board, doctor, ponytail, programs, releases
+from . import actions, board, doctor, freellm, ponytail, programs, releases
 from ._shared import paths
 from .settings import shown_url
 from .state import load_state
@@ -172,7 +172,8 @@ def _own(home: Path, cfg: dict, found: dict | None, records: dict) -> list[dict]
 def _freellmapi(home: Path, lock: dict, shared: dict) -> dict:
     entry, pin = shared.get("freellmapi") or {}, (lock.get("freellmapi") or {}).get("tag")
     mode = entry.get("mode")
-    version = (entry.get("version") or None) if mode == "managed" else None  # an external one's version is unknown
+    # the release that runs, as the tab and the doctor read it: a rollback moves it, and an external one's is unknown
+    version = (freellm.FreeLLM(node="node").current_tag() or None) if mode == "managed" else None
     part = _entry("freellmapi", installed=mode in ("managed", "external"), version=version, pinned=pin,
                   update_available=releases.newer(pin, version) if pin and version else None,
                   where=shown_url(board.freellmapi_url(board.router_config(home))))

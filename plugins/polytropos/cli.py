@@ -2,6 +2,7 @@
 purge."""
 
 import argparse
+import contextlib
 import json
 import os
 import platform
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 from . import board, doctor, filechanges, freellmapi_service, ponytail, programs, purge, recall, vault
-from ._shared import canary, guard, paths
+from ._shared import canary, guard, paths, tallyfile
 from .freellm import DESKTOP_PORT, PORT, REPO_URL, FreeLLM, Pin, PortBusy, _default_get, _is_json, secret
 from .services import ServiceManager
 from .settings import shown_url
@@ -266,7 +267,10 @@ def _setup(args, fx: Effects) -> int:
         return 1
     url = f"http://127.0.0.1:{PORT}"
     if state.shared.get("freellmapi", {}).get("mode") == "external":
-        url = re.sub(r"/v1$", "", (_answer(fx, f"FreeLLMAPI URL [{url}]: ") or url).rstrip("/"))
+        written = doctor.freellmapi_root(home)  # the address setup wrote before, else this machine's port
+        if not (doctor.loopback(written) and paths.freellmapi_desktop_configs()):  # a desktop app's saved port wins
+            url = written
+        url = re.sub(r"/v1$", "", (_answer(fx, f"FreeLLMAPI URL [{shown_url(url)}]: ") or url).rstrip("/"))
     entry = _get(_read_config(home), ROUTER_KEY.rstrip("."))
     changes = _router_settings(entry if isinstance(entry, dict) else {}, default, url)
     if _ask_router_default(fx):
@@ -530,6 +534,13 @@ def _install(args, fx: Effects) -> int:
             print(DESKTOP_FREELLMAPI.format(port=paths.freellmapi_port()) if desktop else APP_FREELLMAPI if app else
                   f"A FreeLLMAPI already answers on port {PORT}, so Polytropos uses it as it is. To let Polytropos "
                   "run it as a service, stop it and run: hermes polytropos adopt --from <its checkout>")
+        elif (fl.root / "current").exists() and (tag := fl.current_tag()):  # a release of ours that does not run
+            _own_freellmapi(state, profile, tag)
+            if not _start_release(fl, tag):
+                failed += 1
+            if tag != pin.tag:
+                print(f"Polytropos pins FreeLLMAPI {pin.tag}. To move FreeLLMAPI there after a backup of its data, "
+                      "run: hermes polytropos update freellmapi")
         else:
             try:
                 fl.install(pin)
@@ -563,6 +574,22 @@ def _install(args, fx: Effects) -> int:
     print("Install finished." + (" Next, run hermes polytropos setup." if not only or "freellmapi" in only else ""))
     _point_to_tab(fx)
     return 0
+
+
+def _start_release(fl: FreeLLM, tag: str) -> bool:
+    """Start the release that Polytropos built before, as hermes polytropos service start does. Install never builds
+    over it: only update moves its data to a new release, after a backup that rollback can restore."""
+    try:
+        fl.ensure_config()  # the service boots only with its declarative config
+        fl.services.start()
+        if fl._wait_ready():
+            print(f"FreeLLMAPI {tag} runs as a service on 127.0.0.1:{PORT}.")
+            return True
+        print(f"FreeLLMAPI {tag} did not answer on port {PORT} within {fl.ready_timeout:.0f} s.")
+    except Exception as err:  # launchctl or systemctl refused
+        print(f"FreeLLMAPI {tag} did not start: {err}")
+    print(f"Start it by hand with: {fl.services.manual_start_hint()}")
+    return False
 
 
 def _ollama_next(p: programs.Program, fx: Effects) -> None:
@@ -857,6 +884,8 @@ def _remove_program(p: programs.Program, fx: Effects) -> None:
     first = p.install_cmds[0] if p.install_cmds else []
     if p.asset_url:  # rtk and the macOS Ollama were unpacked into ~/.local
         (local / "bin" / Path(p.version_cmd[0]).name).unlink(missing_ok=True)  # rtk.exe on Windows
+        with contextlib.suppress(OSError):  # the rtk.exe.old that an update set aside on Windows, unless it still runs
+            (local / "bin" / f"{Path(p.version_cmd[0]).name}.old").unlink(missing_ok=True)
         shutil.rmtree(local / "lib" / "polytropos" / p.name, ignore_errors=True)
     elif first[:3] == ["uv", "tool", "install"]:
         spec = first[3]
@@ -1050,7 +1079,8 @@ def run_canary(cfg: "RouterConfig", *, run=programs.run_command, models: list[st
         if up.local or not names:
             continue
         if not doctor.loopback(up.base_url):
-            print(f"Skipped {up.name}: stack-canary tests only endpoints on this machine, and {up.base_url} is not one.")
+            print(f"Skipped {up.name}: stack-canary tests only endpoints on this machine, and {shown_url(up.base_url)} "
+                  "is not one.")  # the dashboard's canary.run job shows this line in the browser
             continue
         with tempfile.TemporaryDirectory() as tmp:
             summary = Path(tmp) / "summary.json"
@@ -1111,7 +1141,8 @@ def _purge(args, fx: Effects) -> int:
     home, state = hermes_home(), paths.state_dir()
     data, profile = purge.folder(home), str(home)
     print(f"This deletes {data}, with the doctor's last results and the dashboard's job logs, and this profile's lines "
-          f"in the routing log {state / board.TRACES} and its running turns in {state / 'live'}.")
+          f"in the routing log {state / board.TRACES}, its running turns in {state / 'live'} and its daily tally in "
+          f"{state / 'tally'}.")
     if fx.yes:
         print("Type yes to delete them: yes (--yes)")
     elif _answer(fx, "Type yes to delete them: ") != "yes":
@@ -1121,6 +1152,8 @@ def _purge(args, fx: Effects) -> int:
         print(f"Deleted {data}." if purge.data(home) else f"{data} was not there.")
         print(f"Lines deleted from the routing log: {purge.traces(profile, state)}. Running turns deleted: "
               f"{purge.live(profile, state)}.")
+        print(f"Deleted the daily tally {tallyfile.path(profile, state)}." if purge.tally(profile, state)
+              else "There was no daily tally.")
     except OSError as err:
         print(f"Purge stopped: {type(err).__name__}: {err}. Run hermes polytropos purge again for the rest.")
         return 1
@@ -1192,7 +1225,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                    help="also delete FreeLLMAPI's database and keys after you type yes, or with --yes")
     p.add_argument("--remove-embedding-model", action="store_true",
                    help="also delete the embedding model that the memory part pulled into Ollama, without asking")
-    sub.add_parser("purge", help="delete this profile's routing log, job logs and doctor results, after you type yes")
+    sub.add_parser("purge", help="delete this profile's routing log, daily tally, job logs and doctor results, after "
+                                 "you type yes")
     for p in sub.choices.values():  # every command takes it, so the dashboard can run any of them
         p.add_argument("--yes", action="store_true",
                        help="answer yes to the questions that are safe to answer so; a large download, a system "

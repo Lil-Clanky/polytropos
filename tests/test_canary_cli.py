@@ -82,6 +82,14 @@ def test_run_canary_only_given_models(fake_canary):
     assert [a for a in fake_canary()[0]["argv"] if a in ("auto", "big")] == ["big"]
 
 
+def test_a_skipped_cloud_upstream_shows_its_address_without_a_key(capsys):
+    cfg = parse_config({"upstreams": {"gw": {"base_url": "https://me:tok-secret@gw.example/v1?api-key=sk-gw-secret"}},
+                        "routes": {"complex": ["gw/large"]}})
+    assert cli.run_canary(cfg, run=lambda *a, **kw: pytest.fail("stack-canary ran")) == {}
+    out = capsys.readouterr().out
+    assert "and https://gw.example/v1 is not one." in out and "secret" not in out
+
+
 def test_canary_run_command_exits_1_when_a_model_fails(tmp_home, fake_canary, monkeypatch, capsys):
     write_router_config(tmp_home)
     parser = argparse.ArgumentParser()

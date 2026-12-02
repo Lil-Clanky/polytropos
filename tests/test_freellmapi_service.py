@@ -79,6 +79,13 @@ def test_start_opens_the_app_the_way_windows_does(tmp_home, monkeypatch):
     with pytest.raises(svc.Problem) as missing:
         svc.start(popen=popen)
     assert missing.value.status == 409 and missing.value.extra == {"fix": "freellmapi.install_store"}
+    exe = local / "Programs" / "FreeLLMAPI" / "FreeLLMAPI.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-profile-key")  # Hermes loads the profile's .env into its own
+    assert svc.start(popen=popen)["ok"] is True
+    argv, kw = started[-1]
+    assert argv == [str(exe)] and kw["env"]["PATH"] == os.environ["PATH"] and "OPENROUTER_API_KEY" not in kw["env"]
     store_app(local)
     assert svc.start(popen=popen)["ok"] is True
     argv, kw = started[-1]
@@ -317,6 +324,7 @@ class FakeFreeLLM:
     def __init__(self, tmp_home, tag=""):
         self.tag, self.pins = tag, []
         self.services = SimpleNamespace(path=lambda: tmp_home / "service.unit")
+        self.root = tmp_home / "fl"  # no current link on disk, so install builds
 
     def detect(self):
         return Detected(listening=False, is_freellmapi=False, healthy=False, managed=False)
