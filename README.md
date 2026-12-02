@@ -170,6 +170,10 @@ Hermes's Analytics page gets a card with the split between local and cloud, whic
 
 Requests to cloud models leave out recalled facts and what these tools return, also through Hermes's tool search, unless you set `memory_to_cloud: allow`. [What stays on this machine](#what-stays-on-this-machine) names the cases where memory can still reach a cloud model, such as a context compression. Holographic reads its database for every recall, so a fact you forget in the dashboard stops coming back from the next turn. Copies in earlier sessions stay.
 
+<!-- p2-memory-ui -->
+The dashboard's Memory view draws Holographic's facts and your notes as one graph, asks what Holographic cannot settle alone (contradictions, look-alike facts, stale `MEMORY.md` entries) with a button per answer, and lets you correct, confirm or forget a fact and edit or remove an entry of `MEMORY.md` and `USER.md`. Hermes Desktop shows the same graph in a pane beside the chat, where new facts appear within seconds. [The reference](docs/reference.md#the-memory-view) has the details.
+<!-- end p2-memory-ui -->
+
 ## What the doctor checks
 
 `hermes polytropos doctor` prints one line per finding, marked `ok`, `warn`, `fail` or `info`, with a fix on the next line where it has one. It exits with status 1 when a check fails. It looks at the following.

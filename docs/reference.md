@@ -850,3 +850,20 @@ The job needs the repository setting "Allow GitHub Actions to create and approve
 ### Tests
 
 CI (`.github/workflows/test.yml`) runs on `ubuntu-latest`, `macos-latest` and `windows-latest` with Python 3.11 and 3.13. It installs `openai>=2`, `pytest`, `pyyaml`, `fastapi` and `httpx`, runs `python scripts/sync_shared.py --check` and then `python -m pytest -q -m "not e2e"`. The router tests run against a fake OpenAI-compatible server on loopback, `tests/fake_openai.py`, and the `tmp_home` fixture points `HOME`, `HERMES_HOME` and the XDG folders at a temporary folder. The end-to-end tests in `tests/e2e` are marked `e2e` and run only on your own machine with `POLYTROPOS_E2E=1`. `python scripts/hermes_sandbox.py build-root .sandbox/e2e` builds their root, and `scripts/hermes_sandbox.py` makes the isolated Hermes homes inside it. The README's development section says how to run them.
+
+<!-- p2-memory-ui -->
+## The Memory view
+
+The Memory view of the Polytropos tab shows what Holographic remembers and the notes folder together, and asks you what Holographic cannot settle alone. It stays behind the dashboard's login, and nothing on it shares or exports the text of a fact.
+
+- **Memory.** The provider, how many facts it holds and how many of them ended, the recall budget, whether cloud models get recalled memory, and search by meaning as it really is: off, on with a model that answers, on but failing (with the reason Holographic logged), or on with a model that is missing (with the `ollama pull` command to copy). Facts that look like a secret or an instruction are only counted, and Forget these deletes them after you confirm.
+- **Needs your answer.** Two facts that contradict each other, with the one recall puts first: say which no longer holds, and Holographic ends it. It leaves recall and stays in the fact's history. Then the nightly review's questions: two facts that look the same (Merge them), a fact against a `MEMORY.md` entry (remove the entry, or end the fact), an entry no chat mentioned for a while (remove it, or leave it), and writes that wait for your approval in Hermes (type `/memory pending` in a chat). A merge and a removal ask first.
+- **This week.** What Holographic stored, corrected, confirmed, ended, merged and forgot, day by day, and when the nightly review ran.
+- **Always in the prompt.** How much of its character limit `MEMORY.md` and `USER.md` each use, and their entries with Edit and Remove. An entry that looks like a secret shows masked, with its file and line, and Mask the secret replaces the secret in the file with Hermes's redaction. Every change asks first, because these files go to every model.
+- **Memory graph.** Facts, people, topics, notes, missing notes and tags in one graph. A fact links to the names in it, names that share facts link to each other, and a note links to the notes it names and to the name it is about. Contradictions, near repeats and open merge questions have lines of their own. A name in more than 40 links is a hub, which Holographic's graph recall never goes through. Filter by kind, ended facts, weak trust, this week and store; typing lights what matches, and Search all facts asks the store. The List tab shows the same items as rows, for the keyboard and screen readers. Select an item for its details: a fact's whole text, trust, recalls, dates and history with Correct, Confirm it holds, Forget and its contradictions; a name's facts, the names it shares facts with and its notes; a note's links and its text.
+- **Notes folder.** How many notes there are, when qmd last indexed them, and Index the notes again, with qmd's own output, and its exit code when it fails.
+
+The Memory section of the settings adds **Recall along shared names**, Holographic's `graph_expansion`. It counts once Hermes, and a running gateway, start again.
+
+Hermes Desktop shows the same graph in a **Memory graph** pane, folded at the right edge beside the chat until you open it. While it shows, it asks every 10 seconds, so a fact the agent stores appears within seconds, marked new. Correcting and forgetting stay in the web dashboard.
+<!-- end p2-memory-ui -->
