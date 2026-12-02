@@ -329,6 +329,13 @@ const key = async (k) => {
   return page.flush();
 };
 assert.equal(selected(), "Routing log");
+// the Desktop's own settings page and the memory graph pane, named in the lead and a button away
+says(page.text(), "Its settings, Polymetis's among them, are under Settings, Plugins, Polytropos, and the memory graph "
+     + "opens as a pane.");
+await page.click("Memory graph");
+assert.deepEqual(calls.reveal, ["polytropos:memory-graph"]);
+await page.click("Settings");
+assert.equal(calls.navigate.at(-1), "/settings?tab=plugins&plugin=polytropos");
 says(page.text(), "qwen3:8b, local", "simple · classifier · 0.4 s", "llama-3.3-70b, cloud", "complex · channel hint: telegram",
      "No model took it", "complex · default route", "Filters and details in dashboard", "Older");
 assert.equal(page.find("qwen3:8b, local", "button").props["aria-expanded"], "false");

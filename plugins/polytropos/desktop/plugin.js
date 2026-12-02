@@ -2007,6 +2007,8 @@ const STYLE = {
 const DkTabDefs = [["now", "Now"], ["overview", "Overview"], ["log", "Routing log"], ["models", "Models"],
                  ["freellmapi", "FreeLLMAPI"]];
 const DkTab = SDK.atom("overview");  // the page's view; palette commands set it before they open the page
+let DkSettingsPages = false;  // whether this Desktop has plugin settings pages, for the page's Settings button
+POLY.setup.push((ctx) => { DkSettingsPages = typeof ctx.registerSettingsPage === "function"; });
 
 function DkOpen(tab) {
   DkTab.set(tab);
@@ -2076,10 +2078,15 @@ function PolyPage() {
         h("div", null,
           h("h1", { style: STYLE.title }, "Polytropos"),
           h("p", { style: STYLE.lead }, "Sends each request to a local or a cloud model, and shows here where each one "
-            + "went. Settings, memory and skills are in the Polytropos tab of Hermes's web dashboard.")),
+            + "went. Its settings, Polymetis's among them, are under Settings, Plugins, Polytropos, and the memory graph "
+            + "opens as a pane. The rest is in the Polytropos tab of Hermes's web dashboard.")),
         h("div", { style: STYLE.actions },
           h(SDK.Button, { variant: "outline", size: "sm", onClick: () => refresh(true) }, "Refresh"),
-          h(SDK.Button, { variant: "outline", size: "sm", onClick: () => live && runDoctor(live) }, "Run doctor"))),
+          h(SDK.Button, { variant: "outline", size: "sm", onClick: () => live && runDoctor(live) }, "Run doctor"),
+          typeof SDK.host.revealPane === "function" ? h(SDK.Button, { variant: "outline", size: "sm",
+            onClick: () => SDK.host.revealPane(ID + ":" + MemPaneId) }, "Memory graph") : null,
+          DkSettingsPages ? h(SDK.Button, { variant: "outline", size: "sm",
+            onClick: () => SDK.host.navigate("/settings?tab=plugins&plugin=" + ID) }, "Settings") : null)),
       v.problem ? h("div", { role: "alert" }, h(SDK.ErrorState, { title: overall(v).text, description: v.problem.text })) : null,
       h(DkTabs),
       h("div", { id: "poly-dk-panel", role: "tabpanel", "aria-labelledby": "poly-dk-tab-" + tab, style: STYLE.panel },
