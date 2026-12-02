@@ -75,7 +75,8 @@ function isMissing(error) {
 // --- formatting. A value the server did not send shows as "unknown": a word, which a screen reader says as one.
 
 /** The dashboard's language: Hermes keeps it on <html lang>, and its switcher changes it at any time. */
-function locale() { return document.documentElement.lang || undefined; }
+// shared with the Desktop half (build_desktop.py), so no document is taken for granted
+function locale() { const root = typeof document !== "undefined" && document.documentElement; return (root && root.lang) || undefined; }
 /** The locale's thousands separator, which a Count's counters draw between groups of three. */
 function groupSep() {
   const group = new Intl.NumberFormat(locale()).formatToParts(1e6).filter(function (p) { return p.type === "group"; })[0];
