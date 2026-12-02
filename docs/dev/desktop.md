@@ -442,7 +442,6 @@ the half in the browser-hosted Desktop, but its first run has yet to be done. In
 - `POLY.menuRows`: `{ id, order, Component }`. Each `Component({ view })` renders one line in the status bar item's
   menu, under the last route and the free quota pools, inside its own Guard. `view` is what `useFull()` returns.
 
-<!-- p2-desktop -->
 ## The live parts (phase 2)
 
 Added by the P2-desktop package. Every top-level name it adds starts with `Dk` and every CSS class with `poly-dk-`, so
@@ -626,4 +625,3 @@ While the card is open it reads again every second while a turn runs and every 3
 `hermes polytropos install` writes it to `$HERMES_HOME/tui-widgets/polytropos.mjs` through `filechanges`, recorded in
 the profile's state, so `uninstall` removes it, or keeps it when the user changed it; `install --only <part>` leaves it
 alone.
-<!-- end p2-desktop -->
