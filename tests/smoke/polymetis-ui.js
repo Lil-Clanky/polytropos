@@ -228,6 +228,17 @@ module.exports = {
     H.assert.deepStrictEqual(puts(v.env), [{ ablation: { share: 0.25, until: H.findOne(v.tree, function (n) { return n.props.id === "poly-pm-until"; }, "the day").props.value } }], "Start saves the share and the day");
     H.ok("polymetis: the experiment starts, starts now and stops");
 
+    // a gateway on older code and a gateway that still copies requests: Restart gateway through Hermes's API, else the command
+    const restarts = { "GET /polymetis/state": state(NOW, { gateway: Object.assign({}, state(NOW).gateway, { stale: true }),
+      ablation: { share: 0, until: null, configured: false, unquoted: false, state: "off", gateway: "off", ready: true } }) };
+    v = await view(H, restarts, null, { restartGateway: function () { return Promise.resolve({}); } });
+    H.clean(v.root, v.tree, "polymetis, a restart offered");
+    H.assert.strictEqual(H.findAll(v.tree, H.button("Restart gateway")).length, 2, "both offer Restart gateway");
+    v = await view(H, restarts);
+    H.assert.strictEqual(H.findAll(v.tree, function (n) { return n.props["aria-label"] === "Copy the command hermes gateway restart"; }).length, 2,
+      "without Hermes's API, the command");
+    H.ok("polymetis: Restart gateway for a gateway on older code and one that still copies requests");
+
     // an experiment Polymetis refuses: the state says why, the problem's fix leads to it, and it saves as it is
     const wrong = 'ablation: expected share and until under it, as in {share: 0.25, until: "2026-12-31"}; no ablation runs';
     v = await view(H, { "GET /polymetis/state": state(NOW, {
@@ -347,6 +358,12 @@ module.exports = {
     H.click(byId(H, tree, "poly-pm-slot-local"));
     await root.settle(roots);
     H.assert.deepStrictEqual(puts(env), [{ block: ["old-skill"] }, { apply: ["tips", "local_tools"] }], "the cards save at once");
+    const failing = H.load({ routes: { "PUT /settings/polymetis": 500 } });
+    const froot = failing.root(), froots = [failing.h(failing.registered.slots["skills:top"]), failing.h(failing.registered.slots.overlay)];
+    tree = await froot.settle(froots);
+    H.click(byId(H, tree, "poly-pm-slot-local"));
+    tree = await froot.settle(froots);
+    has(H, tree, "Polymetis could not save this: The server failed (500)", "a refused save on Hermes's Skills page says so");
     H.ok("polymetis: the Overview card, and the cards on Hermes's Skills page");
   },
 };

@@ -23,7 +23,7 @@ function PmUseTools() {
 
 /** The platforms for a level: those Hermes knows, with its labels, from the state; else the settings' own list. */
 function PmPlatforms(state, fallback) {
-  const known = state && PmList(state.platforms).length ? state.platforms : PmList(fallback).map(function (p) { return { name: p, label: p }; });
+  const known = state && PmList(state.platforms).length ? state.platforms : PmList(fallback).map(function (p) { return typeof p === "string" ? { name: p, label: p } : p; });
   return known.filter(function (p) { return p && typeof p.name === "string"; });
 }
 

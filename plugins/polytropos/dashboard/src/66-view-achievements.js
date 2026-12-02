@@ -207,7 +207,7 @@ function AchView() {
     }));
 }
 
-POLY.views.push({ id: "achievements", label: "Achievements", order: 85, Component: AchView });
+POLY.views.push({ id: "achievements", label: "Achievements", order: 80, Component: AchView });
 POLY.help.push(
   { view: "achievements", term: "Badge", text: "A goal counted from what was recorded for this profile: the router's daily counts and routing log, rtk's ledger and the graphify graphs of its projects. What the records cannot show is not counted." },
   { view: "achievements", term: "Tier", text: "A badge's five steps, as on Hermes's own Achievements page: Copper, Silver, Gold, Diamond and Olympian. Each needs a larger count than the one before." },

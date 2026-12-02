@@ -9,7 +9,7 @@ function PtView() {
       h(ErrorBoundary, { inline: true }, h(PtProjects))));
 }
 
-POLY.views.push({ id: "ponytail", label: "Ponytail", order: 58, Component: PtView });
+POLY.views.push({ id: "ponytail", label: "Ponytail", order: 75, Component: PtView });
 POLY.help.push(
   { view: "ponytail", term: "Busy time", text: "The agent's time on a turn: from your message to its last reply before your next one, at most two hours a turn. It counts on the day of the message. ponytail's board calls it agent time." },
   { view: "ponytail", term: "Chat", text: "A Hermes session with the sessions that carry it on: a continuation after compression, and the sessions of its subagents and tools. It counts on the day it started." },

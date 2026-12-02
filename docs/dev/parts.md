@@ -120,6 +120,6 @@ Pieces another package can use:
 - `PartsById(actionsPoll)`: the entries of `GET /actions` by id.
 - `PartsHermesLink({path})`: a link to a page of Hermes's own dashboard (`/plugins`, `/mcp`), with the base path and the profile of the URL, followed in-app.
 - `PartsOutLink({href, children})`: an http(s) page in a new tab, which it says to screen readers.
-- `PartsRestartButton({command, onDone})`: Restart gateway through `SDK.api.restartGateway()` after Hermes's own question, then `getActionStatus("gateway-restart")` until it ends. Without that API it shows `command` to copy.
+- The gateway banner uses the kit's `RestartGateway({command, onDone, variant})` (docs/dev/dashboard.md), as Setup and Polymetis do.
 
 A part's card shows the action ids in its `actions` from `GET /parts`, so a new action for a part belongs in `parts.py`'s entry for it. The links from a card to this tab's views are in `PartsViewLinks`, and a view that is not registered is left out, so the `freellmapi` view shows up once it exists.

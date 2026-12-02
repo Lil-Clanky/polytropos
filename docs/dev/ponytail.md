@@ -128,7 +128,7 @@ level buttons only pick the level for a command to copy, `/ponytail <level>`, wi
 
 ## The dashboard view
 
-View id `ponytail`, order 58, label "Ponytail". Three parts, each in its own error boundary: the board (a period, a
+View id `ponytail`, order 75, label "Ponytail". Three parts, each in its own error boundary: the board (a period, a
 project filter, four numbers with their line per day, a chart per day with a choice of measure, the chats, the
 honeycomb of the last 12 weeks with active days and the streak, the level per chat, and the Claude Code lane when its
 files exist), the card, and the shortcut-debt ledger with the last review and audit per project. Polls: the board every

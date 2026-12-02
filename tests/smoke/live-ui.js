@@ -167,7 +167,7 @@ async function nowCard(H) {
   H.click(H.findOne(v.tree, H.button("Show its route"), "Show its route"));
   v.tree = await v.root.settle(v.roots);
   H.clean(v.root, v.tree, "live-ui idle route");
-  has(H, map(H, v.tree, 0), ["Route: simple route", "channel hint: telegram", "Failed: qwen3:8b", "not running (connection refused) after 0.0 s",
+  has(H, map(H, v.tree, 0), ["Route: simple route", "channel hint: telegram", "Failed: qwen3:8b", "not running (connection refused) after 2 ms",
     "Waited: Waiting", "every model refused the connection; tries again after 2 s", "End: No model took it", "UpstreamDown"], "a replayed turn no model took");
   H.assert(H.findAll(map(H, v.tree, 0), H.hasClass("poly-live-mark-lit")).length === 0, "no model lights up");
 
@@ -445,7 +445,7 @@ async function strips(H) {
   v = await show(H, { url: "/sessions" }, sessions);
   H.clean(v.root, v.tree, "live-ui sessions strip");
   has(H, v.tree, ["Polytropos today", "40 turns", "65% local", "1 request failed", "Open Polytropos"], "the sessions strip");
-  H.assert(H.textOf(v.tree).indexOf("qwen3:8b") < 0, "no model list: /summary's served_by holds only what FreeLLMAPI named");
+  H.assert(H.textOf(v.tree).indexOf("qwen3:8b") < 0, "no model list: the strip stays one line");
   H.assert.strictEqual(H.findOne(v.tree, function (n) { return n.tag === "a" && H.textOf(n) === "Open Polytropos"; }, "the tab link").props.href, "/polytropos");
   const quiet = function (rest) { const s = H.fixtures()["GET /summary"](rest); s.requests = 0; s.turns = 0; s.local = 0; s.cloud = 0; s.failed = 0; s.served_by = []; return s; };
   v = await show(H, { url: "/sessions", routes: { "GET /summary": quiet } }, sessions);

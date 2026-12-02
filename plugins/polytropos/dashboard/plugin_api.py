@@ -302,7 +302,8 @@ def _settings_view(home: Path) -> dict:
     slots += [f"freellmapi/{m['id']}" for m in models["cloud"].get("models") or [] if m.get("id")]
     skills = board.skills(home, time.time())
     return settings.view(config, models=slots, polymetis_skills=board.index_names(board.polymetis_dir(home)),
-                         polymetis_installed=skills["installed"], memory_provider=board.dig(config, "memory.provider"))
+                         polymetis_installed=skills["installed"], memory_provider=board.dig(config, "memory.provider"),
+                         platforms=polymetis_panel.platforms(home, None))  # Hermes's own list, as Polymetis's levels use
 
 
 @router.get("/settings")

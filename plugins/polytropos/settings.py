@@ -69,8 +69,10 @@ def _parser():
 
 
 def view(config: dict, *, models: list[str], polymetis_skills: list[str], polymetis_installed: bool,
-         memory_provider: str | None) -> dict:
-    """Every section's values as the plugins use them, defaults filled in, with what the form needs."""
+         memory_provider: str | None, platforms: list[dict] | None = None) -> dict:
+    """Every section's values as the plugins use them, defaults filled in, with what the form needs. ``platforms``:
+    Hermes's platforms as ``[{name, label}]``, the same list for every per-platform picker; PLATFORMS without it."""
+    known = platforms or [{"name": p, "label": p} for p in PLATFORMS]
     raw = dig(config, ROUTER, {}) or {}
     own = dig(config, POLYMETIS, {})
     polymetis = {**POLYMETIS_DEFAULTS, **(own if isinstance(own, dict) else {})}
@@ -81,7 +83,7 @@ def view(config: dict, *, models: list[str], polymetis_skills: list[str], polyme
         "polytropos": {"values": {"guard_hook": bool(dig(config, POLYTROPOS + ".guard_hook", True)),
                                   "awake": bool(dig(config, POLYTROPOS + ".awake", True))}},
         "polymetis": {"installed": polymetis_installed, "values": polymetis, "skills": polymetis_skills,
-                      "platforms": list(PLATFORMS), "levels": list(LEVELS)},
+                      "platforms": known, "levels": list(LEVELS)},
         "memory": {"provider": memory_provider, "values": {
             "memory_to_cloud": raw.get("memory_to_cloud", "strip") if isinstance(raw, dict) else "strip",
             "prefetch_max_tokens": dig(config, MEMORY_STORE + ".prefetch_max_tokens", 0),
@@ -89,7 +91,7 @@ def view(config: dict, *, models: list[str], polymetis_skills: list[str], polyme
     sections["polytropos"]["limits"] = _guard_values(config)  # p2-local-models: the guard's Windows limits [137]
     if (parser := _parser()) is None:
         return {"router": {"values": None, "problem": NO_ROUTER, "upstreams": [], "slots": [],
-                           "platforms": list(PLATFORMS)}, **sections}
+                           "platforms": known}, **sections}
     ConfigError, parse_config = parser
     try:
         cfg, problem = parse_config(raw), None
@@ -110,7 +112,7 @@ def view(config: dict, *, models: list[str], polymetis_skills: list[str], polyme
                               "context_windows": {u["name"]: u["context_window"] for u in upstreams}},
                    "upstreams": upstreams, "custom_upstreams": isinstance(raw, dict) and "upstreams" in raw,
                    "problem": problem,
-                   "slots": slots, "platforms": list(PLATFORMS)},
+                   "slots": slots, "platforms": known},
         **sections,
     }
 

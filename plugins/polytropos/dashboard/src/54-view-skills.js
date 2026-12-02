@@ -292,7 +292,7 @@ function PmNotes(props) {
   if (g.stale) {
     notes.push(h("div", { key: "stale", className: "poly-note" },
       h("p", null, "The gateway still runs Polymetis " + g.version + ", and " + s.version + " is installed. It runs the new code after a restart, which interrupts the chats that are running."),
-      h(CopyCommand, { command: "hermes gateway restart" })));
+      h(RestartGateway, null)));
   }
   if (s.importable === false) {
     notes.push(h("div", { key: "code", className: "poly-note" },
@@ -343,7 +343,7 @@ function PmFix(props) {
   return null;
 }
 
-POLY.views.push({ id: "skills", label: "Polymetis", order: 50, Component: PmView });
+POLY.views.push({ id: "skills", label: "Polymetis", order: 60, Component: PmView });
 POLY.help.push(
   { view: "skills", term: "Watch", text: "Polymetis ranks the skills for each turn, gives each session a level and logs it, and changes nothing a model gets." },
   { view: "skills", term: "Tip", text: "A hint in a turn's message that names one or two skills that fit it. The model decides whether to load one." },

@@ -396,7 +396,7 @@ function RgSavers() {
   return h("div", { className: "poly-stack" }, h(RgRtk, { acts: acts, byId: byId }), h(RgGraphify, { acts: acts, byId: byId }));
 }
 
-POLY.views.push({ id: "savers", label: "Token savers", order: 45, Component: RgSavers });
+POLY.views.push({ id: "savers", label: "Token savers", order: 70, Component: RgSavers });
 POLY.help.push(
   { view: "savers", term: "rtk", text: "Rewrites the agent's terminal commands into shorter ones, such as git status into rtk git status, that print only what the model needs. It counts the tokens it saved." },
   { view: "savers", term: "Estimated tokens", text: "rtk counts a token for about every four characters of output it cut. A model's own tokenizer counts differently, so these are estimates, not the tokens a provider bills." },

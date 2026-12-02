@@ -92,7 +92,7 @@ function bytes(n) {
   if (typeof n !== "number") return "unknown";
   return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.round(n / 1e6) + " MB";
 }
-function seconds(ms) { return typeof ms === "number" ? (ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s") : "unknown"; }
+function seconds(ms) { return typeof ms !== "number" ? "unknown" : ms < 100 ? Math.round(ms) + " ms" : ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s"; }
 function clock(t) {
   const d = new Date(t * 1000), today = new Date();
   const hm = d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
@@ -350,10 +350,14 @@ function ConfirmDialog(props) {
       h(Button, { variant: "ghost", onClick: props.onCancel }, props.cancelLabel || "Cancel")));
 }
 
-// Toasts: the page mounts one ToastHost; anything on the page calls notify(text, "success" | "error").
-const toaster = { show: null };
+// Toasts: a ToastHost in the overlay slot on every Hermes page (Page keeps its own, for a page rendered alone);
+// notify(text, "success" | "error") shows in the newest one mounted.
+const toaster = { hosts: [], pending: null };
 
-function notify(text, type) { if (toaster.show) toaster.show(text, type || "success"); }
+function notify(text, type) {
+  const show = toaster.hosts[toaster.hosts.length - 1];
+  if (show) show(text, type || "success"); else toaster.pending = [text, type || "success"];  // a slot that mounts before the host
+}
 
 /** Hermes's useToast, else the same thing here: { toast, showToast(message, type) }, gone after 3 s. */
 function useFallbackToast() {
@@ -372,12 +376,14 @@ const useToast = (SDK.hooks && SDK.hooks.useToast) || useFallbackToast;
 function ToastHost() {
   const t = useToast();
   useEffect(function () {
-    toaster.show = t.showToast;
-    return function () { if (toaster.show === t.showToast) toaster.show = null; };
+    toaster.hosts.push(t.showToast);
+    if (toaster.pending) { t.showToast(toaster.pending[0], toaster.pending[1]); toaster.pending = null; }
+    return function () { const i = toaster.hosts.indexOf(t.showToast); if (i >= 0) toaster.hosts.splice(i, 1); };
   }, [t.showToast]);
   if (C.Toast) return h(C.Toast, { toast: t.toast });
-  return t.toast ? h("div", { className: "poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message) : null;
+  return t.toast ? h("div", { className: "poly poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message) : null;
 }
+POLY.slots.push({ slot: "overlay", Component: ToastHost });  // every Hermes page, the tab included
 
 // --- src/16-ui-poly.js
 // --- the UI kit, part 2: Polytropos's own pieces. Their motion is all CSS (99-motion.css turns it off for reduced
@@ -515,6 +521,50 @@ function CopyCommand(props) {
     props.note ? h("span", { className: "poly-muted poly-cmd-note" }, props.note) : null,
     h("span", { className: "poly-sr", "aria-live": "polite" },
       copied === "yes" ? "Copied." : copied === "selected" ? "Selected. Copy it with Ctrl+C or Cmd+C." : ""));
+}
+
+/** Restart the gateway through Hermes's own API, after Hermes's own question, followed the way Hermes's pages follow
+    it; then `onDone`. Without that API (an older Hermes), `command` (hermes gateway restart) to run where the gateway
+    runs. `variant`: the Button's. */
+function RestartGateway(props) {
+  const hermes = SDK.api;  // Hermes's API client: its restart is the profile's own gateway
+  const [run, setRun] = useState({ phase: "idle", asking: false, error: null });
+  const timer = useRef(null), alive = useRef(true), polls = useRef(0);
+  useEffect(function () { alive.current = true; return function () { alive.current = false; clearTimeout(timer.current); }; }, []);
+  if (!hermes || typeof hermes.restartGateway !== "function") {
+    return h(CopyCommand, { command: props.command || "hermes gateway restart", note: "Run it where the gateway runs. It interrupts the chats that are running." });
+  }
+  function finish(error) {
+    if (!alive.current) return;
+    setRun({ phase: error ? "failed" : "done", asking: false, error: error });
+    notify(error ? "The gateway did not restart" : "Gateway restarted", error ? "error" : "success");
+    if (props.onDone) props.onDone();
+  }
+  function follow() {  // as Hermes's own pages do: its status every 1.5 s until the restart ends
+    if (typeof hermes.getActionStatus !== "function") { finish(null); return; }
+    if (++polls.current > 80) { finish("Hermes did not say whether the gateway restarted. Its System page shows the gateway's state."); return; }
+    hermes.getActionStatus("gateway-restart", 5).then(function (s) {
+      if (!alive.current) return;
+      if (s && s.running) { timer.current = setTimeout(follow, 1500); return; }
+      const code = s ? s.exit_code : null;
+      finish(code == null || code === 0 ? null : "The restart ended with exit code " + code + ((s.lines || []).length ? ": " + s.lines[s.lines.length - 1] : "."));
+    }, function () { if (alive.current) timer.current = setTimeout(follow, 1500); });
+  }
+  function start() {
+    polls.current = 0;
+    setRun({ phase: "busy", asking: false, error: null });
+    Promise.resolve().then(function () { return hermes.restartGateway(); }).then(follow, function (e) { finish(problem(e)); });
+  }
+  const busy = run.phase === "busy";
+  return h("div", { className: "poly-action" },
+    h(Button, { variant: props.variant, disabled: busy, "aria-busy": busy,
+      onClick: function () { if (!busy) setRun(function (r) { return Object.assign({}, r, { asking: true }); }); } },
+      busy ? h("span", { className: "poly-spinner", "aria-hidden": "true" }) : null, busy ? "Restarting gateway…" : "Restart gateway"),
+    run.phase === "done" ? h("span", { className: "poly-action-done", role: "status" }, "Restarted") : null,
+    run.error ? h("p", { className: "poly-action-error", role: "alert" }, run.error) : null,
+    h(ConfirmDialog, { open: run.asking, title: "Restart gateway?", destructive: true, confirmLabel: "Restart gateway", cancelLabel: "Cancel",
+      description: "This restarts the Hermes gateway process. Connected channels and active sessions will reconnect afterward. Chats that are running stop.",
+      onConfirm: start, onCancel: function () { setRun(function (r) { return Object.assign({}, r, { asking: false }); }); } }));
 }
 
 /** An on/off control: role switch, toggled by a click, Enter or Space, named by `label` or by a label element. */
@@ -682,10 +732,16 @@ function Page() {
   const asked = viewOf(location.search);  // read on every render: the address decides, whatever renders the page
   const current = views.filter(function (v) { return v.id === asked; })[0] || views.filter(function (v) { return v.id === "overview"; })[0] || views[0];
   useEffect(function () { if (current.id !== "log") setFocus(null); }, [current.id]);  // it opens in the log once, not on every visit
+  useEffect(function () {  // the nav scrolls sideways on a narrow window: keep the open view's tab in sight
+    const el = document.querySelector && document.querySelector('.poly-nav [data-view="' + current.id + '"]');
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [current.id]);
   const status = usePoll("/status", 15000);
   const drafts = useDrafts();
   const s = status.data, router = (s && s.router) || {};
   function openRow(row) { setFocus(row); navigate(viewHref("log")); }
+  const shown = views.filter(function (v) { return !v.hidden; });
+  function unsaved(v) { return v.id === "settings" && drafts.length > 0; }
   const props = { status: s, reload: status.reload, openRow: openRow, focus: focus };
   return h("div", { className: "poly poly-page" },
     h("div", { className: "poly-head" },
@@ -693,14 +749,18 @@ function Page() {
         s ? [router.version ? "router " + router.version : "no router", s.versions && s.versions.polytropos ? "pack " + s.versions.polytropos : null,
           router.memory_mode ? "memory: " + router.memory_mode : null, "updated " + ago(s.time)].filter(Boolean).join(" · ") : "Loading…"),
       h("nav", { className: "poly-nav-wrap", "aria-label": "Polytropos views" },
-        h(TabsList, { className: "poly-nav" }, views.filter(function (v) { return !v.hidden; }).map(function (v) {
-          const on = v.id === current.id, unsaved = v.id === "settings" && drafts.length > 0;
+        h(TabsList, { className: "poly-nav" }, shown.map(function (v) {
+          const on = v.id === current.id;
           return h(TabsTrigger, { key: v.id, value: v.id, active: on, className: "poly-nav-item", "data-view": v.id,
             "aria-current": on ? "page" : undefined, onClick: function () { navigate(viewHref(v.id)); } },
             v.label,
-            unsaved ? h("span", { className: "poly-nav-mark", "aria-hidden": "true" }, "•") : null,
-            unsaved ? h("span", { className: "poly-sr" }, " (unsaved changes)") : null);
-        })))),
+            unsaved(v) ? h("span", { className: "poly-nav-mark", "aria-hidden": "true" }, "•") : null,
+            unsaved(v) ? h("span", { className: "poly-sr" }, " (unsaved changes)") : null);
+        }))),
+      h("div", { className: "poly-nav-pick" },  // a phone: every view in one list, where the strip would hide most
+        h(Select, { id: "poly-nav-pick", label: "View", value: current.id,
+          options: shown.map(function (v) { return [v.id, v.label + (unsaved(v) ? ", unsaved changes" : "")]; }),
+          onChange: function (id) { navigate(viewHref(id)); } }))),
     h(RestartBanner, { status: s }),
     h(ErrorState, { error: status.error, title: "Could not read the status", onRetry: status.reload }),
     current.id !== "settings" && drafts.length ? h(DraftNote, { drafts: drafts }) : null,
@@ -2360,20 +2420,26 @@ function Chips(props) {
       h(Button, { disabled: !text.trim(), onClick: add }, "Add")));
 }
 
-/** A route or a level per platform: a select per platform, each named, and a select to add one. */
+/** A route or a level per platform: a select per platform, each named by Hermes's label, and a select to add one.
+    platforms: [{name, label}] (a plain name is its own label); the keys stay the raw names. */
 function Hints(props) {
-  const entries = Object.entries(props.value || {});
+  const entries = Object.entries(props.value || {}), labels = {};
   const [platform, setPlatform] = useState("");
-  const free = props.platforms.filter(function (p) { return !(p in (props.value || {})); });
+  const known = (props.platforms || []).map(function (p) { return typeof p === "string" ? { name: p, label: p } : p; });
+  known.forEach(function (p) { labels[p.name] = p.label || p.name; });
+  const free = known.filter(function (p) { return !(p.name in (props.value || {})); });
+  function name(k) { return labels[k] || k; }
   function update(k, v) { const n = Object.assign({}, props.value); if (v == null) delete n[k]; else n[k] = v; props.onChange(n); }
   return h("div", { className: "poly-hints" },
     entries.map(function (e) {
-      return h("div", { key: e[0], className: "poly-hint" }, h("span", { className: "poly-mono" }, e[0]),
-        h(Select, { value: e[1], options: props.routes, label: props.itemLabel + " for " + e[0], onChange: function (v) { update(e[0], v); } }),
-        h("button", { type: "button", className: "poly-icon-btn", "aria-label": "Remove " + e[0], onClick: function () { update(e[0], null); } }, "×"));
+      return h("div", { key: e[0], className: "poly-hint" },
+        h("span", null, name(e[0]), name(e[0]) !== e[0] ? h("span", { className: "poly-muted poly-mono" }, " " + e[0]) : null),
+        h(Select, { value: e[1], options: props.routes, label: props.itemLabel + " for " + name(e[0]), onChange: function (v) { update(e[0], v); } }),
+        h("button", { type: "button", className: "poly-icon-btn", "aria-label": "Remove " + name(e[0]), onClick: function () { update(e[0], null); } }, "×"));
     }),
     h("div", { className: "poly-route-add" },
-      h(Select, { id: props.id, value: platform, label: "Platform to add", placeholder: "Add a platform…", options: free,
+      h(Select, { id: props.id, value: platform, label: "Platform to add", placeholder: "Add a platform…",
+        options: free.map(function (p) { return [p.name, name(p.name) !== p.name ? name(p.name) + " (" + p.name + ")" : p.name]; }),
         "aria-describedby": props["aria-describedby"], onChange: setPlatform }),
       h(Button, { disabled: !platform, onClick: function () { update(platform, props.routes[0]); setPlatform(""); } }, "Add")));
 }
@@ -3602,7 +3668,7 @@ function PmNotes(props) {
   if (g.stale) {
     notes.push(h("div", { key: "stale", className: "poly-note" },
       h("p", null, "The gateway still runs Polymetis " + g.version + ", and " + s.version + " is installed. It runs the new code after a restart, which interrupts the chats that are running."),
-      h(CopyCommand, { command: "hermes gateway restart" })));
+      h(RestartGateway, null)));
   }
   if (s.importable === false) {
     notes.push(h("div", { key: "code", className: "poly-note" },
@@ -3653,7 +3719,7 @@ function PmFix(props) {
   return null;
 }
 
-POLY.views.push({ id: "skills", label: "Polymetis", order: 50, Component: PmView });
+POLY.views.push({ id: "skills", label: "Polymetis", order: 60, Component: PmView });
 POLY.help.push(
   { view: "skills", term: "Watch", text: "Polymetis ranks the skills for each turn, gives each session a level and logs it, and changes nothing a model gets." },
   { view: "skills", term: "Tip", text: "A hint in a turn's message that names one or two skills that fit it. The model decides whether to load one." },
@@ -3874,7 +3940,7 @@ function MemNotesCard(props) {
     h(CopyCommand, { command: "hermes polytropos vault <folder>" }));
 }
 
-POLY.views.push({ id: "memory", label: "Memory", order: 60, Component: MemView });
+POLY.views.push({ id: "memory", label: "Memory", order: 50, Component: MemView });
 POLY.help.push(
   { view: "memory", term: "Trust", text: "How much Holographic trusts a fact, from 0 to 1: weak below 0.45, strong from 0.65. Your own words start higher than what the model inferred, and each confirmation raises it a little." },
   { view: "memory", term: "Weak trust", text: "A fact Holographic doubts: its trust is low, recall never brought it, the model inferred it and nobody confirmed it, it nearly repeats another fact, or its source is unknown. The fact's details say which." },
@@ -3915,7 +3981,7 @@ function Settings() {
     }));
 }
 
-POLY.views.push({ id: "settings", label: "Settings", order: 90, Component: Settings });
+POLY.views.push({ id: "settings", label: "Settings", order: 95, Component: Settings });
 POLY.help.push({ view: "settings", term: "Draft", text: "Changes you have not saved yet. They stay while you look at other views, until you save or revert them; a reload drops them, so the browser asks first." });
 
 // --- src/57-settings-machine.js
@@ -4038,7 +4104,7 @@ function PmUseTools() {
 
 /** The platforms for a level: those Hermes knows, with its labels, from the state; else the settings' own list. */
 function PmPlatforms(state, fallback) {
-  const known = state && PmList(state.platforms).length ? state.platforms : PmList(fallback).map(function (p) { return { name: p, label: p }; });
+  const known = state && PmList(state.platforms).length ? state.platforms : PmList(fallback).map(function (p) { return typeof p === "string" ? { name: p, label: p } : p; });
   return known.filter(function (p) { return p && typeof p.name === "string"; });
 }
 
@@ -5114,7 +5180,7 @@ function PmExperiment(props) {
         "Chats open in a terminal (CLI or TUI) start it at their next start.")) : null,
     (!ab.configured || ab.state === "ended") && ab.ready ? h("div", { className: "poly-notes poly-notes-calm" },
       h("p", null, "The gateway still copies each request, as the experiment needed, until it loads Polymetis again. A restart ends that."),
-      h(CopyCommand, { command: "hermes gateway restart", note: "interrupts the chats that run in the gateway" })) : null,
+      h(RestartGateway, null)) : null,
     h("div", { className: "poly-form poly-pm-experiment-form" },
       h(Field, { id: "poly-pm-share", label: "Share of new sessions without skills, in percent", error: shareBad },
         h(NumberInput, { id: "poly-pm-share", value: share, min: 1, max: 100, step: 1, onChange: setShare })),
@@ -5252,7 +5318,7 @@ function OnbStep(props) {
       s.items ? h("ul", { className: "poly-onb-items" }, s.items.map(function (item) { return h(OnbItem, { key: item.id, item: item, ctx: ctx }); })) : null,
       s.providers ? h(OnbProviders, { providers: s.providers }) : null,
       s.id === "done" ? h(OnbFinish, { step: s, ctx: ctx }) : h(OnbDo, { step: s, ctx: ctx, onRestart: function () { setRestart(true); } }),
-      restart ? h(OnbRestart, { onDone: ctx.recheck }) : null,
+      restart ? h(OnbRestartNote, { onDone: ctx.recheck }) : null,
       h(OnbMarks, { step: s, ctx: ctx })));
 }
 
@@ -5308,50 +5374,10 @@ function OnbLink(props) {
     l.loopback_only ? h("span", { className: "poly-muted poly-onb-link-note" }, " It opens only in a browser on the machine that runs FreeLLMAPI.") : null);
 }
 
-/** After an action whose change the gateway loads when it starts: Restart gateway through Hermes's own API, after a
-    question (it stops the chats that are running), followed the way Hermes's pages follow it, then the checklist
-    checks again. On a Hermes whose SDK lacks that API, the command. */
-function OnbRestart(props) {
-  const hermes = SDK.api;  // Hermes's API client: its restart is this profile's gateway
-  const [run, setRun] = useState({ phase: "idle", asking: false, error: null });
-  const alive = useRef(true), timer = useRef(null), polls = useRef(0);
-  useEffect(function () { alive.current = true; return function () { alive.current = false; clearTimeout(timer.current); }; }, []);
-  const said = h("span", null, "The gateway loads the change when it starts again.");
-  if (!hermes || typeof hermes.restartGateway !== "function") {
-    return h("div", { className: "poly-onb-restart", role: "status" }, said,
-      h(CopyCommand, { command: "hermes gateway restart", note: "where the gateway runs; it stops the chats that are running" }));
-  }
-  function finish(error) {
-    if (!alive.current) return;
-    setRun({ phase: error ? "failed" : "done", asking: false, error: error });
-    notify(error ? "The gateway did not restart" : "Gateway restarted", error ? "error" : "success");
-    if (props.onDone) props.onDone();
-  }
-  function follow() {  // Hermes's own pages ask for the action's state every 1.5 s until it ends
-    if (typeof hermes.getActionStatus !== "function") { finish(null); return; }
-    if (++polls.current > 80) { finish("Hermes did not say whether the gateway restarted. Its System page shows the gateway's state."); return; }
-    hermes.getActionStatus("gateway-restart", 5).then(function (s) {
-      if (!alive.current) return;
-      if (s && s.running) { timer.current = setTimeout(follow, 1500); return; }
-      const code = s ? s.exit_code : null;
-      finish(code == null || code === 0 ? null : "The restart ended with exit code " + code + ".");
-    }, function () { if (alive.current) timer.current = setTimeout(follow, 1500); });
-  }
-  function start() {
-    polls.current = 0;
-    setRun({ phase: "busy", asking: false, error: null });
-    Promise.resolve().then(function () { return hermes.restartGateway(); }).then(follow, function (e) { finish(problem(e)); });
-  }
-  const busy = run.phase === "busy";
-  return h("div", { className: "poly-onb-restart" }, said,
-    h("div", { className: "poly-action" },
-      h(Button, { disabled: busy, "aria-busy": busy, onClick: function () { if (!busy) setRun({ phase: run.phase, asking: true, error: run.error }); } },
-        busy ? h("span", { className: "poly-spinner", "aria-hidden": "true" }) : null, busy ? "Restarting the gateway…" : "Restart gateway"),
-      run.phase === "done" ? h("span", { className: "poly-action-done", role: "status" }, "Restarted") : null,
-      run.error ? h("p", { className: "poly-action-error", role: "alert" }, run.error) : null),
-    h(ConfirmDialog, { open: run.asking, title: "Restart the gateway?", destructive: true, confirmLabel: "Restart gateway", cancelLabel: "Cancel",
-      description: "The gateway stops and starts again, so it loads the change. Chats that are running stop, and connected channels reconnect afterwards.",
-      onConfirm: start, onCancel: function () { setRun({ phase: run.phase, asking: false, error: run.error }); } }));
+/** After an action whose change the gateway loads when it starts: Restart gateway, then the checklist checks again. */
+function OnbRestartNote(props) {
+  return h("div", { className: "poly-onb-restart" }, h("span", null, "The gateway loads the change when it starts again."),
+    h(RestartGateway, { onDone: props.onDone }));
 }
 
 /** One of the token savers, with its own state and action. */
@@ -5367,7 +5393,7 @@ function OnbItem(props) {
     it.id === "graphify" && it.state === "ok" ? h(OnbGraphs) : null,
     it.levels ? h(OnbLevel, { item: it, ctx: ctx, onRestart: restarted }) : null,
     h(OnbDo, { step: it, ctx: ctx, onRestart: restarted }),
-    restart ? h(OnbRestart, { onDone: ctx.recheck }) : null);
+    restart ? h(OnbRestartNote, { onDone: ctx.recheck }) : null);
 }
 
 // rtk's savings and graphify's projects come from the routes of the Token savers view (p2-rtk-graphify): nothing shows
@@ -5514,7 +5540,7 @@ function OnbSetupCard() {
     h(ViewLink, { view: "setup" }, "Open Setup ", h(Icon, { name: "arrow" })));
 }
 
-POLY.views.push({ id: "setup", label: "Setup", order: 85, Component: OnbSetup });
+POLY.views.push({ id: "setup", label: "Setup", order: 92, Component: OnbSetup });
 POLY.overviewCards.push({ id: "setup", order: 5, Component: OnbSetupCard });
 POLY.help.push(
   { view: "setup", term: "Local model", text: "A model that runs on this machine, through Ollama or the llama.cpp server Hermes runs. The turns it takes never leave the machine." },
@@ -5541,7 +5567,6 @@ const PartsHermesPages = { "/plugins": "Hermes's Plugins page", "/mcp": "Hermes'
 const PartsProgramIds = ["graphify", "ast-grep", "qmd", "opencode", "context7"];
 const PartsCompanionIds = ["polymetis", "ponytail", "superpowers", "whatsapp-human-pace", "rtk", "graphify", "ast-grep", "qmd", "opencode", "context7", "stack-canary"];
 const PartsVerdictTones = { pass: ["ok", "passes"], fail: ["bad", "fails"], unknown: ["plain", "unknown"] };
-const PartsRestartCommand = "hermes gateway restart";
 const PartsOldServer = "This dashboard still runs an older Polytropos server side, without this view's data. Stop hermes dashboard and start it again.";
 
 /** Hermes's own dashboard at `path` (its Plugins or MCP page), under its base path, with the profile the URL names. */
@@ -5608,49 +5633,6 @@ function PartsFixes(parts) {
 
 // --- [30] the gateway still runs older router code
 
-/** Restart the gateway through Hermes's own API, after Hermes's own question. Without that API (an older Hermes),
-    the command to run where the gateway runs. */
-function PartsRestartButton(props) {
-  const hermes = SDK.api;  // Hermes's API client: its restart is the profile's own gateway
-  const [run, setRun] = useState({ phase: "idle", asking: false, error: null });
-  const timer = useRef(null), alive = useRef(true), polls = useRef(0);
-  useEffect(function () { alive.current = true; return function () { alive.current = false; clearTimeout(timer.current); }; }, []);
-  if (!hermes || typeof hermes.restartGateway !== "function") {
-    return h(CopyCommand, { command: props.command || PartsRestartCommand, note: "Run it where the gateway runs. It interrupts the chats that are running." });
-  }
-  function finish(error) {
-    if (!alive.current) return;
-    setRun({ phase: error ? "failed" : "done", asking: false, error: error });
-    notify(error ? "The gateway did not restart" : "Gateway restarted", error ? "error" : "success");
-    if (props.onDone) props.onDone();
-  }
-  function follow() {  // as Hermes's own pages do: its status every 1.5 s until the restart ends
-    if (typeof hermes.getActionStatus !== "function") { finish(null); return; }
-    if (++polls.current > 80) { finish("Hermes did not say whether the gateway restarted. Its System page shows the gateway's state."); return; }
-    hermes.getActionStatus("gateway-restart", 5).then(function (s) {
-      if (!alive.current) return;
-      if (s && s.running) { timer.current = setTimeout(follow, 1500); return; }
-      const code = s ? s.exit_code : null;
-      finish(code == null || code === 0 ? null : "The restart ended with exit code " + code + ((s.lines || []).length ? ": " + s.lines[s.lines.length - 1] : ""));
-    }, function () { if (alive.current) timer.current = setTimeout(follow, 1500); });
-  }
-  function start() {
-    polls.current = 0;
-    setRun({ phase: "busy", asking: false, error: null });
-    Promise.resolve().then(function () { return hermes.restartGateway(); }).then(follow, function (e) { finish(problem(e)); });
-  }
-  const busy = run.phase === "busy";
-  return h("div", { className: "poly-action" },
-    h(Button, { variant: "primary", disabled: busy, "aria-busy": busy,
-      onClick: function () { if (!busy) setRun(function (r) { return Object.assign({}, r, { asking: true }); }); } },
-      busy ? h("span", { className: "poly-spinner", "aria-hidden": "true" }) : null, busy ? "Restarting gateway…" : "Restart gateway"),
-    run.phase === "done" ? h("span", { className: "poly-action-done", role: "status" }, "Restarted") : null,
-    run.error ? h("p", { className: "poly-action-error", role: "alert" }, run.error) : null,
-    h(ConfirmDialog, { open: run.asking, title: "Restart gateway?", destructive: true, confirmLabel: "Restart gateway", cancelLabel: "Cancel",
-      description: "This restarts the Hermes gateway process. Connected channels and active sessions will reconnect afterward. Chats that are running stop.",
-      onConfirm: start, onCancel: function () { setRun(function (r) { return Object.assign({}, r, { asking: false }); }); } }));
-}
-
 function PartsGateway(props) {
   const g = props.gateway;
   if (!g) return null;
@@ -5661,7 +5643,7 @@ function PartsGateway(props) {
     h("div", null,
       h("strong", null, "Chats still run router " + g.stale.running + ", and " + g.stale.installed + " is installed"),
       h("p", null, "The gateway keeps the plugin code it loaded until it restarts. A restart loads the new code and interrupts the chats that are running."),
-      h(PartsRestartButton, { command: g.command, onDone: props.onDone })));
+      h(RestartGateway, { command: g.command, onDone: props.onDone, variant: "primary" })));
 }
 
 // --- [140] [179] what is new, and who updates what
@@ -5914,7 +5896,7 @@ function PartsOverviewCard() {
     absent.length ? h("p", { className: "poly-muted poly-small" }, "Not installed: " + absent.map(function (p) { return p.name; }).join(", ") + ".") : null);
 }
 
-POLY.views.push({ id: "parts", label: "Parts", order: 70, Component: PartsView });
+POLY.views.push({ id: "parts", label: "Parts", order: 85, Component: PartsView });
 POLY.overviewCards.push({ id: "parts", order: 45, Component: PartsOverviewCard });
 POLY.help.push(
   { view: "parts", term: "Pin", text: "The version of a part that this Polytropos release was tested with. versions.lock holds the pins, and a Polytropos release moves them." },
@@ -6805,7 +6787,7 @@ function PtView() {
       h(ErrorBoundary, { inline: true }, h(PtProjects))));
 }
 
-POLY.views.push({ id: "ponytail", label: "Ponytail", order: 58, Component: PtView });
+POLY.views.push({ id: "ponytail", label: "Ponytail", order: 75, Component: PtView });
 POLY.help.push(
   { view: "ponytail", term: "Busy time", text: "The agent's time on a turn: from your message to its last reply before your next one, at most two hours a turn. It counts on the day of the message. ponytail's board calls it agent time." },
   { view: "ponytail", term: "Chat", text: "A Hermes session with the sessions that carry it on: a continuation after compression, and the sessions of its subagents and tools. It counts on the day it started." },
@@ -7217,7 +7199,7 @@ function RgSavers() {
   return h("div", { className: "poly-stack" }, h(RgRtk, { acts: acts, byId: byId }), h(RgGraphify, { acts: acts, byId: byId }));
 }
 
-POLY.views.push({ id: "savers", label: "Token savers", order: 45, Component: RgSavers });
+POLY.views.push({ id: "savers", label: "Token savers", order: 70, Component: RgSavers });
 POLY.help.push(
   { view: "savers", term: "rtk", text: "Rewrites the agent's terminal commands into shorter ones, such as git status into rtk git status, that print only what the model needs. It counts the tokens it saved." },
   { view: "savers", term: "Estimated tokens", text: "rtk counts a token for about every four characters of output it cut. A model's own tokenizer counts differently, so these are estimates, not the tokens a provider bills." },
@@ -8132,7 +8114,7 @@ function PartsDoctorView() {
       }));
 }
 
-POLY.views.push({ id: "doctor", label: "Doctor", order: 80, Component: PartsDoctorView });
+POLY.views.push({ id: "doctor", label: "Doctor", order: 87, Component: PartsDoctorView });
 POLY.help.push(
   { view: "doctor", term: "Check again", text: "Runs the checks that report on that part, and puts their results in place of the old ones. The time of the whole run stays." },
   { view: "doctor", term: "Fix", text: "A button runs an action Polytropos can take here, after its question when it changes something. A command is one to copy into a terminal." },
@@ -9597,7 +9579,7 @@ function AchView() {
     }));
 }
 
-POLY.views.push({ id: "achievements", label: "Achievements", order: 85, Component: AchView });
+POLY.views.push({ id: "achievements", label: "Achievements", order: 80, Component: AchView });
 POLY.help.push(
   { view: "achievements", term: "Badge", text: "A goal counted from what was recorded for this profile: the router's daily counts and routing log, rtk's ledger and the graphify graphs of its projects. What the records cannot show is not counted." },
   { view: "achievements", term: "Tier", text: "A badge's five steps, as on Hermes's own Achievements page: Copper, Silver, Gold, Diamond and Olympian. Each needs a larger count than the one before." },
@@ -9868,7 +9850,8 @@ POLY.slots.push({ slot: "skills:top", Component: PmSkillsCard });
 
 // --- src/72-slot-header.js
 // --- the status dot in Hermes's sidebar (slot header-right): the worst level of the attention list, a link to the
-// Overview. In a collapsed sidebar it shrinks to the dot, the size of Hermes's own icon buttons there. While a turn
+// Overview. In a collapsed sidebar, or where the footer leaves no room for the whole name, it shrinks to the dot, the
+// size of Hermes's own icon buttons there. While a turn
 // runs, a ring around the dot beats (still under reduced motion) and its name says what the turn does.
 
 const COMPACT_BELOW = 120;  // px of sidebar: Hermes's collapsed sidebar is 56 px wide, the open one 256 px
@@ -9896,11 +9879,23 @@ function LiveHeaderWords(running) {
   return running.length > 1 ? "; " + plural(running.length, "turn") + " run, the newest: " + doing : "; a turn runs: " + doing;
 }
 
+/** The width the sidebar footer leaves for the pill: the footer's content width less the switchers beside the pill in
+    its row and the gaps between them. Infinity where that cannot be read. */
+function headerRoom(el) {
+  const row = el.parentElement, foot = row && row.parentElement;
+  if (!foot || !window.getComputedStyle) return Infinity;
+  const fs = window.getComputedStyle(foot), gap = parseFloat(window.getComputedStyle(row).columnGap) || 0;
+  let room = foot.clientWidth - (parseFloat(fs.paddingLeft) || 0) - (parseFloat(fs.paddingRight) || 0);
+  Array.prototype.forEach.call(row.children, function (c) { if (c !== el) room -= c.getBoundingClientRect().width + gap; });
+  return room;
+}
+
 function HeaderStatus() {
   const att = useAttention();
   const status = usePoll(att.supported ? null : "/status", 60000);
   const running = LiveRunningTurns(LiveUseFeed());
   const box = useRef(null);
+  const full = useRef(0);  // the pill's width with its whole name, measured while the name shows
   const [compact, setCompact] = useState(false);
   const shown = headerState(att, status.data);
   const ready = !!shown;
@@ -9908,8 +9903,12 @@ function HeaderStatus() {
     const el = box.current;
     const side = el && (el.closest("aside") || el.parentElement);
     if (!side || typeof ResizeObserver === "undefined") return undefined;
-    const watch = new ResizeObserver(function () { setCompact(side.getBoundingClientRect().width < COMPACT_BELOW); });
-    watch.observe(side);
+    const watch = new ResizeObserver(function () {
+      const name = el.querySelector && el.querySelector(".poly-header-name");
+      if (name) full.current = el.getBoundingClientRect().width + name.scrollWidth - name.clientWidth;
+      setCompact(side.getBoundingClientRect().width < COMPACT_BELOW || headerRoom(el) + 1 < full.current);  // 1 px: rounding
+    });
+    [side, el.parentElement, el].forEach(function (n) { if (n) watch.observe(n); });  // the sidebar, the footer row, the pill
     return function () { watch.disconnect(); };
   }, [ready]);
   if (!shown) return null;
@@ -10307,9 +10306,8 @@ function FlNoticeText(pools) {
   return "Free quota runs low: " + parts.map(function (x) { return x.name + (x.what ? " (" + x.what + ")" : ""); }).join(", ") + ".";
 }
 
-/** A toast once per pool and episode, on whatever page is open. It has its own toast, so it shows outside the tab. */
+/** A toast once per pool and episode, on whatever page is open, through notify() (the overlay slot's ToastHost). */
 function FlQuotaNotice() {
-  const t = useToast();
   const att = useAttention();
   const flagged = att.items.some(function (i) { return /^freellmapi\.quota\./.test(String(i.id)); });
   const st = usePoll(flagged || !att.supported ? "/status" : null, 60000);
@@ -10325,10 +10323,9 @@ function FlQuotaNotice() {
       if (!pools.some(function (p) { return p.pool === id; }) && !(now - FlNoticed[id] < FlNoticeGap)) delete FlNoticed[id];
     });
     FlKept("localStorage", FlNoticeKey, JSON.stringify(FlNoticed));
-    if (fresh.length) t.showToast(FlNoticeText(fresh), "error");
+    if (fresh.length) notify(FlNoticeText(fresh), "error");
   }, [known, ids]);
-  if (C.Toast) return h(C.Toast, { toast: t.toast });
-  return t.toast ? h("div", { className: "poly" }, h("div", { className: "poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message)) : null;
+  return null;
 }
 
 /** The slot: the outage line, and the quota notice's toast. */
@@ -10398,7 +10395,7 @@ POLY.overviewCards.push({ id: "freellmapi-service", order: 25, Component: FlOver
 
 // --- src/76-slot-achievements.js
 // --- p2-achievements on Hermes's own pages: a Polytropos section on Hermes's Achievements page, in the pre-main slot,
-// and on every page the moment of an unlock, in the overlay slot: a toast through Hermes's Toast and a short badge
+// and on every page the moment of an unlock, in the overlay slot: a toast through notify() and a short badge
 // animation. Hermes keeps one component per plugin and slot, so when another package takes pre-main or overlay too,
 // 99-main.js must put every entry of a slot in one component (docs/dev/achievements.md, On Hermes's pages).
 
@@ -10417,13 +10414,12 @@ function AchNewsText(news) {
   return news.length > 1 ? first + ", and " + AchHow(news.length - 1, "more unlock", "more unlocks") : first;
 }
 
-/** The overlay slot: the moment of an unlock, on every page. A toast through Hermes's Toast (the page's own toast
-    without it), and the badge rising beside it for 2.4 s, which reduced motion leaves out. Then the page tells the
+/** The overlay slot: the moment of an unlock, on every page. A toast through notify(),
+    and the badge rising beside it for 2.4 s, which reduced motion leaves out. Then the page tells the
     server, so that neither this page nor the Desktop shows these unlocks again; while the server still lists them,
     each new answer tells it again. It asks for /achievements at the view's pace, sharing the request with the view. */
 function AchMoment() {
   const d = usePoll("/achievements", AchPollMs).data;
-  const t = useToast();
   const [moment, setMoment] = useState(null);  // the unlock the badge animation shows
   useEffect(function () {
     const news = (d && d.news) || [];
@@ -10431,7 +10427,7 @@ function AchMoment() {
     const fresh = news.filter(function (u) { return u.n > AchShown.n; });
     if (fresh.length) {
       AchShown.n = fresh[fresh.length - 1].n;
-      t.showToast(AchNewsText(fresh), "success");
+      notify(AchNewsText(fresh), "success");
       if (!AchStill()) setMoment(fresh[fresh.length - 1]);
     }
     post("/achievements/seen", { n: news[news.length - 1].n }).catch(function () {});  // a failure: the next answer tries again
@@ -10441,10 +10437,8 @@ function AchMoment() {
     const timer = setTimeout(function () { setMoment(null); }, 2600);
     return function () { clearTimeout(timer); };
   }, [moment]);
-  const toast = C.Toast ? h(C.Toast, { toast: t.toast }) : t.toast
-    ? h("div", { className: "poly poly-toast poly-toast-" + t.toast.type, role: "status", "aria-live": "polite" }, t.toast.message) : null;
   const badge = moment && moment.kind === "badge";
-  return h(React.Fragment, null, toast, moment
+  return h(React.Fragment, null, moment
     ? h("div", { key: moment.n, className: "poly poly-ach-moment " + AchTierClass(badge ? moment.tier : "level"), "aria-hidden": "true" },
       h("span", { className: "poly-ach-moment-medal" }, h(AchGlyph, { name: badge ? moment.icon : "trophy" })),
       h("span", { className: "poly-ach-moment-words" },

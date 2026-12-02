@@ -22,5 +22,5 @@ function Settings() {
     }));
 }
 
-POLY.views.push({ id: "settings", label: "Settings", order: 90, Component: Settings });
+POLY.views.push({ id: "settings", label: "Settings", order: 95, Component: Settings });
 POLY.help.push({ view: "settings", term: "Draft", text: "Changes you have not saved yet. They stay while you look at other views, until you save or revert them; a reload drops them, so the browser asks first." });

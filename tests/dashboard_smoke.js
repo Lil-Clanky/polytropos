@@ -232,7 +232,7 @@ function settingsData() {
       upstreams: [{ name: "ollama", local: true, base_url: "http://127.0.0.1:11434/v1" },
         { name: "freellmapi", local: false, base_url: "http://127.0.0.1:3001/v1", api_key_env: "FREELLMAPI_API_KEY" }],
       slots: ["ollama/qwen3:8b", "freellmapi/gemini-2.5-flash", "freellmapi/llama-3.3-70b"],
-      platforms: ["telegram", "discord", "cli"],
+      platforms: [{ name: "telegram", label: "Telegram" }, { name: "whatsapp_cloud", label: "WhatsApp Cloud" }, "cli"],  // a plain name is an older server
     },
     memory: { provider: "holographic", values: { memory_to_cloud: "strip", prefetch_max_tokens: 800 } },
     polytropos: { values: { guard_hook: true, awake: false } },
@@ -361,17 +361,26 @@ function sdkToast(React) {
 }
 
 /** Load the bundle as Hermes would. options: components (the SDK's, else none), sdkVersion, broken (SDK component
-    names that throw), url, basePath, asideWidth, navigation (the browser has the Navigation API), fixtures (options
+    names that throw), url, basePath, asideWidth, footer ({ width, siblings }: the sidebar footer's width and the widths
+    of the switchers beside the slot), navigation (the browser has the Navigation API), fixtures (options
     of fixtures()) and routes (answers to replace: "pending" never answers, a number fails with that status). */
 function load(options) {
   const opts = Object.assign({ components: true, sdkVersion: "1.1.0", broken: [], url: "/polytropos", basePath: "", asideWidth: 256 }, options);
   const env = { calls: [], listeners: {}, registered: { name: null, page: null, slots: {} }, reloads: 0, asideWidth: opts.asideWidth, basePath: opts.basePath };
   const mini = miniReact(function (tag) {
     const aside = { tagName: "ASIDE", getBoundingClientRect: function () { return { top: 0, left: 0, width: env.asideWidth, height: 800 }; } };
-    return { tagName: String(tag).toUpperCase(), offsetHeight: 20, parentElement: aside,
+    const d = { tagName: String(tag).toUpperCase(), offsetHeight: 20, parentElement: aside,
       style: { setProperty: function () {} }, classList: { add: function () {}, remove: function () {} },
       closest: function (selector) { return selector === "aside" ? aside : null; },
       getBoundingClientRect: function () { return { top: 0, left: 0, width: 200, height: 20 }; }, focus: function () {} };
+    if (opts.footer) {  // Hermes's sidebar footer: a row of the element and the switchers beside it, 12 px padding, 8 px gaps
+      const foot = { clientWidth: opts.footer.width, computed: { paddingLeft: "12px", paddingRight: "12px" } };
+      d.parentElement = { parentElement: foot, computed: { columnGap: "8px" }, children: [d].concat(opts.footer.siblings.map(function (w) {
+        return { getBoundingClientRect: function () { return { width: w }; } };
+      })) };
+      d.querySelector = function (s) { return s === ".poly-header-name" ? { scrollWidth: 57, clientWidth: 40 } : null; };  // a name cut by 17 px
+    }
+    return d;
   });
   const React = mini.React;
   const routes = Object.assign(fixtures(opts.fixtures), opts.routes || {});
@@ -413,6 +422,7 @@ function load(options) {
     document: { hidden: false, documentElement: { lang: "en" }, addEventListener: function () {}, removeEventListener: function () {},
       createRange: function () { return { selectNodeContents: function () {} }; } },
     getSelection: function () { return { removeAllRanges: function () {}, addRange: function () {} }; },
+    getComputedStyle: function (n) { return n.computed || {}; },
     CSS: { registerProperty: function () {} },
     ResizeObserver: class { constructor(cb) { this.cb = cb; } observe() { this.cb([]); } disconnect() {} },
     PopStateEvent: class { constructor(type, init) { this.type = type; this.state = init && init.state; } },
@@ -499,6 +509,12 @@ async function everyView(env, root, roots, label) {
   let tree = await root.settle(roots);
   const tabs = findAll(tree, function (n) { return n.props["data-view"]; }).map(function (n) { return n.props["data-view"]; });
   assert.deepStrictEqual(tabs.slice().sort(), VIEWS.slice().sort(), label + ": the nav lists every view");
+  const pick = function (t) { return findOne(t, function (n) { return n.props.id === "poly-nav-pick"; }, "the phone's view list"); };
+  assert.deepStrictEqual(findAll(pick(tree), function (n) { return n.tag === "option"; }).map(function (n) { return n.props.value; }), tabs,
+    label + ": the phone's view list has the nav's views in its order");
+  pick(tree).props.onChange({ target: { value: "settings" } });
+  tree = await root.settle(roots);
+  assert.strictEqual(current(tree), "settings", label + ": the phone's view list opens a view");
   for (const view of VIEWS) {
     env.go(env.href(view));
     tree = await root.settle(roots);
@@ -597,6 +613,9 @@ async function withComponents() {
   // settings: an edit stays as a draft across views, and a save sends only what changed
   env.go(env.href("settings"));
   tree = await root.settle(roots);
+  findOne(tree, function (n) { return n.tag === "select" && n.props["aria-label"] === "Route for Telegram"; }, "a channel hint, named by Hermes's label");
+  assert.deepStrictEqual(findAll(findOne(tree, function (n) { return n.props.id === "poly-hints"; }, "the platform to add"), function (n) { return n.tag === "option"; }).map(textOf),
+    ["Add a platform…", "WhatsApp Cloud (whatsapp_cloud)", "cli"], "the platforms to add: Hermes's label and its name, or the name alone");
   assert.strictEqual(steps(tree).props["aria-checked"], true);
   click(steps(tree));
   tree = await root.settle(roots);
@@ -607,6 +626,7 @@ async function withComponents() {
   clean(root, tree, label + " draft on the Overview");
   assert(textOf(tree).indexOf("Unsaved changes in Router stay as a draft") >= 0, "other views remind of the draft");
   assert(textOf(findOne(tree, function (n) { return n.props["data-view"] === "settings"; }, "the settings tab")).indexOf("(unsaved changes)") >= 0, "the tab is marked");
+  assert(textOf(tree).indexOf("Settings, unsaved changes") >= 0, "and so is the phone's view list");
   const leave = { preventDefault: function () { leave.stopped = true; } };
   env.listeners.beforeunload.forEach(function (f) { f(leave); });
   assert(leave.stopped, "leaving the page with a draft asks first");
@@ -642,6 +662,11 @@ async function withComponents() {
   clean(narrow, tree, label + " collapsed sidebar");
   const dot = findOne(tree, hasClass("poly-header-pill"), "the header pill");
   assert(hasClass("poly-header-compact")(dot) && textOf(dot) === "", "a collapsed sidebar shows only the dot, named by its label");
+  for (const [width, compact] of [[216, true], [600, false]]) {  // the name needs 217 px; the switchers and gaps take 170
+    const foot = load({ footer: { width: width, siblings: [70, 60] } }), r = foot.root();
+    const pill = findOne(await r.settle([foot.h(foot.registered.slots["header-right"])]), hasClass("poly-header-pill"), "the header pill");
+    assert.strictEqual(hasClass("poly-header-compact")(pill), compact, "a sidebar footer " + width + " px wide: " + (compact ? "only the dot, where the name would be cut" : "the name"));
+  }
   ok(label + ": slots, the period switch, the header in a collapsed sidebar");
 }
 

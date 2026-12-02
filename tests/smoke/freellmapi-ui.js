@@ -182,7 +182,7 @@ module.exports = {
     async function slot(name, routes, before, url) {
       const env = H.load({ url: url || "/sessions", routes: routes || {} });
       if (before) before(env);
-      const root = env.root(), roots = [env.h(env.registered.slots[name])];
+      const root = env.root(), roots = [].concat(name).map(function (n) { return env.h(env.registered.slots[n]); });
       const v = { env: env, root: root, roots: roots, tree: await root.settle(roots) };
       v.again = async function () { v.tree = await root.settle(roots); return v.tree; };
       return v;
@@ -641,14 +641,14 @@ module.exports = {
     const told = storage(), keepTold = function (env) { env.window.localStorage = told; };
     const low = { "GET /attention": lowAtt, "GET /status": lowStatus };
     const toasts = function (tree) { return findAll(tree, function (n) { return n.props["data-sdk"] === "Toast"; }).map(textOf); };
-    v = await slot("header-banner", low, keepTold);
+    v = await slot(["header-banner", "overlay"], low, keepTold);
     H.clean(v.root, v.tree, "header-banner, low quota");
     assert.deepStrictEqual(toasts(v.tree), ["Groq runs low on free quota: 800 requests left, runs out in about 20 minutes."], "one toast, the pool that refills within the minute left out");
     assert.strictEqual(findAll(v.tree, role("alert")).length, 0, "and no outage banner");
     assert.deepStrictEqual(Object.keys(JSON.parse(told.items["polytropos.fl-quota-notice:"])), ["groq::default"], "the pool told about is kept, per profile");
-    v = await slot("header-banner", low, keepTold);
+    v = await slot(["header-banner", "overlay"], low, keepTold);
     assert.deepStrictEqual(toasts(v.tree), [], "once: not again after a reload");
-    v = await slot("header-banner", low, keepTold, "/sessions?profile=beta");
+    v = await slot(["header-banner", "overlay"], low, keepTold, "/sessions?profile=beta");
     assert.strictEqual(toasts(v.tree).length, 1, "another profile is told too");
     v = await slot("header-banner", { "GET /attention": { checked_at: H.NOW, items: [] } }, keepTold);
     assert.strictEqual(v.env.asked("/status"), 0, "no quota item: no /status for the notice");

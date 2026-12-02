@@ -1,5 +1,7 @@
 """The settings that the dashboard tab edits: what it shows, what a save writes, and what it refuses."""
 
+import copy
+
 import pytest
 
 from polytropos import settings
@@ -14,7 +16,7 @@ ROUTER = {"upstreams": {"freellmapi": {"base_url": "http://user:pw@127.0.0.1:300
 
 
 def config(router=None, **more):
-    return {"plugins": {"entries": {"polytropos-router": router if router is not None else dict(ROUTER)}}, **more}
+    return {"plugins": {"entries": {"polytropos-router": router if router is not None else copy.deepcopy(ROUTER)}}, **more}
 
 
 def test_the_view_shows_what_the_plugins_use_with_defaults_and_no_secrets():

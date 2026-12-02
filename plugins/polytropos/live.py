@@ -48,7 +48,7 @@ def session_models(records: list[dict], ids: list[str], cfg: Any = None) -> dict
             continue
         via = record.get("served_by")
         model = via if isinstance(via, str) and "/" in via else slot  # FreeLLMAPI names the model behind auto
-        local = record["local"] if isinstance(record.get("local"), bool) else board.is_local(cfg, slot)
+        local = board.was_local(cfg, record)
         entry = found.setdefault(session, {"models": {}, "last": None, "at": float("-inf")})
         entry["models"].setdefault(model, {"model": model, "local": local, "requests": 0})["requests"] += 1
         if _number(record.get("time")) >= entry["at"]:

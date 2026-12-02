@@ -45,7 +45,7 @@ Rules for every file:
 
 ### `POLY.views`: a view of the tab
 
-`{ id, label, order, Component, hidden }`. The nav shows `label`, the URL names `?view=<id>`, and `Component` gets `{ status, reload, openRow, focus }`: the last `/status`, a function that asks for it again, a function that opens a log row, and the row to open. `hidden: true` keeps it out of the nav but reachable by URL. A view of a route `/budget` (an example; there is none):
+`{ id, label, order, Component, hidden }`. The nav shows `label`, the URL names `?view=<id>`, and `Component` gets `{ status, reload, openRow, focus }`: the last `/status`, a function that asks for it again, a function that opens a log row, and the row to open. `hidden: true` keeps it out of the nav but reachable by URL. The nav scrolls sideways with the open view's tab kept in sight; below 560 px a named list of the views (`View`) takes its place. Today's order: Overview 10, Routing log 20, Models 30, FreeLLMAPI 40, Memory 50, Polymetis 60, Token savers 70, Ponytail 75, Achievements 80, Parts 85, Doctor 87, Setup 92, Settings 95. A view of a route `/budget` (an example; there is none):
 
 ```js
 function Budget(props) {
@@ -128,7 +128,7 @@ Use these instead of plain elements, so the tab looks like the pages around it. 
 | `Checkbox` | `id`, `checked`, `onChange(boolean)`, `label`, `disabled` |
 | `ConfirmDialog` | `open`, `title`, `description`, `confirmLabel`, `cancelLabel`, `destructive`, `onConfirm`, `onCancel` |
 | `Input`, `Label`, `Separator` | as Hermes's |
-| `notify(text, type)` | a toast, `type` `success` (default) or `error`; the page mounts the one `ToastHost` |
+| `notify(text, type)` | a toast, `type` `success` (default) or `error`; the `ToastHost` in the overlay slot shows it on every Hermes page (the tab's page has its own; the newest mounted one shows it) |
 
 Polytropos's own pieces are in `16-ui-poly.js`:
 
@@ -143,6 +143,7 @@ Polytropos's own pieces are in `16-ui-poly.js`:
 | `ErrorState` | `error` (the server's words; nothing renders without one), `title`, `onRetry` |
 | `Skeleton` | `lines`, `label` (what loads, for screen readers) |
 | `CopyCommand` | `command`, `note`. Copies with the clipboard, or selects the command where there is none (plain http). |
+| `RestartGateway` | `command`, `onDone`, `variant`. Restart gateway through `SDK.api.restartGateway()` after Hermes's own question ("Restart gateway?"), then `getActionStatus("gateway-restart", 5)` every 1.5 s, at most 80 times; a toast at the end, an exit code other than 0 an error line with the last output line. Without that API, `command` (default `hermes gateway restart`) to copy. Parts, Setup and Polymetis use it wherever a change needs a restart. |
 | `ActionButton` | `action` (an entry of `GET /actions`), `label`, `args`, `variant`, `why`, `onDone(result, error)`. Posts `/actions/<id>`, follows its job, shows the log and asks first when `confirm` is set. It runs only an entry whose `available` is `true`: without an entry, or with another value, it stays off and says why (the entry's `why`, else the `why` prop). Never make up an entry in the page. |
 | `Switch` | `id`, `on`, `onChange(boolean)`, `label`, `disabled` |
 | `Section` | `title`, `extra`, children: a titled part of a card |

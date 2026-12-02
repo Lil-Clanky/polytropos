@@ -205,7 +205,7 @@ function MemNotesCard(props) {
     h(CopyCommand, { command: "hermes polytropos vault <folder>" }));
 }
 
-POLY.views.push({ id: "memory", label: "Memory", order: 60, Component: MemView });
+POLY.views.push({ id: "memory", label: "Memory", order: 50, Component: MemView });
 POLY.help.push(
   { view: "memory", term: "Trust", text: "How much Holographic trusts a fact, from 0 to 1: weak below 0.45, strong from 0.65. Your own words start higher than what the model inferred, and each confirmation raises it a little." },
   { view: "memory", term: "Weak trust", text: "A fact Holographic doubts: its trust is low, recall never brought it, the model inferred it and nobody confirmed it, it nearly repeats another fact, or its source is unknown. The fact's details say which." },

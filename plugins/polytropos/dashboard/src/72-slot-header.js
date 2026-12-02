@@ -1,5 +1,6 @@
 // --- the status dot in Hermes's sidebar (slot header-right): the worst level of the attention list, a link to the
-// Overview. In a collapsed sidebar it shrinks to the dot, the size of Hermes's own icon buttons there. While a turn
+// Overview. In a collapsed sidebar, or where the footer leaves no room for the whole name, it shrinks to the dot, the
+// size of Hermes's own icon buttons there. While a turn
 // runs, a ring around the dot beats (still under reduced motion) and its name says what the turn does.
 
 const COMPACT_BELOW = 120;  // px of sidebar: Hermes's collapsed sidebar is 56 px wide, the open one 256 px
@@ -27,11 +28,23 @@ function LiveHeaderWords(running) {
   return running.length > 1 ? "; " + plural(running.length, "turn") + " run, the newest: " + doing : "; a turn runs: " + doing;
 }
 
+/** The width the sidebar footer leaves for the pill: the footer's content width less the switchers beside the pill in
+    its row and the gaps between them. Infinity where that cannot be read. */
+function headerRoom(el) {
+  const row = el.parentElement, foot = row && row.parentElement;
+  if (!foot || !window.getComputedStyle) return Infinity;
+  const fs = window.getComputedStyle(foot), gap = parseFloat(window.getComputedStyle(row).columnGap) || 0;
+  let room = foot.clientWidth - (parseFloat(fs.paddingLeft) || 0) - (parseFloat(fs.paddingRight) || 0);
+  Array.prototype.forEach.call(row.children, function (c) { if (c !== el) room -= c.getBoundingClientRect().width + gap; });
+  return room;
+}
+
 function HeaderStatus() {
   const att = useAttention();
   const status = usePoll(att.supported ? null : "/status", 60000);
   const running = LiveRunningTurns(LiveUseFeed());
   const box = useRef(null);
+  const full = useRef(0);  // the pill's width with its whole name, measured while the name shows
   const [compact, setCompact] = useState(false);
   const shown = headerState(att, status.data);
   const ready = !!shown;
@@ -39,8 +52,12 @@ function HeaderStatus() {
     const el = box.current;
     const side = el && (el.closest("aside") || el.parentElement);
     if (!side || typeof ResizeObserver === "undefined") return undefined;
-    const watch = new ResizeObserver(function () { setCompact(side.getBoundingClientRect().width < COMPACT_BELOW); });
-    watch.observe(side);
+    const watch = new ResizeObserver(function () {
+      const name = el.querySelector && el.querySelector(".poly-header-name");
+      if (name) full.current = el.getBoundingClientRect().width + name.scrollWidth - name.clientWidth;
+      setCompact(side.getBoundingClientRect().width < COMPACT_BELOW || headerRoom(el) + 1 < full.current);  // 1 px: rounding
+    });
+    [side, el.parentElement, el].forEach(function (n) { if (n) watch.observe(n); });  // the sidebar, the footer row, the pill
     return function () { watch.disconnect(); };
   }, [ready]);
   if (!shown) return null;
