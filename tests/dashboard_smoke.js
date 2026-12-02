@@ -894,6 +894,24 @@ async function dashboardLanguage() {
   ok("numbers and dates in the dashboard's language");
 }
 
+/** A request opened from the Overview opens in the log once, not again on every later visit. */
+async function requestOpensOnce() {
+  const env = load();
+  const root = env.root(), roots = [env.h(env.registered.page)];
+  const open = function (tree) { return findAll(tree, function (n) { return n.tag === "tr" && n.props["aria-expanded"] === true; }).length; };
+  let tree = await root.settle(roots);
+  click(findAll(tree, hasClass("poly-mini-row"))[1]);
+  tree = await root.settle(roots);
+  assert.strictEqual(open(tree), 1, "the request is open in the log");
+  env.go(env.href("overview"));
+  await root.settle(roots);
+  env.go(env.href("log"));
+  tree = await root.settle(roots);
+  assert.strictEqual(current(tree), "log");
+  assert.strictEqual(open(tree), 0, "a later visit to the log opens nothing");
+  ok("a request from the Overview opens in the log once");
+}
+
 (async function main() {
   await withComponents();
   await withoutComponents();
@@ -907,6 +925,7 @@ async function dashboardLanguage() {
   await freellmapiTile();
   await doctorRun();
   await dashboardLanguage();
+  await requestOpensOnce();
   const H = { assert: assert, load: load, fixtures: fixtures, textOf: textOf, findAll: findAll, findOne: findOne,
     hasClass: hasClass, button: button, click: click, current: current, steps: steps, posts: posts, clean: clean, ok: ok,
     everyView: everyView, NOW: NOW, VERSION: VERSION, API: API };
