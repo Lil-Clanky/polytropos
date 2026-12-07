@@ -45,7 +45,7 @@ sha256 = "08671cb746e779c50dc530eec0114a7cd6cbbd1ea4f66c98dd9f0572f5f96c43"
 # graphify, license MIT (PyPI package graphifyy). Version from https://pypi.org/pypi/graphifyy/json.
 [graphify]
 package = "graphifyy"
-version = "0.9.112"
+version = "0.9.127"
 
 # ast-grep, license MIT (PyPI package ast-grep-cli). Version from https://pypi.org/pypi/ast-grep-cli/json.
 [ast-grep]
