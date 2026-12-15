@@ -50,7 +50,7 @@ version = "0.9.112"
 # ast-grep, license MIT (PyPI package ast-grep-cli). Version from https://pypi.org/pypi/ast-grep-cli/json.
 [ast-grep]
 package = "ast-grep-cli"
-version = "0.51.3"
+version = "0.51.4"
 
 # stack-canary, license MIT (own repository).
 # The ref is the head of the branch feat/matrix-json-openai (5063da2), which adds the
