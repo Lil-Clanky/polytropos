@@ -104,8 +104,8 @@ version = "4.7.3"
 # (git ls-remote --tags; lightweight tag, so the tag object is the commit).
 [plugins.ponytail]
 repo = "https://github.com/DietrichGebert/ponytail"
-tag = "v5.3.3"
-commit = "7801d061243d7b753bad0e0b3c057cd250b11755"
+tag = "v5.4.0"
+commit = "4b36f09c2754e7663f93afe1ee8b79b684e59356"
 
 # superpowers, license MIT. Tag v7.0.2 of https://github.com/obra/superpowers
 # (git ls-remote shows the peeled commit 22f0b463...).

@@ -18,7 +18,7 @@ plugins:
   - repo: Lil-Clanky/polymetis
     ref: 0885db43f32d7d1db7558add410708532ed058f5
   - repo: DietrichGebert/ponytail
-    ref: 7801d061243d7b753bad0e0b3c057cd250b11755
+    ref: 4b36f09c2754e7663f93afe1ee8b79b684e59356
   - repo: obra/superpowers
     ref: 22f0b463e7a5e579904dd6211a520321035526f7
 config:
