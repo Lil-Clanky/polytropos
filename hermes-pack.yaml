@@ -20,7 +20,7 @@ plugins:
   - repo: DietrichGebert/ponytail
     ref: 7801d061243d7b753bad0e0b3c057cd250b11755
   - repo: obra/superpowers
-    ref: 22f0b463e7a5e579904dd6211a520321035526f7
+    ref: 522986dabe61efd8bee711a6ffe30df679cf6195
 config:
   polytropos-router:
     default_route: complex
