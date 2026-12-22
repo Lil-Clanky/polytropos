@@ -311,7 +311,7 @@ def test_a_broken_tool_call_is_in_the_traces_failed_list(local, cloud, tmp_path,
 def test_the_guard_cutting_a_local_stream_says_so(local, cloud, tmp_path, monkeypatch):
     monkeypatch.setattr(client_mod, "WATCHDOG_INTERVAL_S", 0.05)
     cloud.script(CLS, SIMPLE)
-    local.script(MODEL, {"content": "too slow", "delay": 0.3})
+    local.script(MODEL, {"content": "too slow", "stall_after": 2})  # "too", then nothing until the guard cuts it
     hot = []
     rc = router(local, cloud, trace_path=tmp_path / "t.jsonl", guard_read=lambda: CRITICAL if hot else NORMAL)
     with pytest.raises(openai.APIConnectionError):

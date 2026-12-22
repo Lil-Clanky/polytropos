@@ -2,6 +2,7 @@
 
 A streamed reply is a list of chunks: the initial role delta counts as chunk 1, then the reasoning,
 text or tool-call deltas. `fail_after: n` sends n chunks and then drops the connection.
+`stall_after: n` sends n chunks and the next one 30 s later, long after the test has cut the stream.
 """
 
 import json
@@ -161,6 +162,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if count and reply.get("delay"):
                 time.sleep(reply["delay"])
+            if count == reply.get("stall_after"):
+                time.sleep(30)
             send(chunk(delta))
         send(chunk({}, finish))
         if (body.get("stream_options") or {}).get("include_usage"):  # OpenAI's last chunk: no choices, the usage
