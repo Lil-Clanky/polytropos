@@ -1,0 +1,46 @@
+/* Polytropos tab. Colours come only from Hermes's theme variables (--color-*, --component-*) and the --poly-* tokens
+   built from them, so every theme, light ones included, carries over. Text in a status colour is that hue mixed half
+   with an ink that is black on a light card and white on a dark one: 4.5:1 or more on every bundled theme, Nous Blue
+   included. Fills (dots, bars) keep the pure hue. */
+
+.poly {
+  --poly-text: var(--color-card-foreground, currentColor);
+  --poly-muted: var(--color-muted-foreground, currentColor);
+  --poly-card: var(--color-card, transparent);
+  --poly-sunk: var(--color-secondary, transparent);
+  --poly-line: var(--color-border, rgba(127, 127, 127, 0.3));
+  --poly-strong: color-mix(in srgb, var(--poly-text) 45%, transparent);
+  --poly-local: var(--color-success, #4ade80);
+  --poly-cloud: var(--series-input-token, var(--color-primary, #ffe6cb));
+  --poly-bad: var(--color-destructive, #fb2c36);
+  --poly-warn: var(--color-warning, #ffbd38);
+  --poly-ring: var(--color-ring, currentColor);
+  --poly-radius: 0px;  /* Hermes's cards, buttons and fields are square */
+  --poly-mono: var(--theme-font-mono, ui-monospace, monospace);
+  --poly-display: var(--theme-font-display, inherit);
+  --poly-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --poly-ink: var(--poly-text);
+  --poly-ok-text: color-mix(in srgb, var(--poly-local) 50%, var(--poly-ink));
+  --poly-warn-text: color-mix(in srgb, var(--poly-warn) 50%, var(--poly-ink));
+  --poly-bad-text: color-mix(in srgb, var(--poly-bad) 50%, var(--poly-ink));
+  color: var(--poly-text);
+}
+
+@supports (color: oklch(from red l c h)) {
+  /* the ink: black when the card's OKLab lightness is above 0.6, else white */
+  .poly { --poly-ink: oklch(from var(--color-card, var(--color-background, #000)) clamp(0, (0.6 - l) * 1000, 1) 0 0); }
+}
+
+/* Hermes's page wrapper already pads the page, as on its bundled Achievements tab, so the tab adds none */
+.poly-page { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.poly-stack { display: flex; flex-direction: column; gap: 16px; }
+.poly-grid { display: grid; gap: 16px; }
+.poly-grid-2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+.poly-grid-3 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.poly-muted { color: var(--poly-muted); }
+.poly-mono { font-family: var(--poly-mono); font-variant-numeric: tabular-nums; font-size: 0.82rem; white-space: nowrap; }
+.poly-small { font-size: 0.8rem; margin: 10px 0 0; }
+.poly-inline { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.poly-icon { display: inline-block; width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vertical-align: -2px; }
+.poly-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.poly :focus-visible, .poly:focus-visible { outline: 2px solid var(--poly-ring); outline-offset: 2px; }

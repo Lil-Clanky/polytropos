@@ -1,0 +1,28 @@
+/* All of the tab's motion, and the one place that turns it off. A new animation adds its keyframes here; the
+   reduced-motion block below already covers every element under .poly. */
+
+@keyframes poly-fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes poly-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes poly-breathe { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--poly-local) 55%, transparent); } 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--poly-local) 0%, transparent); } }
+@keyframes poly-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@keyframes poly-shimmer { from { background-position: -50% 0; } to { background-position: 150% 0; } }
+@keyframes poly-skeleton { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@keyframes poly-spin { to { transform: rotate(360deg); } }
+@keyframes poly-row-in { from { background: color-mix(in srgb, var(--poly-local) 22%, transparent); } to { background: transparent; } }
+@keyframes poly-draw { to { transform: scaleX(1); } }
+@keyframes poly-drop { to { transform: scaleY(1); } }
+@keyframes poly-pop { to { transform: scale(1); } }
+@keyframes poly-node-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+@keyframes poly-pop-in { from { opacity: 0; transform: scale(0.8); } to { opacity: 1; transform: none; } }
+@keyframes poly-glow { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--poly-local) 50%, transparent); } 100% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--poly-local) 0%, transparent); } }
+@keyframes poly-grow-x { from { transform: scaleX(0); } }
+@keyframes poly-grow-y { from { transform: scaleY(0); } }
+@keyframes poly-trace { from { stroke-dashoffset: 1; } }
+@keyframes poly-count { from { --poly-n: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .poly-graph * { transition: none !important; animation: none !important; }
+  .poly, .poly *, .poly *::before, .poly *::after { animation: none !important; transition: none !important; }
+  .poly-node { opacity: 1; }
+  .poly-map-line, .poly-map-drop, .poly-map-junction { transform: none; }
+}

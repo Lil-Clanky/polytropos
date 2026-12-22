@@ -1,0 +1,15 @@
+/* the Doctor view: a card per part, each result with its status in a word and a border that repeats it */
+.poly-parts-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.poly-parts-check-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 4px 12px; align-items: start; padding-left: 10px; border-left: 3px solid var(--poly-line); }
+.poly-parts-status-fail { border-left-color: var(--poly-bad); }
+.poly-parts-status-warn { border-left-color: var(--poly-warn); }
+.poly-parts-status-ok { border-left-color: var(--poly-local); }
+.poly-parts-check-body { min-width: 0; font-size: 0.88rem; }
+.poly-parts-check-body p { margin: 2px 0 0; font-size: 0.84rem; overflow-wrap: anywhere; }
+.poly-parts-again { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 12px; }
+.poly-parts-again > .poly-action { margin-top: 0; }
+.poly-parts-output { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+
+@media (max-width: 560px) {
+  .poly-parts-check-row { grid-template-columns: 1fr; }
+}

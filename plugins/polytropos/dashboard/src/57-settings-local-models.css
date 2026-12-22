@@ -1,0 +1,13 @@
+/* settings: a route's model that cannot answer now, the pseudo-models, and what this machine tells */
+.poly-route-item.poly-lm-unready { border-style: dashed; }
+.poly-lm-pseudo { margin: 2px 0 14px; font-size: 0.86rem; }
+.poly-lm-pseudo summary { cursor: pointer; color: var(--poly-muted); width: fit-content; }
+.poly-lm-pseudo summary:hover { color: var(--poly-text); }
+.poly-lm-pseudo dl { margin: 8px 0; display: grid; gap: 6px; }
+.poly-lm-pseudo dl > div { display: grid; grid-template-columns: minmax(0, 13rem) 1fr; gap: 10px; }
+.poly-lm-pseudo dd { margin: 0; }
+.poly-lm-pseudo p { margin: 0; }
+.poly-lm-machine { margin-bottom: 10px; }
+.poly-lm-sleep { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.poly-lm-sleep .poly-action { margin-top: 0; }
+@media (max-width: 600px) { .poly-lm-pseudo dl > div { grid-template-columns: 1fr; gap: 2px; } }

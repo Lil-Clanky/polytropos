@@ -1,0 +1,69 @@
+/* numbers: a Stat counts up in CSS. --poly-n animates from 0 to --poly-to; counters draw it in groups of three
+   (--poly-m millions, --poly-t thousands within them, --poly-u units), since counter() knows no thousands separators;
+   --poly-sep is the locale's, as a string.
+   A registered integer rounds, ties up, so n / 1000 - 0.5 is the whole thousands. */
+@property --poly-n { syntax: "<integer>"; inherits: false; initial-value: 0; }
+@property --poly-k { syntax: "<integer>"; inherits: false; initial-value: 0; }
+@property --poly-m { syntax: "<integer>"; inherits: false; initial-value: 0; }
+@property --poly-t { syntax: "<integer>"; inherits: false; initial-value: 0; }
+@property --poly-u { syntax: "<integer>"; inherits: false; initial-value: 0; }
+@counter-style poly-pad3 { system: extends decimal; pad: 3 "0"; }
+
+.poly-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.poly-stat-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-family: var(--poly-display); font-size: 1.7rem; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.poly-stat-unit { font-size: 0.85rem; font-weight: 400; color: var(--poly-muted); }
+.poly-stat-label { color: var(--poly-muted); font-size: 0.78rem; margin-top: 2px; }
+.poly-count-run {
+  --poly-n: var(--poly-to);
+  --poly-m: calc(var(--poly-n) / 1000000 - 0.5);
+  --poly-k: calc(var(--poly-n) / 1000 - 0.5);
+  --poly-t: calc(var(--poly-k) - var(--poly-m) * 1000);
+  --poly-u: calc(var(--poly-n) - var(--poly-k) * 1000);
+  counter-reset: poly-n var(--poly-n) poly-k var(--poly-k) poly-m var(--poly-m) poly-t var(--poly-t) poly-u var(--poly-u);
+  transition: --poly-n 0.9s var(--poly-ease);
+  animation: poly-count 0.9s var(--poly-ease);
+}
+.poly-count-1::after { content: counter(poly-n); }
+.poly-count-2::after { content: counter(poly-k) var(--poly-sep, ",") counter(poly-u, poly-pad3); }
+.poly-count-3::after { content: counter(poly-m) var(--poly-sep, ",") counter(poly-t, poly-pad3) var(--poly-sep, ",") counter(poly-u, poly-pad3); }
+.poly-spark { width: 64px; height: 18px; align-self: center; fill: none; stroke: var(--poly-strong); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
+.poly-spark polyline { stroke-dasharray: 1; stroke-dashoffset: 0; animation: poly-trace 0.9s var(--poly-ease); }
+
+/* bars grow from zero */
+.poly-bar { display: block; height: 6px; border-radius: 999px; background: var(--poly-sunk); overflow: hidden; }
+.poly-bar-fill { display: block; height: 100%; border-radius: inherit; background: var(--poly-strong); transform-origin: left center; transition: width 0.9s var(--poly-ease); animation: poly-grow-x 0.9s var(--poly-ease); }
+.poly-bar-ok .poly-bar-fill { background: var(--poly-local); }
+.poly-bar-warn .poly-bar-fill { background: var(--poly-warn); }
+.poly-bar-bad .poly-bar-fill { background: var(--poly-bad); }
+.poly-split-bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: var(--poly-sunk); gap: 2px; }
+.poly-split-local, .poly-split-cloud { display: block; height: 100%; transform-origin: left center; transition: width 1s var(--poly-ease); animation: poly-grow-x 1s var(--poly-ease); }
+.poly-split-local { background: var(--poly-local); }
+.poly-split-cloud { background: var(--poly-cloud); opacity: 0.75; }
+.poly-split-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 0.82rem; color: var(--poly-muted); }
+.poly-split-legend strong { color: var(--poly-text); }
+.poly-key { display: inline-block; width: 9px; height: 9px; margin-right: 6px; vertical-align: -1px; }
+.poly-key-local { background: var(--poly-local); }
+.poly-key-cloud { background: var(--poly-cloud); opacity: 0.75; }
+.poly-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; color: var(--poly-muted); }
+.poly-legend strong { color: var(--poly-text); font-variant-numeric: tabular-nums; }
+.poly-reasons { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.poly-reason-head { display: flex; justify-content: space-between; gap: 12px; font-size: 0.88rem; margin-bottom: 5px; }
+.poly-reason-why { margin-top: 4px; color: var(--poly-muted); font-size: 0.78rem; }
+
+/* requests per day: bars with their totals; failed ones hatched */
+.poly-week { display: grid; gap: 10px; align-items: end; height: 160px; }
+.poly-week-many { gap: 3px; }
+.poly-week-day { display: flex; flex-direction: column; height: 100%; min-width: 0; }
+.poly-week-total { min-height: 1.1em; margin-bottom: 3px; text-align: center; color: var(--poly-muted); font-size: 0.72rem; font-variant-numeric: tabular-nums; }
+.poly-week-bar { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+.poly-week-stack { display: flex; flex-direction: column; overflow: hidden; gap: 1px; min-height: 2px; transform-origin: bottom center; transition: height 0.9s var(--poly-ease); animation: poly-grow-y 0.9s var(--poly-ease) both; }
+.poly-week-local { background: var(--poly-local); }
+.poly-week-cloud { background: var(--poly-cloud); opacity: 0.75; }
+.poly-week-failed, .poly-key-failed { background: repeating-linear-gradient(135deg, var(--poly-bad) 0 2px, color-mix(in srgb, var(--poly-bad) 30%, transparent) 2px 4px); }
+.poly-week-label { min-height: 1.1em; margin-top: 6px; text-align: center; color: var(--poly-muted); font-size: 0.74rem; white-space: nowrap; }
+.poly-week-legend { margin-top: 12px; }
+
+@media (max-width: 640px) {
+  .poly-stat-value { font-size: 1.4rem; }
+  .poly-week { gap: 6px; }
+}

@@ -55,6 +55,13 @@ jobs:
           export FREEAPI_ENV_PATH="$RUNNER_TEMP/freeapi.env"
           mkdir -p server/data
           printf 'ENCRYPTION_KEY=%s\n' "$(openssl rand -hex 32)" > "$FREEAPI_ENV_PATH"
+          # The declarative config a new managed install boots with (freellm.ensure_config). FreeLLMAPI refuses to boot
+          # with one it cannot apply, so /livez below also checks that the new tag still accepts it.
+          export FREEAPI_CONFIG_PATH="$RUNNER_TEMP/declarative-config.json"
+          printf '{"admin":{"email":"polytropos@freellmapi.invalid","password":"%s"},"keys":[%s]}' \
+            "$(openssl rand -hex 16)" \
+            '{"platform":"kilo","enabled":false},{"platform":"aihorde","enabled":false},{"platform":"ovh","enabled":false}' \
+            > "$FREEAPI_CONFIG_PATH"
           node server/dist/index.js &
           pid=$!
           trap 'kill $pid' EXIT

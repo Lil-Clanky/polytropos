@@ -91,23 +91,41 @@ def test_find_updates_reports_only_newer(tmp_path):
         '[graphify]\npackage = "graphifyy"\nversion = "0.9.112"\n'
         '[ast-grep]\npackage = "ast-grep-cli"\nversion = "0.51.3"\n'
         '[plugins.ponytail]\ntag = "v5.3.3"\n[plugins.superpowers]\ntag = "v7.0.2"\n'
+        '[optional.opencode]\npackage = "opencode-ai"\nversion = "1.19.6"\n'
+        '[optional.qmd]\npackage = "@tobilu/qmd"\nversion = "2.9.0"\n'
+        '[optional.context7]\npackage = "@upstash/context7-mcp"\nversion = "4.7.3"\n'
     )
-    gh = "https://api.github.com/repos/"
+    gh, npm = "https://api.github.com/repos/", "https://registry.npmjs.org/"
     fetch = fake_fetch({
         gh + "tashfeenahmed/freellmapi/releases/latest": {"tag_name": "v0.16.37"},
-        "https://registry.npmjs.org/freellmapi/latest": {"version": "0.8.3"},
+        npm + "freellmapi/latest": {"version": "0.8.3"},
         gh + "rtk-ai/rtk/releases/latest": {"tag_name": "v1.2.1"},
         gh + "DietrichGebert/ponytail/releases/latest": {"tag_name": "v5.3.3"},
         gh + "obra/superpowers/releases/latest": {"tag_name": "v7.1.0"},
         "https://pypi.org/pypi/graphifyy/json": {"info": {"version": "0.9.113"}},
         "https://pypi.org/pypi/ast-grep-cli/json": {"info": {"version": "0.51.3"}},
+        npm + "opencode-ai/latest": {"version": "1.19.6"},
+        npm + "@tobilu/qmd/latest": {"version": "2.10.0"},  # a scoped package keeps its slash, as npm accepts
+        npm + "@upstash/context7-mcp/latest": {"version": "4.9.2"},
     })
     assert cu.find_updates(lock, fetch) == [
         {"component": "freellmapi", "current": "v0.16.36", "latest": "v0.16.37"},
         {"component": "freellmapi-cli", "current": "0.8.2", "latest": "0.8.3"},
         {"component": "graphify", "current": "0.9.112", "latest": "0.9.113"},
         {"component": "superpowers", "current": "v7.0.2", "latest": "v7.1.0"},
+        {"component": "qmd", "current": "2.9.0", "latest": "2.10.0"},
+        {"component": "context7", "current": "4.7.3", "latest": "4.9.2"},
     ]
+
+
+def test_apply_update_moves_an_optional_program_in_its_own_section(tmp_path):
+    lock = tmp_path / "versions.lock"
+    lock.write_text('[optional.qmd]\npackage = "@tobilu/qmd"\nversion = "2.9.0"\n'
+                    '[optional.context7]\npackage = "@upstash/context7-mcp"\nversion = "4.7.3"\n')
+    cu.apply_update(lock, tmp_path / "unused.yaml", {"component": "qmd", "current": "2.9.0", "latest": "2.10.0"},
+                    fake_fetch({}))  # nothing to look up: an npm version is the whole pin
+    assert lock.read_text() == ('[optional.qmd]\npackage = "@tobilu/qmd"\nversion = "2.10.0"\n'
+                                '[optional.context7]\npackage = "@upstash/context7-mcp"\nversion = "4.7.3"\n')
 
 
 def test_pack_file_pins_and_config():

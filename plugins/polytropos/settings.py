@@ -18,6 +18,9 @@ LEVELS = ("none", "lean", "full")
 APPLY = ("tips", "local_tools")
 ROUTER_KEYS = ("routes", "default_route", "channel_hints", "classifier", "show_steps", "save_traces",
                "cloud_window_default", "memory_to_cloud")
+# --- p2-ponytail: the Ponytail view's card saves the router's ponytail_local [49]; the router's own parser checks it
+ROUTER_KEYS += ("ponytail_local",)
+# --- end p2-ponytail
 POLYMETIS_DEFAULTS = {"apply": [], "log": True, "min_score": 5.0, "max_tips": 2, "pin": [], "block": [],
                       "platform_levels": {}, "local_tools": ["clarify", "memory", "read_file", "search_files",
                                                              "terminal", "web_search", "write_file"],
@@ -66,8 +69,10 @@ def _parser():
 
 
 def view(config: dict, *, models: list[str], polymetis_skills: list[str], polymetis_installed: bool,
-         memory_provider: str | None) -> dict:
-    """Every section's values as the plugins use them, defaults filled in, with what the form needs."""
+         memory_provider: str | None, platforms: list[dict] | None = None) -> dict:
+    """Every section's values as the plugins use them, defaults filled in, with what the form needs. ``platforms``:
+    Hermes's platforms as ``[{name, label}]``, the same list for every per-platform picker; PLATFORMS without it."""
+    known = platforms or [{"name": p, "label": p} for p in PLATFORMS]
     raw = dig(config, ROUTER, {}) or {}
     own = dig(config, POLYMETIS, {})
     polymetis = {**POLYMETIS_DEFAULTS, **(own if isinstance(own, dict) else {})}
@@ -78,13 +83,15 @@ def view(config: dict, *, models: list[str], polymetis_skills: list[str], polyme
         "polytropos": {"values": {"guard_hook": bool(dig(config, POLYTROPOS + ".guard_hook", True)),
                                   "awake": bool(dig(config, POLYTROPOS + ".awake", True))}},
         "polymetis": {"installed": polymetis_installed, "values": polymetis, "skills": polymetis_skills,
-                      "platforms": list(PLATFORMS), "levels": list(LEVELS)},
+                      "platforms": known, "levels": list(LEVELS)},
         "memory": {"provider": memory_provider, "values": {
             "memory_to_cloud": raw.get("memory_to_cloud", "strip") if isinstance(raw, dict) else "strip",
-            "prefetch_max_tokens": dig(config, MEMORY_STORE + ".prefetch_max_tokens", 0)}}}
+            "prefetch_max_tokens": dig(config, MEMORY_STORE + ".prefetch_max_tokens", 0),
+            "graph_expansion": _truthy(dig(config, MEMORY_STORE + ".graph_expansion", False))}}}
+    sections["polytropos"]["limits"] = _guard_values(config)  # p2-local-models: the guard's Windows limits [137]
     if (parser := _parser()) is None:
         return {"router": {"values": None, "problem": NO_ROUTER, "upstreams": [], "slots": [],
-                           "platforms": list(PLATFORMS)}, **sections}
+                           "platforms": known}, **sections}
     ConfigError, parse_config = parser
     try:
         cfg, problem = parse_config(raw), None
@@ -101,10 +108,11 @@ def view(config: dict, *, models: list[str], polymetis_skills: list[str], polyme
                               "default_route": cfg.default_route, "channel_hints": dict(cfg.channel_hints),
                               "classifier": classifier, "show_steps": cfg.show_steps, "save_traces": cfg.save_traces,
                               "cloud_window_default": cfg.cloud_window_default, "memory_to_cloud": cfg.memory_to_cloud,
+                              "ponytail_local": getattr(cfg, "ponytail_local", "strip"),  # p2-desktop
                               "context_windows": {u["name"]: u["context_window"] for u in upstreams}},
                    "upstreams": upstreams, "custom_upstreams": isinstance(raw, dict) and "upstreams" in raw,
                    "problem": problem,
-                   "slots": slots, "platforms": list(PLATFORMS)},
+                   "slots": slots, "platforms": known},
         **sections,
     }
 
@@ -212,8 +220,29 @@ def _router(config: dict, values: dict) -> list[tuple[str, Any]]:
 
 
 def _polytropos(config: dict, values: dict) -> list[tuple[str, Any]]:
-    _known(values, ("guard_hook", "awake"))
-    return [(f"{POLYTROPOS}.{k}", _bool(v, k)) for k, v in values.items()]
+    _known(values, ("guard_hook", "awake") + tuple(GUARD_LIMITS))  # p2-local-models: and the guard's limits
+    limits = _guard_limits(config, values)  # p2-local-models
+    return [(f"{POLYTROPOS}.{k}", _bool(v, k)) for k, v in values.items() if k not in GUARD_LIMITS] + limits
+
+
+# --- p2-local-models: the memory guard's limits on Windows, a share of RAM in use [137]
+GUARD_LIMITS = {"guard_load_warning_pct": 90, "guard_load_critical_pct": 95}
+
+
+def _guard_values(config: dict) -> dict:
+    own = {key: dig(config, f"{POLYTROPOS}.{key}") for key in GUARD_LIMITS}
+    return {key: value if isinstance(value, int) and not isinstance(value, bool) and 50 <= value <= 99
+            else GUARD_LIMITS[key] for key, value in own.items()}
+
+
+def _guard_limits(config: dict, values: dict) -> list[tuple[str, Any]]:
+    """Each limit a whole percent from 50 to 99, and local turns pause before a running one stops."""
+    sent = {key: _int(value, key, 50, 99) for key, value in values.items() if key in GUARD_LIMITS}
+    new = {**_guard_values(config), **sent}
+    if new["guard_load_warning_pct"] >= new["guard_load_critical_pct"]:
+        raise Invalid("guard_load_warning_pct", "must be below the limit that stops a running turn")
+    return [(f"{POLYTROPOS}.{key}", value) for key, value in sent.items()]
+# --- end p2-local-models
 
 
 def _polymetis(config: dict, values: dict) -> list[tuple[str, Any]]:
@@ -233,6 +262,10 @@ def _polymetis(config: dict, values: dict) -> list[tuple[str, Any]]:
             value = _int(value, key, 0, 5)
         elif key in ("pin", "block", "local_tools"):
             value = _names(value, key)
+            # --- p2-polymetis-ui [97]: without tools a local model at lean or none can only answer in text
+            if key == "local_tools" and not value:
+                raise Invalid(key, "keep at least one tool for local models")
+            # --- end p2-polymetis-ui
         elif key == "platform_levels":
             if not isinstance(value, dict):
                 raise Invalid(key, "expected a mapping of platform to level")
@@ -261,17 +294,30 @@ def _date(text: str) -> bool:
 
 
 def _memory(config: dict, values: dict) -> list[tuple[str, Any]]:
-    _known(values, ("memory_to_cloud", "prefetch_max_tokens"))
+    _known(values, ("memory_to_cloud", "prefetch_max_tokens", "graph_expansion"))
     out = []
     if "memory_to_cloud" in values:
         out += _router(config, {"memory_to_cloud": values["memory_to_cloud"]})
     if "prefetch_max_tokens" in values:
         out.append((f"{MEMORY_STORE}.prefetch_max_tokens",
                     _int(values["prefetch_max_tokens"], "prefetch_max_tokens", 0, 20_000)))
+    if "graph_expansion" in values:  # Holographic's recall along shared entities, off unless asked for
+        out.append((f"{MEMORY_STORE}.graph_expansion", _bool(values["graph_expansion"], "graph_expansion")))
     return out
+
+
+def _truthy(value: Any) -> bool:
+    """A switch as Holographic reads it (Hermes's is_truthy_value): "on", "yes", "true" and "1" are on."""
+    return value.strip().lower() in ("1", "true", "yes", "on") if isinstance(value, str) else bool(value)
 
 
 def recorded(key: str) -> bool:
     """Whether uninstall should put a key back: Polytropos's own settings and the memory settings it writes, not
     Polymetis's, which stays installed after Polytropos goes."""
     return key.startswith((ROUTER + ".", POLYTROPOS + ".", MEMORY_STORE + "."))
+
+
+# --- p2-desktop: the Desktop's settings page switches ponytail's rules for local models (router setting ponytail_local).
+# Last in the module and once only, since p2-ponytail adds the key near the top too; the functions read it when called.
+ROUTER_KEYS = tuple(dict.fromkeys(ROUTER_KEYS + ("ponytail_local",)))
+# --- end p2-desktop

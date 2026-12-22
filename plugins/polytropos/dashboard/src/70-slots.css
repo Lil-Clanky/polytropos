@@ -1,0 +1,14 @@
+/* cards on Hermes's own pages */
+.poly-slot { margin-bottom: 16px; }
+.poly-slot .poly-week { height: 110px; margin-top: 12px; }
+
+/* the status pill in Hermes's sidebar header; in a collapsed sidebar only the dot, in a square the size of Hermes's
+   own icon buttons there, so it never sticks out */
+.poly-header-slot { display: inline-flex; min-width: 0; max-width: 100%; }
+.poly-header-pill {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; font-size: 0.75rem; padding: 3px 9px;
+  border: 1px solid var(--poly-line); border-radius: var(--poly-radius); text-decoration: none; color: var(--poly-muted);
+}
+.poly-header-pill:hover { color: var(--poly-text); border-color: var(--poly-strong); }
+.poly-header-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.poly-header-compact { justify-content: center; width: 28px; height: 28px; padding: 0; border-color: transparent; }

@@ -8,6 +8,7 @@ import threading
 import time
 import types
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import ANY
 
@@ -19,7 +20,7 @@ from fake_openai import FakeOpenAI
 from test_guard import Fake as FakeOllama
 from polytropos_router import client as client_mod
 from polytropos_router import trace
-from polytropos_router._shared import bridge, guard
+from polytropos_router._shared import bridge, guard, paths
 from polytropos_router._shared.bridge import TurnInfo, remember_turn
 from polytropos_router._shared.canary import Cell, Matrix
 from polytropos_router.client import RouterClient, RouterError, UpstreamDown
@@ -211,7 +212,8 @@ def test_upstream_clients_use_env_lookup_without_retries(local, cloud):
     cloud.script(CLS, SIMPLE, SIMPLE)
     rc.chat.completions.create(model="auto", messages=turn("hoi"))
     rc.chat.completions.create(model="auto", messages=turn("hoi again"))
-    assert made == [{"base_url": cloud.base_url, "api_key": "from-env", "max_retries": 0},
+    assert made == [{"base_url": cloud.base_url, "api_key": "from-env", "max_retries": 0,
+                     "default_headers": {"User-Agent": client_mod.USER_AGENT}},  # FreeLLMAPI files it under Hermes
                     {"base_url": local.base_url, "api_key": "none", "max_retries": 0}]
     assert {r["_auth"] for r in cloud.requests} == {"Bearer from-env"}
 
@@ -244,19 +246,21 @@ def test_trace_file_mode(local, cloud, tmp_path):
     rc.chat.completions.create(model="auto", messages=turn("private words"))
     list(rc.chat.completions.create(model="auto", messages=turn("private words") + TOOL_STEP, stream=True))
     assert sys.platform == "win32" or stat.S_IMODE(path.stat().st_mode) == 0o600  # Windows keeps no mode bits
-    expected = {"time": ANY, "v": client_mod.VERSION, "profile": None, "session": None, "platform": None,
+    expected = {"time": ANY, "v": client_mod.VERSION, "build": client_mod.BUILD, "profile": None, "session": None, "platform": None,
                 "turn": None, "tier": "simple", "reason": "classifier", "slot": "ollama/llama3.2:3b",
                 "served_by": None, "retried": False, "fell_back_from": [], "failed": [], "skipped": [],
-                "memory_mode": "strip", "tokens_est": ANY, "duration_ms": ANY}
+                "memory_mode": "strip", "tokens_est": ANY, "duration_ms": ANY, "ended": "done", "model": "auto",
+                "local": True}
     first = {**expected, "usage": {"in": 1, "out": 1}, "classifier_ms": ANY}  # the second reuses the decision
-    assert [json.loads(line) for line in path.read_text().splitlines()] == [first, expected]
+    assert [json.loads(line) for line in path.read_text().splitlines()] == [first, {**expected, "ttft_ms": ANY}]
     assert "private" not in path.read_text() and re.fullmatch(r"\d+\.\d+\.\d+", client_mod.VERSION)
+    assert client_mod.BUILD == paths.build_id(Path(client_mod.__file__).parent)[0]  # what the doctor compares
 
 
 def test_watchdog_trip_aborts_local_and_falls_back(local, cloud, monkeypatch):
     monkeypatch.setattr(client_mod, "WATCHDOG_INTERVAL_S", 0.05)
     cloud.script(CLS, SIMPLE, SIMPLE)
-    local.script(MODEL, {"content": "too slow", "delay": 3}, {"content": "back"})
+    local.script(MODEL, {"content": "too slow", "delay": 30}, {"content": "back"})  # a cut socket ends long before this
     calm, made = [], []
 
     def factory(**kw):
@@ -267,7 +271,7 @@ def test_watchdog_trip_aborts_local_and_falls_back(local, cloud, monkeypatch):
                 guard_read=lambda: NORMAL if calm or not acted(local) else CRITICAL)
     started = time.monotonic()
     reply = rc.chat.completions.create(model="auto", messages=turn("hoi"))
-    assert reply.choices[0].message.content == "ok" and time.monotonic() - started < 2
+    assert reply.choices[0].message.content == "ok" and time.monotonic() - started < 10
     unloads = [(r["model"], r["keep_alive"]) for r in local.requests if r["_path"] == "/api/generate"]
     assert unloads == [(MODEL, 0)]
     calm.append(True)
@@ -531,12 +535,12 @@ def test_local_classifier_obeys_guard(local, cloud):
 
 def test_local_classifier_runs_under_the_watchdog(local, cloud, monkeypatch):
     monkeypatch.setattr(client_mod, "WATCHDOG_INTERVAL_S", 0.05)
-    local.script("tiny", {"content": "simple", "delay": 3})
+    local.script("tiny", {"content": "simple", "delay": 30})
     cfg = config(local, cloud, classifier=Slot("ollama", "tiny"))
     rc = router(local, cloud, cfg, guard_read=lambda: CRITICAL if local.requests else NORMAL)
     started = time.monotonic()
     rc.chat.completions.create(model="auto", messages=turn("hoi"))
-    assert time.monotonic() - started < 2 and acted(cloud) == ["auto"]
+    assert time.monotonic() - started < 10 and acted(cloud) == ["auto"]
     assert [(r["model"], r["keep_alive"]) for r in local.requests if r["_path"] == "/api/generate"] == [("tiny", 0)]
 
 
@@ -628,7 +632,7 @@ def test_traces_say_why_a_local_slot_was_skipped(local, cloud, tmp_path, kw, tex
     rc.chat.completions.create(model="auto", messages=turn(text))
     record = json.loads(path.read_text())
     sizes = {"need": ANY, "window": 8192} if why == "window" else {}
-    assert record["skipped"] == [{"slot": "ollama/llama3.2:3b", "why": why, **sizes}]
+    assert record["skipped"] == [{"slot": "ollama/llama3.2:3b", "why": why, **sizes, "t": ANY}]
     assert record["slot"] == "freellmapi/auto" and record["skipped"][0].get("need", 9000) > 8192
     assert record["tokens_est"] > 0 and record["duration_ms"] >= 0 and "shaped" not in record
 
@@ -639,7 +643,7 @@ def test_traces_name_a_canary_demotion(local, cloud, tmp_path):
     path = tmp_path / "traces.jsonl"
     rc = router(local, cloud, config(local, cloud, save_traces=True), trace_path=path, matrix_loader=lambda: matrix)
     rc.chat.completions.create(model="auto", messages=turn("write it down"), tools=TOOLS)
-    assert json.loads(path.read_text())["skipped"] == [{"slot": "ollama/llama3.2:3b", "why": "canary"}]
+    assert json.loads(path.read_text())["skipped"] == [{"slot": "ollama/llama3.2:3b", "why": "canary", "t": ANY}]
 
 
 def test_traces_keep_one_older_file(tmp_path, monkeypatch):

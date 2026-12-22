@@ -1,0 +1,30 @@
+/* models: the runtimes, the local and cloud tables, the download check */
+.poly-lm-runtimes { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.poly-lm-runtime { padding: 10px 12px; border: 1px solid var(--poly-line); background: var(--poly-sunk); }
+.poly-lm-runtime-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 0.9rem; }
+.poly-lm-line { margin: 4px 0 0; font-size: 0.84rem; }
+.poly-lm-note { margin: 4px 0; font-size: 0.8rem; }
+.poly-lm-detail { display: block; font-size: 0.78rem; margin-top: 2px; }
+.poly-lm-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+.poly-lm-fix .poly-action { margin-top: 0; }
+.poly-lm-zero { margin-bottom: 14px; }
+.poly-lm-zero p { margin: 0; }
+.poly-lm-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 12rem; }
+.poly-lm-actions .poly-lm-fix, .poly-lm-actions .poly-action { margin-top: 0; }
+.poly-lm-loaded { display: inline-flex; align-items: center; gap: 6px; }
+.poly-lm-name { width: 16rem; }
+.poly-lm-download { display: flex; flex-direction: column; gap: 4px; }
+.poly-lm-advice { margin-top: 6px; padding: 10px 12px; border: 1px solid var(--poly-line); background: var(--poly-sunk); animation: poly-rise 0.25s var(--poly-ease); }
+.poly-lm-advice p { margin: 0; font-size: 0.86rem; }
+.poly-lm-advice .poly-lm-fix { margin-top: 6px; }
+.poly-lm-window { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.poly-lm-small { flex-basis: 100%; color: var(--poly-muted); font-size: 0.8rem; }
+.poly-lm-suggest { margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--poly-line); border-left: 3px solid var(--poly-local); background: var(--poly-sunk); }
+.poly-lm-suggest p { margin: 0; font-size: 0.86rem; }
+.poly-lm-suggest .poly-action { margin-top: 8px; }
+.poly-lm-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.poly-lm-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 0.86rem; cursor: pointer; }
+.poly-lm-list { list-style: none; margin: 0; padding: 0; }
+.poly-lm-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent); font-size: 0.86rem; }
+.poly-lm-list .poly-action { margin-top: 0; }
+.poly-lm-why { flex-basis: 100%; color: var(--poly-muted); font-size: 0.8rem; }

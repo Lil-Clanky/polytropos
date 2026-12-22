@@ -7,8 +7,11 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+import time
 from pathlib import Path
 
+from . import notes
 from .programs import child_env
 
 COLLECTION = "obsidian"
@@ -25,6 +28,12 @@ READ = {"name": "notes_read", "description": "Read one of the user's notes, by t
             "path": {"type": "string", "description": "The note's path, such as projects/lisbon.md"}},
             "required": ["path"]}}
 _PATH = re.compile(r"[^\0\n?\\]{1,400}")  # a ? would start qmd's ?index=; # and : can be in a note's name
+LOOK_EVERY = 60  # seconds between two looks at the notes' age from a search
+UPDATE_EVERY = 600  # seconds between two index updates a search starts
+UPDATING = "The notes index is being updated with recent changes, so the newest notes may be missing here."
+_looked: dict[str, float] = {}  # index -> when a search last looked at the notes' age
+_updates: dict[str, tuple[float, subprocess.Popen]] = {}  # index -> (when, the qmd update a search started)
+_fresh_lock = threading.Lock()
 
 
 def index_file(index: str) -> Path:
@@ -33,9 +42,77 @@ def index_file(index: str) -> Path:
     return Path(cache or Path.home() / ".cache") / "qmd" / f"{index}.sqlite"
 
 
+def indexed(index: str) -> float | None:
+    """When qmd last wrote the index: its database or its write-ahead log, whichever is newer."""
+    times = []
+    for path in (index_file(index), Path(f"{index_file(index)}-wal")):
+        try:
+            times.append(path.stat().st_mtime)
+        except OSError:
+            pass
+    return max(times, default=None)
+
+
+def freshen(index: str, folder) -> bool:
+    """Start `qmd update` in the background when a note changed after qmd last indexed the folder: so the agent finds
+    what was written after set-up. Looks at most once a minute, starts at most once in ten; True while it runs."""
+    now = time.monotonic()
+    with _fresh_lock:
+        when, job = _updates.get(index, (None, None))
+        if job is not None and job.poll() is None:
+            return True
+        if (not folder or now - _looked.get(index, -LOOK_EVERY) < LOOK_EVERY
+                or (when is not None and now - when < UPDATE_EVERY)):
+            return False
+        _looked[index] = now
+    newest, found = notes.stats(folder)["newest"], shutil.which("qmd")
+    if newest is None or not found or newest <= (indexed(index) or 0):
+        return False
+    try:
+        job = subprocess.Popen([found, "--index", index, "update"], env=child_env(), stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError:
+        return False
+    with _fresh_lock:
+        _updates[index] = (now, job)
+    return True
+
+
 def index_name(home: Path) -> str:
     """This profile's qmd index, so two profiles keep their vaults apart."""
     return "polytropos-" + hashlib.sha256(str(home).encode()).hexdigest()[:10]
+
+
+def folder_id(folder) -> str:
+    return hashlib.sha256(str(folder).encode("utf-8")).hexdigest()[:12]
+
+
+def obsidian_vaults(environ=os.environ) -> list[dict]:
+    """The vaults Obsidian lists in its own obsidian.json, each an existing folder, once: the notes folders the page may
+    offer. Obsidian keeps that file in its config folder on macOS, Windows, Linux and in its Flatpak."""
+    home = Path.home()
+    places = (home / "Library" / "Application Support" / "obsidian",
+              Path(environ.get("APPDATA") or home / "AppData" / "Roaming") / "obsidian",
+              Path(environ.get("XDG_CONFIG_HOME") or home / ".config") / "obsidian",
+              home / ".var" / "app" / "md.obsidian.Obsidian" / "config" / "obsidian")
+    found: dict[str, dict] = {}
+    for place in places:
+        try:
+            listed = json.loads((place / "obsidian.json").read_text(encoding="utf-8")).get("vaults")
+        except (OSError, ValueError, AttributeError):
+            continue
+        for entry in listed.values() if isinstance(listed, dict) else ():
+            path = entry.get("path") if isinstance(entry, dict) else None
+            try:  # a vault on a drive that is gone, or a path no folder can have, is left out
+                folder = Path(path).expanduser() if isinstance(path, str) and path else None
+                if folder is None or not folder.is_absolute() or not folder.is_dir():
+                    continue
+                folder = folder.resolve()
+            except (OSError, ValueError, RuntimeError):
+                continue
+            found.setdefault(str(folder), {"id": folder_id(folder), "path": str(folder), "name": folder.name})
+    return sorted(found.values(), key=lambda f: f["name"].lower())
 
 
 def qmd(args: list[str], timeout: float = 30) -> subprocess.CompletedProcess:
@@ -50,10 +127,11 @@ def _error(what: str) -> str:
     return json.dumps({"error": what})
 
 
-def search(index: str, query: str, limit: int = 8) -> str:
+def search(index: str, query: str, limit: int = 8, folder=None) -> str:
     if not isinstance(query, str) or not query.strip():
         return _error("query is empty")
     limit = limit if isinstance(limit, int) and 1 <= limit <= 20 else 8
+    updating = freshen(index, folder)
     try:
         # after --, a query such as "-n" stays a query: qmd would read it as an option and search everywhere
         done = qmd(["--index", index, "search", "-c", COLLECTION, "-n", str(limit), "--json", "--", query.strip()])
@@ -62,9 +140,9 @@ def search(index: str, query: str, limit: int = 8) -> str:
         return _error(f"the notes search did not run: {type(error).__name__}")
     if not isinstance(hits, list):
         return _error("the notes search failed")
-    return json.dumps({"results": [{"path": _path(h.get("file")), "title": h.get("title"),
-                                    "excerpt": _excerpt(h.get("snippet"))} for h in hits if isinstance(h, dict)]},
-                      ensure_ascii=False)
+    found = {"results": [{"path": _path(h.get("file")), "title": h.get("title"), "excerpt": _excerpt(h.get("snippet"))}
+                         for h in hits if isinstance(h, dict)]}
+    return json.dumps({**found, "note": UPDATING} if updating else found, ensure_ascii=False)
 
 
 def read(index: str, path: str) -> str:
@@ -99,8 +177,9 @@ def _excerpt(snippet) -> str:
 
 def register(ctx, index: str) -> None:
     """The two tools, for a profile with a vault. Their results never reach a cloud model: the router withholds them."""
+    folder = ctx.get_config("vault", None)  # a search keeps the index of this folder fresh
     ctx.register_tool(name="notes_search", toolset="polytropos", schema=SEARCH,
-                      handler=lambda args, **_: search(index, args.get("query"), args.get("limit") or 8),
+                      handler=lambda args, **_: search(index, args.get("query"), args.get("limit") or 8, folder),
                       description=SEARCH["description"], emoji="📒")
     ctx.register_tool(name="notes_read", toolset="polytropos", schema=READ,
                       handler=lambda args, **_: read(index, args.get("path")),

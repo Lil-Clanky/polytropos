@@ -1,5 +1,6 @@
 """Record of what Polytropos installed and changed, kept in state.json."""
 
+import contextlib
 import json
 import os
 import re
@@ -9,6 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from ._shared import paths
+
+try:
+    import fcntl
+except ImportError:  # Windows, where msvcrt locks a byte instead
+    import msvcrt
+    fcntl = None
 
 _REFERENCE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")  # a ${VAR} pointer, never a key itself
 
@@ -75,6 +82,36 @@ def load_state(path: Path | None = None) -> State:
         except OSError:  # the next load tries again
             pass
     return state
+
+
+class Busy(Exception):
+    """Another process holds the lock on state.json."""
+
+
+def _hold(handle, on: bool) -> None:
+    if fcntl is None:  # one byte of a file that stays empty
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK if on else msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB if on else fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def lock(path: Path | None = None):
+    """Hold the machine-wide lock on state.json from its load to its last save. A command loads the record when it
+    starts and writes the whole file back as it goes, so two commands at once would each drop the other's records.
+    Busy at once while another process, or another open of this one, holds it. The lock goes with the process."""
+    file = _path(path).with_name("state.lock")
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with open(file, "a+b") as handle:
+        try:
+            _hold(handle, True)
+        except OSError:
+            raise Busy() from None
+        try:
+            yield
+        finally:
+            _hold(handle, False)
 
 
 def save_state(state: State, path: Path | None = None) -> None:

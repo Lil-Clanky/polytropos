@@ -79,6 +79,22 @@ def _rtk(lock: dict, platform: str, machine: str) -> Program:
     )
 
 
+def rtk_skipped(platform: str, machine: str) -> str | None:
+    """[43] Why rtk is left out on this machine, or None where rtk publishes a build for it."""
+    if (platform, machine) in _ASSET_KEYS:
+        return None
+    return (f"rtk has no release for this machine ({platform} on {machine}), so Polytropos leaves it out. The other "
+            "parts work without it.")
+
+
+OLLAMA_AGENT = "io.github.lil-clanky.polytropos.ollama"  # the LaunchAgent that the tab's Start Ollama loads
+
+
+def ollama_agent() -> Path:
+    """The agent's file. It serves every profile, as the binary does, so no profile's file record holds it."""
+    return Path.home() / "Library" / "LaunchAgents" / f"{OLLAMA_AGENT}.plist"
+
+
 def _ollama(lock: dict, platform: str) -> Program:
     o = lock["ollama"]
     v = o["version"]
@@ -90,12 +106,13 @@ def _ollama(lock: dict, platform: str) -> Program:
 
 
 def programs(lock: dict, *, platform: str, machine: str) -> list[Program]:
+    """The pinned programs for this machine. rtk is left out where it has no build, see rtk_skipped."""
     g, a, s = lock["graphify"], lock["ast-grep"], lock["stack-canary"]
     opt = lock["optional"]
     oc, qmd, c7 = opt["opencode"], opt["qmd"], opt["context7"]
     npm = lambda o: ["npm", "install", "-g", f"{o['package']}@{o['version']}"]  # noqa: E731
     return [
-        _rtk(lock, platform, machine),
+        *([] if rtk_skipped(platform, machine) else [_rtk(lock, platform, machine)]),
         Program("graphify", g["version"], ["graphify", "--version"], [
             ["uv", "tool", "install", f"{g['package']}=={g['version']}"],
             ["graphify", "install", "--platform", "hermes", "--project"],  # see _install_graphify
@@ -300,9 +317,3 @@ def _install_graphify(cmd: list[str], run, env: dict[str, str], hermes_home: Pat
         if bak.is_file() and bak.read_bytes() != before:
             print(f"graphify kept the previous SKILL.md as {dest / 'SKILL.md.bak'}, because it differed from the "
                   "packaged skill.")
-
-
-def ponytail_fallback(lock: dict, run=run_command) -> None:
-    """Install ponytail at the lock's commit through Hermes's installer, which scans it and records the install."""
-    pin = lock["plugins"]["ponytail"]
-    run(["hermes", "plugins", "install", pin["repo"], "--ref", pin["commit"], "--enable"], check=True)

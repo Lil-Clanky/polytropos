@@ -17,6 +17,8 @@ from polytropos._shared import guard, paths
 from polytropos.freellm import DESKTOP_PORT, PORT, BuildError, Detected, Pin, PortBusy, UpdateResult
 from polytropos.programs import load_lock
 from polytropos.state import State, config_changes, load_state, record_config_change, save_state, set_mode, use_shared
+from test_freellm import OLD, make
+from test_freellm import FakeRun as BuildRun
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCK = load_lock(ROOT / "versions.lock")
@@ -111,7 +113,8 @@ def test_register_records_commands_hooks_and_config(tmp_home, restore_hook_confi
                         cli.setup_parser, cli.handle)]
     assert [(name, handler) for name, handler, _ in ctx.commands] == [("polytropos", slash.handle)]
     assert dict(ctx.hooks) == {"pre_llm_call": hooks.on_pre_llm_call, "pre_api_request": hooks.on_pre_api_request,
-                               "post_llm_call": hooks.on_post_llm_call, "on_session_end": hooks.on_session_end}
+                               "post_llm_call": hooks.on_post_llm_call, "on_session_end": hooks.on_session_end,
+                               "post_tool_call": polytropos.ponytail_ledger.on_post_tool_call}  # p2-ponytail
     assert hooks._get_config == ctx.get_config
 
 
@@ -169,7 +172,7 @@ def test_doctor_offers_the_router_as_default_model_after_a_clean_run(tmp_home, m
     run = FakeRun()
     assert cli.handle(parse("doctor"), cli.Effects(run=run, ask=no_terminal)) == 0
     assert run.commands() == []
-    assert "To make the Polytropos router the default model, run: hermes polytropos setup" in capsys.readouterr().out
+    assert "To make the Polytropos router the default model, run: hermes polytropos default" in capsys.readouterr().out
     monkeypatch.delenv("FREELLMAPI_API_KEY")  # without this profile's key the router could not answer
     assert cli.handle(parse("doctor"), cli.Effects(run=run, ask=no_questions)) == 0
     assert run.commands() == []
@@ -218,8 +221,8 @@ def test_doctor_checks_plugins_in_an_installed_home_without_a_pack_file(tmp_home
         (home / "plugins" / ".install-metadata.json").write_text(json.dumps(kept))
         assert cli.handle(parse("doctor"), cli.Effects(run=FakeRun(), ask=no_questions)) == 1
         out = capsys.readouterr().out
-        assert "fail  plugin Lil-Clanky/polytropos#plugins/polytropos is not installed\n" \
-               "        install Polytropos again, see Install in its README" in out
+        assert "fail  plugin Lil-Clanky/polytropos#plugins/polytropos is not installed: " \
+               "Install Polytropos again, as Install in its README says\n" in out
         assert "fail  plugin Lil-Clanky/polytropos#plugins/polytropos_router is not installed" in out
 
 
@@ -250,6 +253,7 @@ class FakeInstallFreeLLM:
     def __init__(self, service_file, writes_service, error):
         self.services = SimpleNamespace(path=lambda: service_file)
         self.writes_service, self.error, self.pins = writes_service, error, []
+        self.root = service_file.parent / "no-release"  # no current link, so install builds one
 
     def detect(self):
         return Detected(listening=False, is_freellmapi=False, healthy=False, managed=False)
@@ -270,11 +274,61 @@ class FakeInstallFreeLLM:
 @managed
 def test_install_records_managed_mode_once_the_service_exists(tmp_home, writes_service, error, recorded):
     fl = FakeInstallFreeLLM(tmp_home / "service.plist", writes_service, error)
-    fx = cli.Effects(run=FakeRun(), ask=no_questions, freellm=fl)
+    fx = cli.Effects(run=FakeRun(), ask=no_questions, freellm=fl, http_get=lambda url, headers: (0, b""))
     assert cli.handle(parse("install", "--only", "freellmapi"), fx) == (1 if error else 0)
     assert fl.pins == [Pin(LOCK["freellmapi"]["tag"], LOCK["freellmapi"]["commit"])]
     entry = load_state().shared.get("freellmapi")
     assert (entry is not None and entry["mode"] == "managed" and entry["installed_by_us"] is True) == recorded
+
+
+@managed
+def test_install_starts_a_stopped_release_of_ours_and_never_builds_over_it(tmp_home, capsys):
+    """Install on a FreeLLMAPI that Polytropos runs, while its service is stopped (after service stop, or a port
+    conflict the doctor reported): it starts the release that is there. Only update moves the data to the pin, after
+    a backup that rollback can restore."""
+    build = BuildRun()
+    f = make(tmp_home, run=build)
+    (f.root / "releases" / OLD.tag).mkdir(parents=True)
+    (f.root / "data").mkdir()
+    (f.root / "data" / "freeapi.db").write_bytes(b"SQLite")
+    f._point(OLD.tag)
+    f.box["get"] = (0, b"")  # stopped: nothing answers on its port
+    state = State()
+    cli._own_freellmapi(state, str(tmp_home / ".hermes"), OLD.tag)
+    save_state(state)
+    fx = cli.Effects(run=FakeRun(), ask=no_questions, freellm=f, http_get=lambda url, headers: (0, b""))
+    assert cli.handle(parse("install", "--only", "freellmapi"), fx) == 0
+    assert f.services.events == ["start"] and build.calls == [] and f.current_tag() == OLD.tag
+    assert load_state().shared["freellmapi"]["version"] == OLD.tag
+    out = capsys.readouterr().out
+    assert f"FreeLLMAPI {OLD.tag} runs as a service" in out and "run: hermes polytropos update freellmapi" in out
+    f.services.stop()
+    f.services.start = lambda: None  # it does not come up this time
+    assert cli.handle(parse("install", "--only", "freellmapi"), fx) == 1
+    assert "Start it by hand with: start-by-hand" in capsys.readouterr().out
+    assert build.calls == [] and f.current_tag() == OLD.tag
+
+
+@managed
+def test_install_on_the_running_service_settles_its_declarative_config(tmp_home, capsys):
+    """Install's wait for the first boot can run out while the service boots on. Once FreeLLMAPI answers, it applied
+    the file at that boot, so a second install empties it: the next boot must not turn off providers again."""
+    f = make(tmp_home)
+    f.services.running = True
+    (f.root / "releases" / OLD.tag).mkdir(parents=True)
+    f._point(OLD.tag)
+    state = State()
+    cli._own_freellmapi(state, str(tmp_home / ".hermes"), OLD.tag)
+    save_state(state)
+    config = f.root / "declarative-config.json"
+    config.write_text(json.dumps({"keys": [{"platform": "kilo", "enabled": False}]}))
+    fx = cli.Effects(run=FakeRun(), ask=no_questions, freellm=f, http_get=lambda url, headers: (0, b""))
+    f.box["get"] = (0, b"")  # still booting: nothing answers yet
+    assert cli.handle(parse("install", "--only", "freellmapi"), fx) == 0
+    assert json.loads(config.read_text())["keys"] and "already runs" in capsys.readouterr().out
+    f.box["get"] = (200, b'{"data": []}')
+    assert cli.handle(parse("install", "--only", "freellmapi"), fx) == 0
+    assert json.loads(config.read_text()) == {} and f.services.events == []
 
 
 def test_install_rejects_unknown_names(tmp_home, capsys):
@@ -379,30 +433,64 @@ def default_integrations(home):
         (home / folder).mkdir(parents=True, exist_ok=True)
 
 
-def managed_state(home):
+def cloned(argv, commit=LOCK["plugins"]["ponytail"]["commit"]):
+    """What `git clone` and the checkout of ponytail's pin leave: a clone whose .git/HEAD names that commit."""
+    git = Path(argv[-1]) / ".git"
+    git.mkdir(parents=True, exist_ok=True)
+    (git / "HEAD").write_text(commit + "\n")
+
+
+def managed_state(home, *programs):
+    """A managed FreeLLMAPI, plus these programs as Polytropos's installs."""
     state = State()
     use_shared(state, "freellmapi", str(home), version="v0.16.36", installed_by_us=True)
     set_mode(state, "freellmapi", "managed")
+    for name in programs:
+        use_shared(state, name, str(home), version="0.0.1", installed_by_us=True)
     save_state(state)
 
 
 def test_update_moves_ponytail_programs_and_freellmapi_to_the_installed_pins(tmp_home, monkeypatch, capsys):
     installed_lock(monkeypatch, tmp_home, new_lock_text())  # the pins of the installed plugin, nothing from GitHub
     home = tmp_home / ".hermes"
-    managed_state(home)
+    managed_state(home, "stack-canary")
     run = FakeRun(versions={"rtk": LOCK["rtk"]["version"], "graphify": LOCK["graphify"]["version"],
-                            "ast-grep": LOCK["ast-grep"]["version"]})
+                            "ast-grep": LOCK["ast-grep"]["version"]}, on={("git", "clone"): cloned})
     fl, asked = FakeFreeLLM(), []
     fx = cli.Effects(run=run, ask=lambda q: asked.append(q) or "y", freellm=fl)
     assert cli.handle(parse("update"), fx) == 0
     assert asked[0] == "Update ponytail, the programs and FreeLLMAPI to the versions Polytropos pins? [y/N] "
     cmds = run.commands()
     ponytail = LOCK["plugins"]["ponytail"]
-    assert ["hermes", "plugins", "install", ponytail["repo"], "--ref", ponytail["commit"], "--enable"] in cmds
+    assert [c for c in cmds if c[:4] == ["git", "clone", "--quiet", ponytail["repo"]]]  # see test_cli_ponytail.py
     assert ["uv", "tool", "install", f"git+{LOCK['stack-canary']['repo']}@{'d' * 40}"] in cmds
-    assert not [c for c in cmds if c[:2] == ["hermes", "plugins"] and c[3] != ponytail["repo"]]  # no own plugin
+    assert not [c for c in cmds if c[:3] in (["hermes", "plugins", "install"], ["hermes", "plugins", "update"])]
     assert fl.updates[0][0] == Pin("v0.16.40", LOCK["freellmapi"]["commit"])
     assert cli.PLUGIN_UPDATES in capsys.readouterr().out
+
+
+def test_update_all_installs_or_refreshes_the_tui_widget_and_leaves_a_deleted_one(tmp_home, monkeypatch, capsys):
+    from polytropos import desktop_view
+    installed_lock(monkeypatch, tmp_home, new_lock_text())
+    home = tmp_home / ".hermes"
+    versions = {"rtk": LOCK["rtk"]["version"], "graphify": LOCK["graphify"]["version"],
+                "ast-grep": LOCK["ast-grep"]["version"], "canary": ""}
+    widget = desktop_view.widget_file(home)
+
+    def update(component="all"):
+        ask = lambda q: "n" if q.startswith("ponytail is not installed") else "y"  # noqa: E731 - no clone here
+        return cli.handle(parse("update", component), cli.Effects(run=FakeRun(versions=versions), ask=ask))
+
+    assert update() == 0 and widget.read_text(encoding="utf-8") == desktop_view.widget_source()  # from 0.3.x
+    [record] = load_state().profiles[str(home)]["file_changes"]
+    assert record["path"] == str(widget.absolute()) and "old" not in record  # uninstall removes it
+    widget.write_text("// the widget of an older plugin", encoding="utf-8")
+    assert update("programs") == 0 and widget.read_text(encoding="utf-8").startswith("// the widget of an older")
+    assert update() == 0 and widget.read_text(encoding="utf-8") == desktop_view.widget_source()
+    widget.unlink()
+    capsys.readouterr()
+    assert update() == 0 and not widget.exists() and "TUI widget" not in capsys.readouterr().out.replace(
+        cli.PLUGIN_UPDATES, "")
 
 
 def test_update_never_adds_an_integration_the_profile_lacks(tmp_home):
@@ -410,6 +498,7 @@ def test_update_never_adds_an_integration_the_profile_lacks(tmp_home):
     (home / "skills" / "software-development" / "ast-grep").mkdir(parents=True)  # the user removed the other two
     state = State()
     use_shared(state, "stack-canary", str(home), version=LOCK["stack-canary"]["ref"][:7], installed_by_us=True)
+    use_shared(state, "graphify", str(home), version="0.0.1", installed_by_us=True)
     save_state(state)
     versions = {"rtk": LOCK["rtk"]["version"], "graphify": "0.0.1", "ast-grep": LOCK["ast-grep"]["version"],
                 "canary": ""}
@@ -421,6 +510,14 @@ def test_update_never_adds_an_integration_the_profile_lacks(tmp_home):
     assert [c[1:] for c in run.commands()] == [["init", "--agent", "hermes"],
                                                ["tool", "install", f"graphifyy=={LOCK['graphify']['version']}"],
                                                ["install", "--platform", "hermes", "--project"]]
+
+
+def test_update_leaves_a_program_that_polytropos_has_no_record_of(tmp_home, capsys):
+    run = FakeRun(versions={"rtk": LOCK["rtk"]["version"], "graphify": "0.0.1", "ast-grep": LOCK["ast-grep"]["version"],
+                            "canary": ""})
+    assert cli.handle(parse("update", "programs"), cli.Effects(run=run, ask=lambda q: "y")) == 0
+    assert run.commands() == []  # graphify is behind its pin, and it may be the user's own
+    assert "Polytropos has no record of installing graphify, so update leaves it as it is." in capsys.readouterr().out
 
 
 def test_update_asks_before_it_installs_a_missing_ponytail(tmp_home):
@@ -441,7 +538,7 @@ def test_update_asks_before_it_installs_a_missing_ponytail(tmp_home):
     fx = cli.Effects(run=run, ask=ask)
     cli.handle(parse("update", "all"), fx)
     assert "ponytail is not installed. Install it from its pinned commit? [y/N] " in asked
-    assert not [c for c in run.commands() if c[:3] == ["hermes", "plugins", "install"]]
+    assert not [c for c in run.commands() if c[:2] == ["git", "clone"]]
 
 
 @pytest.mark.parametrize("revision, hint",
@@ -456,7 +553,7 @@ def test_update_and_install_leave_a_ponytail_that_is_there(tmp_home, capsys, rev
     if revision:
         meta["ponytail"] = {"source": pin["repo"], "revision": revision, "pinned": True}
     (home / "plugins" / ".install-metadata.json").write_text(json.dumps(meta))
-    move = f"hermes plugins install {pin['repo']} --ref {pin['commit']} --force"
+    move = cli.ponytail.MOVE  # Hermes refuses ponytail's plugin.json, so no hermes plugins install moves it
     versions = {"rtk": LOCK["rtk"]["version"], "graphify": LOCK["graphify"]["version"],
                 "ast-grep": LOCK["ast-grep"]["version"], "canary": ""}
     run = FakeRun(versions=versions)
@@ -469,13 +566,13 @@ def test_update_and_install_leave_a_ponytail_that_is_there(tmp_home, capsys, rev
     assert (move in capsys.readouterr().out) == hint
 
 
-def test_a_refused_ponytail_install_does_not_fail_install(tmp_home, capsys):
-    run = FakeRun(fail=[("hermes", "plugins", "install")])
-    assert cli.handle(parse("install", "--only", "ponytail"), cli.Effects(run=run, ask=no_questions)) == 0
-    assert run.commands()[0][:3] == ["hermes", "plugins", "install"] and run.commands()[0][-1] == "--enable"
+def test_a_failed_ponytail_clone_is_a_failed_part(tmp_home, capsys):
+    run = FakeRun(fail=[("git", "clone")])
+    assert cli.handle(parse("install", "--only", "ponytail"), cli.Effects(run=run, ask=no_questions)) == 1
+    assert run.commands()[0][:2] == ["git", "clone"] and len(run.commands()) == 1
     out = capsys.readouterr().out
-    assert "ponytail was not installed, because Hermes does not accept ponytail's plugin.json yet." in out
-    assert "Install finished." in out
+    assert "ponytail was not installed: Command '['git', 'clone'" in out and "Some parts were not installed" in out
+    assert not (tmp_home / ".hermes" / "plugins" / "ponytail").exists() and load_state().profiles == {}
 
 
 def installed_lock(monkeypatch, tmp_home, text):
@@ -489,6 +586,7 @@ def installed_lock(monkeypatch, tmp_home, text):
 def test_update_programs_uses_the_installed_plugins_pins_and_fetches_nothing(tmp_home, monkeypatch):
     installed_lock(monkeypatch, tmp_home, new_lock_text())
     default_integrations(tmp_home / ".hermes")
+    managed_state(tmp_home / ".hermes", "stack-canary")
     versions = {"rtk": LOCK["rtk"]["version"], "graphify": LOCK["graphify"]["version"],
                 "ast-grep": LOCK["ast-grep"]["version"]}
     run = FakeRun(versions=versions)
@@ -556,7 +654,26 @@ def test_uninstall_keeps_data_without_purge_data(tmp_home, capsys):
     after = load_state()
     assert after.shared == {} and config_changes(after, profile) == []
     out = capsys.readouterr().out
-    assert "hermes plugins remove polytropos" in out and str(root / "data") in out
+    assert "hermes plugins remove polytropos" in out and f"{root} stays, with data. To delete it" in out
+
+
+def test_uninstall_names_the_data_it_leaves_and_purge_before_the_plugin_goes(tmp_home, monkeypatch, capsys):
+    home = tmp_home / ".hermes"
+    (home / "plugins" / "polytropos").mkdir(parents=True)
+    (home / "plugin-data" / "polytropos").mkdir(parents=True)
+    (tmp_home / ".ollama" / "models").mkdir(parents=True)
+    monkeypatch.setenv("FREELLMAPI_API_KEY", "sk-test-uninstall-key")
+    assert cli.handle(parse("uninstall"), cli.Effects(run=FakeRun(), ask=no_questions)) == 0
+    out = capsys.readouterr().out
+    assert out.index("run hermes polytropos purge before") < out.index("hermes plugins remove polytropos")
+    assert f"FREELLMAPI_API_KEY stays in {home / '.env'}." in out and "sk-test-uninstall-key" not in out
+    assert "ollama rm <model>" in out
+    monkeypatch.delenv("FREELLMAPI_API_KEY")
+    (home / "plugin-data" / "polytropos").rmdir()
+    (tmp_home / ".ollama" / "models").rmdir()
+    assert cli.handle(parse("uninstall"), cli.Effects(run=FakeRun(), ask=no_questions)) == 0
+    out = capsys.readouterr().out
+    assert "hermes polytropos purge" not in out and "FREELLMAPI_API_KEY" not in out and "ollama rm" not in out
 
 
 def test_purge_data_waits_for_the_last_profile_and_a_typed_yes(tmp_home, monkeypatch, capsys):
@@ -581,6 +698,27 @@ def test_purge_data_waits_for_the_last_profile_and_a_typed_yes(tmp_home, monkeyp
     fx.ask = lambda q: "yes"
     assert cli.handle(parse("uninstall", "--purge-data"), fx) == 0
     assert not root.exists() and f"Deleted {root}." in capsys.readouterr().out
+
+
+def test_uninstall_on_windows_names_the_folder_and_the_shortcut_it_leaves(tmp_home, monkeypatch, capsys):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_home / "AppData" / "Roaming"))
+    state = State()
+    use_shared(state, "freellmapi", str(tmp_home / ".hermes"), version="", installed_by_us=False)
+    set_mode(state, "freellmapi", "external")
+    save_state(state)
+    root = paths.data_dir() / "freellmapi"
+    root.mkdir(parents=True)
+    (root / "dashboard-session.json").write_text("{}")  # the tab's session: all that Windows keeps there
+    link = cli.freellmapi_service.startup_folder() / "FreeLLMAPI.lnk"  # what the tab's Start at login made
+    link.parent.mkdir(parents=True)
+    link.write_text("shortcut")
+    fx = cli.Effects(run=FakeRun(), ask=no_questions, freellm=SimpleNamespace(root=root))  # its folder, nothing more
+    assert cli.handle(parse("uninstall"), fx) == 0
+    out = capsys.readouterr().out
+    assert f"{root} stays, with dashboard-session.json. To delete it, run hermes polytropos uninstall --purge-data." \
+        in out
+    assert f"The shortcut {link} stays, so FreeLLMAPI still starts when you sign in." in out and link.is_file()
 
 
 def test_uninstall_removes_programs_without_provider_keys(monkeypatch):
@@ -647,6 +785,32 @@ def test_uninstall_runs_rtks_own_undo_and_leaves_what_lies_outside_the_profile(t
     assert graphify.is_dir() and f"added {graphify}, which is outside this profile" in out
     assert "Run this command yourself: hermes skills uninstall qmd --yes" in out
     assert load_state().profiles[str(home)] == {"integrations": [qmd]}
+
+
+def test_uninstall_takes_graphifys_hooks_out_of_the_repository(tmp_home, monkeypatch, capsys):
+    home = tmp_home / ".hermes"
+    repo = tmp_home / "src" / "alpha"
+    repo.mkdir(parents=True)
+    item = {"ran": ["graphify", "hook", "install"], "added": str(repo)}
+    which = shutil.which
+    graphify = {"path": "/fake/graphify"}
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: graphify["path"] if name == "graphify" else which(name, *a, **k))
+    for code, path, result, said in ((1, "/fake/graphify", 1, f"Run this in {repo} yourself: graphify hook uninstall"),
+                                     (0, "/fake/graphify", 0, None),
+                                     (0, None, 0, f"graphify's git hooks stay in {repo}")):
+        state = State()
+        state.profiles[str(home)] = {"integrations": [item]}
+        save_state(state)
+        graphify["path"], seen = path, []
+
+        def run(argv, **kw):
+            seen.append((list(argv), kw.get("cwd")))
+            return SimpleNamespace(returncode=code if argv[:1] == ["graphify"] else 0, stdout="", stderr="")
+        assert cli.handle(parse("uninstall"), cli.Effects(run=run, ask=no_questions)) == result
+        assert repo.is_dir()  # a repository is never deleted
+        assert ((["graphify", "hook", "uninstall"], repo) in seen) == (path is not None)
+        assert (load_state().profiles.get(str(home)) == {"integrations": [item]}) == bool(result)  # kept to try again
+        assert said is None or said in capsys.readouterr().out
 
 
 def test_rtk_and_graphify_work_on_this_profile(tmp_home, monkeypatch):
@@ -948,20 +1112,19 @@ def test_setup_stops_without_the_key(tmp_home, monkeypatch, capsys):
 def test_setup_writes_single_keys_and_records_no_secret(tmp_home, monkeypatch):
     home = tmp_home / ".hermes"
     home.mkdir()
-    (home / "config.yaml").write_text(yaml.safe_dump({
-        "model": USER_MODEL, "plugins": {"entries": {"polytropos-router": {"routes": {"simple": ["old/model"]}}}}}))
+    (home / "config.yaml").write_text(yaml.safe_dump({"model": USER_MODEL}))
     monkeypatch.setenv("FREELLMAPI_API_KEY", "sk-test-key")
     run, asked = FakeRun(), []
     assert cli.handle(parse("setup"), cli.Effects(run=run, ask=lambda q: asked.append(q) or "y")) == 0
     assert asked == ["Make the Polytropos router the default model (provider polytropos-router, model auto)? [y/N] "]
     assert run.commands() == [["hermes", "config", "set", key, value] for key, value in (
-        (R + "routes.complex", '["freellmapi/auto"]'), (R + "routes.simple", '["freellmapi/auto"]'),
-        (R + "classifier", "freellmapi/auto"), (R + "upstreams.freellmapi", json.dumps(UPSTREAM)),
+        (R + "routes.complex", '["freellmapi/auto:smart"]'), (R + "routes.simple", '["freellmapi/auto:fast"]'),
+        (R + "classifier", "freellmapi/auto:fast"), (R + "upstreams.freellmapi", json.dumps(UPSTREAM)),
         ("model.provider", "polytropos-router"), ("model.default", "auto"))]
     assert config_changes(load_state(), str(home)) == [
-        {"key": R + "routes.complex", "old": None, "new": ["freellmapi/auto"]},
-        {"key": R + "routes.simple", "old": ["old/model"], "new": ["freellmapi/auto"]},
-        {"key": R + "classifier", "old": None, "new": "freellmapi/auto"},
+        {"key": R + "routes.complex", "old": None, "new": ["freellmapi/auto:smart"]},
+        {"key": R + "routes.simple", "old": None, "new": ["freellmapi/auto:fast"]},
+        {"key": R + "classifier", "old": None, "new": "freellmapi/auto:fast"},
         {"key": R + "upstreams.freellmapi", "old": None, "new": UPSTREAM},
         {"key": "model.provider", "old": "openrouter", "new": "polytropos-router"},
         {"key": "model.default", "old": "some/model", "new": "auto"}]
@@ -1033,7 +1196,10 @@ def test_setup_stops_at_a_failed_key_and_keeps_what_it_recorded(tmp_home, monkey
 # --- slash command ---
 
 class FakeSlashFreeLLM:
-    keys = []
+    keys, urls = [], []
+
+    def __init__(self, url=None):
+        FakeSlashFreeLLM.urls.append(url)
 
     def detect(self):
         return Detected(listening=True, is_freellmapi=True, healthy=False, managed=False)
@@ -1083,5 +1249,26 @@ def test_uninstall_deletes_rtk_exe_on_windows(tmp_home):
     exe = tmp_home / ".local" / "bin" / "rtk.exe"
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"MZ")
+    (exe.parent / "rtk.exe.old").write_bytes(b"MZ")  # the copy an update set aside
     cli._remove_program(rtk, cli.Effects(run=FakeRun()))
-    assert not exe.exists()
+    assert not list(exe.parent.iterdir())
+
+
+def test_uninstall_stops_the_ollama_agent_once_no_profile_holds_ollama(tmp_home, monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    monkeypatch.setattr(cli.os, "getuid", lambda: 501, raising=False)
+    plist = cli.programs.ollama_agent()
+    plist.parent.mkdir(parents=True)
+    plist.write_text("<plist/>")  # what the tab's Start Ollama wrote
+    work = tmp_home / ".hermes" / "profiles" / "work"
+    state = State()
+    for profile in (tmp_home / ".hermes", work):
+        use_shared(state, "ollama", str(profile), version="0.40.16", installed_by_us=False)
+    save_state(state)
+    run, bootout = FakeRun(), ["launchctl", "bootout", f"gui/501/{cli.programs.OLLAMA_AGENT}"]
+    fx = cli.Effects(run=run, ask=no_questions, freellm=SimpleNamespace(root=tmp_home / "freellmapi"))
+    assert cli.handle(parse("uninstall"), fx) == 0
+    assert plist.is_file() and bootout not in run.commands()  # the work profile still uses Ollama
+    monkeypatch.setenv("HERMES_HOME", str(work))
+    assert cli.handle(parse("uninstall"), fx) == 0
+    assert not plist.exists() and bootout in run.commands()

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ._shared import canary, guard, paths
+from .settings import shown_url
 
 TRACES = "router-traces.jsonl"
 DOCTOR_FILE = "doctor-last.json"
@@ -156,6 +157,12 @@ def is_local(cfg: Any, slot: str | None) -> bool:
     return bool(up and up.local and not _CLOUD_TAG.search(model))
 
 
+def was_local(cfg: Any, record: dict) -> bool:
+    """What the router wrote when the line has it; older lines are judged against today's config."""
+    local = record.get("local")
+    return local if isinstance(local, bool) else is_local(cfg, record.get("slot"))
+
+
 def traces(profile: str, state: Path | None = None) -> list[dict]:
     """The trace lines of this profile, oldest first. Lines from before 0.4.0 name no profile; they count, marked."""
     path = (state or paths.state_dir()) / TRACES
@@ -167,11 +174,17 @@ def _midnight(now: float, days_back: int = 0) -> float:
     return _dt.datetime.combine(day, _dt.time()).timestamp()
 
 
+def _answered_by(record: dict) -> str:
+    """The model that answered: FreeLLMAPI's model behind auto when it named one (not its cache), else the slot."""
+    via = record.get("served_by")
+    return via if isinstance(via, str) and "/" in via else record["slot"]
+
+
 def summary(records: list[dict], cfg: Any, now: float, days: int = 7) -> dict:
     """Today's numbers, the reasons a local model was passed over, and a count per day for the last ``days`` days."""
     start = _midnight(now)
     today = [r for r in records if _num(r.get("time")) >= start]
-    local = sum(1 for r in today if is_local(cfg, r.get("slot")))
+    local = sum(1 for r in today if was_local(cfg, r))
     failed = sum(1 for r in today if r.get("error"))
     skips = Counter(_str(s.get("why")) for r in today for s in _list(r.get("skipped")) if isinstance(s, dict))
     classifier = [r["classifier_ms"] for r in today if isinstance(r.get("classifier_ms"), int)]
@@ -184,12 +197,13 @@ def summary(records: list[dict], cfg: Any, now: float, days: int = 7) -> dict:
         lo, hi = _midnight(now, back), _midnight(now, back - 1)
         day = [r for r in records if lo <= _num(r.get("time")) < hi]
         series.append({"day": _dt.date.fromtimestamp(lo).isoformat(),
-                       "local": sum(1 for r in day if is_local(cfg, r.get("slot"))),
-                       "cloud": sum(1 for r in day if r.get("slot") and not is_local(cfg, r.get("slot"))),
+                       "local": sum(1 for r in day if was_local(cfg, r)),
+                       "cloud": sum(1 for r in day if r.get("slot") and not was_local(cfg, r)),
                        "failed": sum(1 for r in day if r.get("error"))})
     turns = {(_str(r.get("session")), _str(r.get("turn"))) for r in today if _str(r.get("turn"))}
     return {
-        "requests": len(today), "turns": len(turns), "local": local, "cloud": len(today) - local - failed,
+        "requests": len(today), "turns": len(turns), "local": local,
+        "cloud": sum(1 for r in today if r.get("slot") and not was_local(cfg, r)),
         "failed": failed, "fallbacks": sum(1 for r in today if r.get("fell_back_from")),
         "retried": sum(1 for r in today if r.get("retried")),
         "skipped": dict(skips.most_common()),
@@ -197,7 +211,7 @@ def summary(records: list[dict], cfg: Any, now: float, days: int = 7) -> dict:
         "classifier_ms": round(sum(classifier) / len(classifier)) if classifier else None,
         "tokens": {"in": tokens.get("in", 0), "out": tokens.get("out", 0)},
         "served_by": [{"name": n, "count": c} for n, c in Counter(
-            r["served_by"] for r in today if _str(r.get("served_by"))).most_common(5)],
+            _answered_by(r) for r in today if _str(r.get("slot"))).most_common(5)],
         "series": series,
     }
 
@@ -208,7 +222,7 @@ def log(records: list[dict], cfg: Any, kind: str = "all", skip: int = 0, limit: 
     two lines can have the same time, and a clock can step back."""
     rows, more = [], False
     for record in reversed(records):
-        local = is_local(cfg, record.get("slot"))
+        local = was_local(cfg, record)
         keep = {"all": True, "local": local, "cloud": bool(record.get("slot")) and not local,
                 "fallbacks": bool(record.get("fell_back_from") or record.get("failed")),
                 "errors": bool(record.get("error"))}.get(kind, True)
@@ -307,9 +321,8 @@ def matrix_verdicts(cache: Path | None = None) -> Callable[[str, str], str | Non
     return lambda version, model: matrix.verdict(version, model)
 
 
-def cloud_models(cfg: Any, key: str | None, *, get: Get = http_get) -> dict:
+def cloud_models(base: str, key: str | None, *, get: Get = http_get) -> dict:
     """FreeLLMAPI's catalog, as its /v1/models lists it for the unified key."""
-    base = freellmapi_url(cfg)
     status, body = get(f"{base}/v1/models", key, 3.0)
     if status != 200 or not isinstance(body, dict):
         return {"available": False, "reason": _reason(status, key), "models": []}
@@ -330,6 +343,17 @@ def freellmapi_url(cfg: Any) -> str:
     return f"http://127.0.0.1:{paths.freellmapi_port()}"
 
 
+FREELLMAPI_ADDRESS = "plugins.entries.polytropos-router.upstreams.freellmapi.base_url"
+
+
+def freellmapi_base(home: Path) -> str:
+    """FreeLLMAPI's root for this profile in the dashboard: the address config.yaml sets, as the router reads it, else
+    the port FreeLLMAPI uses now. The router's own default keeps the port of the moment it was imported, and the
+    dashboard's process runs for days."""
+    explicit = isinstance(dig(config(home), FREELLMAPI_ADDRESS), str)
+    return freellmapi_url(router_config(home) if explicit else None)
+
+
 def _reason(status: int | None, key: str | None) -> str:
     if status is None:
         return "FreeLLMAPI is not running"
@@ -342,10 +366,9 @@ def _reason(status: int | None, key: str | None) -> str:
 
 # --- quota
 
-def quota(cfg: Any, key: str | None, *, get: Get = http_get) -> dict:
+def quota(base: str, key: str | None, *, get: Get = http_get) -> dict:
     """FreeLLMAPI's quota per pool and its providers. The key stays here: the browser gets the numbers only."""
-    base = freellmapi_url(cfg)
-    add_key = f"{base}/keys" if base.lower().startswith(("http://", "https://")) else None  # the tab links to it
+    add_key = f"{shown_url(base)}/keys" if base.lower().startswith(("http://", "https://")) else None  # a tab link
     status, forecast = get(f"{base}/v1/quota-forecast", key, 3.0)
     if status != 200 or not isinstance(forecast, dict):
         return {"available": False, "reason": _reason(status, key), "add_key": add_key}
@@ -389,7 +412,14 @@ def skills(home: Path, now: float, days: int = 30) -> dict:
     for r in records:
         last_per_chat[_str(r.get("chat"))] = r
     tipped = [r for r in records if _strings(r.get("tip"))]
-    hits = sum(1 for r in tipped if set(_strings(r.get("tip"))) & set(_strings(r.get("used_skills"))))
+    # --- p2-polymetis-ui [84]: a tip held back (apply off, the ablation group) is no tip; "tips" counts sent ones only
+    sent = [r for r in tipped if r.get("tip_given")]
+    quiet = [r for r in tipped if not r.get("tip_given")]
+
+    def hits(rows: list[dict]) -> int:
+        return sum(1 for r in rows if set(_strings(r.get("tip"))) & set(_strings(r.get("used_skills"))))
+    tips = {"tips": {"turns": len(sent), "hits": hits(sent)}, "would_tip": {"turns": len(quiet), "hits": hits(quiet)}}
+    # --- end p2-polymetis-ui
     used = Counter(s for r in records for s in _strings(r.get("used_skills")))
     candidates = Counter(c[0] for r in records for c in _list(r.get("candidates"))
                          if isinstance(c, list) and c and _str(c[0]))
@@ -399,7 +429,7 @@ def skills(home: Path, now: float, days: int = 30) -> dict:
     return {**base, "records": len(records), "span_days": round(span_days, 1),
             "levels": dict(Counter(r["level"] for r in last_per_chat.values() if _str(r.get("level")))),
             "platforms": dict(Counter(r["platform"] for r in records if _str(r.get("platform")))),
-            "tips": {"turns": len(tipped), "hits": hits},
+            **tips,  # p2-polymetis-ui [84]
             "offered": sum(r.get("offered_skills") or 0 for r in records if isinstance(r.get("offered_skills"), int)),
             "used": sum(used.values()), "top_used": [{"name": n, "count": c} for n, c in used.most_common(8)],
             "index": len(index), "unused": unused[:20],
@@ -458,6 +488,7 @@ def last_doctor(home: Path) -> dict | None:
 _health: dict[tuple, tuple[float, Any]] = {}
 _health_lock = threading.Lock()
 _making: dict[tuple, threading.Lock] = {}
+_dropped: dict[tuple, int] = {}  # key -> how often forget() dropped it
 
 
 def cached(key: tuple, make: Callable[[], Any], ttl: float = HEALTH_TTL_S, now: Callable[[], float] = time.monotonic):
@@ -473,9 +504,11 @@ def cached(key: tuple, make: Callable[[], Any], ttl: float = HEALTH_TTL_S, now: 
             hit = _health.get(key)
             if hit and now() - hit[0] < ttl:
                 return hit[1]
+            dropped = _dropped.get(key, 0)
         value = make()
         with _health_lock:
-            _health[key] = (now(), value)
+            if _dropped.get(key, 0) == dropped:  # a forget() during make(): the change may be missing from value
+                _health[key] = (now(), value)
     return value
 
 
@@ -484,6 +517,7 @@ def forget(*keys: tuple) -> None:
     with _health_lock:
         for key in keys:
             _health.pop(key, None)
+            _dropped[key] = _dropped.get(key, 0) + 1
 
 
 def status(home: Path, key: str | None, *, get: Get = http_get, now: float | None = None,
@@ -491,10 +525,10 @@ def status(home: Path, key: str | None, *, get: Get = http_get, now: float | Non
     """The health cards: FreeLLMAPI, Ollama, the memory guard, memory, the versions and the doctor's last run."""
     now = time.time() if now is None else now
     cfg, data = router_config(home), config(home)
-    base = freellmapi_url(cfg)
+    base = freellmapi_base(home)
     code, live = get(f"{base}/livez", None, 2.0)
     _, ready = get(f"{base}/readyz", None, 2.0)
-    freellmapi = {"url": base, "running": code is not None, "healthy": code == 200,
+    freellmapi = {"url": shown_url(base), "running": code is not None, "healthy": code == 200,
                   "version": (live or {}).get("version") if isinstance(live, dict) else None,
                   "ready": (ready or {}).get("ready_upstreams") if isinstance(ready, dict) else None,
                   "reason": None if code == 200 else (ready or {}).get("reason") if isinstance(ready, dict) else
@@ -505,7 +539,7 @@ def status(home: Path, key: str | None, *, get: Get = http_get, now: float | Non
         root = guard.ollama_root(up.base_url)
         code, version = get(f"{root}/api/version", None, 2.0)
         _, ps = get(f"{root}/api/ps", None, 2.0)
-        ollama.append({"upstream": up.name, "url": root, "running": code == 200,
+        ollama.append({"upstream": up.name, "url": shown_url(root), "running": code == 200,
                        "version": (version or {}).get("version") if isinstance(version, dict) else None,
                        "loaded": [m.get("name") for m in (ps or {}).get("models") or [] if isinstance(m, dict)]
                        if isinstance(ps, dict) else []})
@@ -526,7 +560,8 @@ def status(home: Path, key: str | None, *, get: Get = http_get, now: float | Non
                    "traces": bool(cfg and cfg.save_traces), "last_trace": last and last.get("time"),
                    "trace_version": last and last.get("v"), "memory_mode": cfg.memory_to_cloud if cfg else None,
                    "trace_memory_mode": last and last.get("memory_mode")},
-        "memory": {"provider": dig(data, "memory.provider") or None},
+        "memory": {"provider": dig(data, "memory.provider") or None,
+                   "vault": bool(dig(data, "plugins.entries.polytropos.settings.vault_index"))},
         "versions": {"polytropos": plugin_version(Path(__file__).parent), "hermes": hermes_version,
                      "polymetis": plugin_version(home / "plugins" / "polymetis")},
         "doctor": last_doctor(home),

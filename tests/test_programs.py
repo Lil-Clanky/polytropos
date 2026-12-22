@@ -58,11 +58,14 @@ def test_rtk_asset_per_platform(platform, machine, asset):
     assert rtk.asset_sha256 == LOCK["rtk"]["assets"][asset]["sha256"]
 
 
-def test_unknown_platform_raises():
-    with pytest.raises(ValueError):
-        P.programs(LOCK, platform="plan9", machine="mips")
-    with pytest.raises(ValueError, match="platform 'win32' and machine 'ARM64'"):  # rtk has no Windows arm64 build
-        P.programs(LOCK, platform="win32", machine="ARM64")
+def test_a_machine_without_an_rtk_build_gets_the_other_programs():  # [43]
+    for platform, machine in (("plan9", "mips"), ("win32", "ARM64")):  # rtk has no Windows arm64 build
+        names = [p.name for p in P.programs(LOCK, platform=platform, machine=machine)]
+        assert "rtk" not in names and "graphify" in names and "ollama" in names
+        assert f"rtk has no release for this machine ({platform} on {machine})" in P.rtk_skipped(platform, machine)
+    assert P.rtk_skipped("linux", "x86_64") is None
+    with pytest.raises(ValueError, match="platform 'win32' and machine 'ARM64'"):
+        P._rtk(LOCK, "win32", "ARM64")
 
 
 def test_default_and_optional_sets():
@@ -364,13 +367,6 @@ def test_context7_mcp_step_falls_back_to_manual(capsys):
     out = capsys.readouterr().out
     assert "The MCP server context7 was not added" in out and "hermes mcp add context7" in out
     assert "once Hermes is installed" not in out
-
-
-def test_ponytail_goes_through_hermes_plugins_install():
-    calls = []
-    P.ponytail_fallback(LOCK, lambda cmd, **k: calls.append(cmd) or proc())
-    assert calls == [["hermes", "plugins", "install", LOCK["plugins"]["ponytail"]["repo"],
-                      "--ref", LOCK["plugins"]["ponytail"]["commit"], "--enable"]]
 
 
 def tar_ollama(extra=()):

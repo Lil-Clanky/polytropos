@@ -195,13 +195,13 @@ def test_recall_gives_way_before_the_local_model_does(local, cloud, tmp_path, ho
 # --- the trace
 
 def test_the_trace_names_turn_profile_answering_model_and_usage(local, cloud, tmp_path):
-    remember_turn(TurnInfo("s1", "whatsapp", "hoi", time.time(), "t-7"))
+    named = {"X-Polytropos-Session": "s1", "X-Polytropos-Turn": "t-7", "X-Polytropos-Platform": "whatsapp"}
     cloud.script(CLS, COMPLEX)
     cloud.script("auto", {"content": "ok", "headers": ROUTED}, {"content": "streamed", "headers": ROUTED})
     path = tmp_path / "traces.jsonl"
     rc = router(local, cloud, trace_path=path, profile="/home/me/.hermes")
-    rc.chat.completions.create(model="auto", messages=turn("hoi"))
-    list(rc.chat.completions.create(model="auto", messages=turn("hoi"), stream=True,
+    rc.chat.completions.create(model="auto", messages=turn("hoi"), extra_headers=named)
+    list(rc.chat.completions.create(model="auto", messages=turn("hoi"), stream=True, extra_headers=named,
                                     stream_options={"include_usage": True}))
     first, second = (json.loads(line) for line in path.read_text().splitlines())
     assert {k: first[k] for k in ("profile", "session", "platform", "turn", "served_by", "usage")} == {
@@ -216,14 +216,17 @@ def test_the_trace_names_each_failure_and_a_request_that_no_model_took(local, cl
     local.script(MODEL, {"status": 500})
     path = tmp_path / "traces.jsonl"
     router(local, cloud, trace_path=path).chat.completions.create(model="auto", messages=turn("hoi"))
-    assert json.loads(path.read_text())["failed"] == [{"slot": "ollama/llama3.2:3b", "why": "HTTP 500"}]
+    assert json.loads(path.read_text())["failed"] == [{"slot": "ollama/llama3.2:3b", "why": "HTTP 500", "t": ANY,
+                                                       "ms": ANY}]
     path.unlink()
     cfg = down(config(local, cloud, classifier=None), "freellmapi")
     with pytest.raises(UpstreamDown):  # another turn: the first one's decision is cached
         router(local, cloud, cfg, trace_path=path).chat.completions.create(model="auto", messages=turn("next"))
     record = json.loads(path.read_text())
     assert record["slot"] is None and record["error"] == "UpstreamDown" and "tokens_est" not in record
-    assert record["failed"] == [{"slot": "freellmapi/auto", "why": "connection refused"}] * 2  # and once more
+    assert record["ended"] == "failed"
+    assert record["failed"] == [{"slot": "freellmapi/auto", "why": "connection refused", "t": ANY,
+                                 "ms": ANY}] * 2  # and once more
 
 
 def test_a_trace_that_cannot_be_written_keeps_the_error_that_ended_the_turn(local, cloud, tmp_path, monkeypatch):
@@ -245,7 +248,7 @@ def test_a_guard_refusal_right_before_the_call_is_in_the_trace(local, cloud, tmp
     path = tmp_path / "traces.jsonl"
     router(local, cloud, trace_path=path, guard_read=lambda: next(reads)).chat.completions.create(
         model="auto", messages=turn("hoi"))
-    assert {"slot": "ollama/llama3.2:3b", "why": "guard"} in json.loads(path.read_text())["skipped"]
+    assert {"slot": "ollama/llama3.2:3b", "why": "guard", "t": ANY} in json.loads(path.read_text())["skipped"]
 
 
 def test_an_old_turn_info_without_turn_id_still_traces(local, cloud, tmp_path):

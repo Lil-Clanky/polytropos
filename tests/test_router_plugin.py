@@ -19,12 +19,16 @@ def _write_config(home, section):
     (home / "config.yaml").write_text(yaml.safe_dump({"plugins": {"entries": {"polytropos-router": section}}}))
 
 
-def test_profile_fields():
+def test_profile_fields(tmp_home):
     p = _profile()
     assert isinstance(p, PolytroposRouterProfile)
     assert (p.name, p.base_url, p.env_vars, p.fallback_models) == (
-        "polytropos-router", "polytropos://router", ("FREELLMAPI_API_KEY",), ("auto",))
-    assert p.fetch_models() == ["auto"]
+        "polytropos-router", "polytropos://router", ("FREELLMAPI_API_KEY",),
+        ("auto", "local", "cloud", "simple", "complex"))
+    assert p.fetch_models() == ["auto", "local", "cloud", "simple", "complex"]
+    _write_config(tmp_home / ".hermes", {"upstreams": {"cloud": {"base_url": "http://x/v1"}},
+                                         "routes": {"complex": ["cloud/auto"], "coding": ["cloud/coder"]}})
+    assert p.fetch_models() == ["auto", "local", "cloud", "coding", "complex"]  # a route of its own is a model too
 
 
 def test_hermes_does_not_retry_an_upstream_that_is_not_running():

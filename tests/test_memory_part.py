@@ -63,7 +63,7 @@ def test_memory_sets_up_holographic_with_embeddings_from_the_local_ollama(tmp_ho
         home = home_with(tmp_home, ollama=ollama.url)
         run = FakeRun(on={("hermes", "plugins", "install"): holographic_installed(home)})
         assert cli.handle(parse("install", "--only", "memory"), cli.Effects(run=run, ask=lambda q: "n")) == 0
-    assert run.commands()[0] == ["hermes", "plugins", "install", "holographic"]
+    assert run.commands()[0] == ["hermes", "plugins", "install", "holographic", "--enable"]
     assert sets(run) == {"memory.provider": "holographic", "plugins.hermes-memory-store.prefetch_max_tokens": "500",
                          "plugins.hermes-memory-store.embeddings": "true",
                          "plugins.hermes-memory-store.embedding_url": f"{ollama.url}/v1",
@@ -72,9 +72,21 @@ def test_memory_sets_up_holographic_with_embeddings_from_the_local_ollama(tmp_ho
     assert list(sets(run))[-1] == cli.EMBEDDINGS_ON  # on only once the local address and the empty key are set
     state = load_state()
     assert state.shared["embedding-model"]["installed_by_us"] is False  # it was there: uninstall never deletes it
-    assert {"ran": ["hermes", "plugins", "install", "holographic"],
+    assert {"ran": ["hermes", "plugins", "install", "holographic", "--enable"],
             "added": str(home / "plugins" / "holographic")} in state.profiles[str(home)]["integrations"]
     assert ollama.posts == []  # no pull for a model that is there
+
+
+def test_memory_says_yes_to_holographics_packages_only_when_the_user_did(tmp_home):
+    """Hermes prepares a memory provider's Python packages only with --enable, and without a terminal only with
+    --yes-deps; Holographic's search by meaning needs numpy."""
+    home = home_with(tmp_home)
+    for yes, command in ((True, ["hermes", "plugins", "install", "holographic", "--enable", "--yes-deps"]),
+                         (False, ["hermes", "plugins", "install", "holographic", "--enable"])):
+        run = FakeRun(on={("hermes", "plugins", "install"): holographic_installed(home)})
+        cli.handle(parse("install", "--only", "memory"), cli.Effects(run=run, ask=lambda q: "n", yes=yes))
+        assert run.commands()[0] == command
+        (home / "plugins" / "holographic" / "plugin.yaml").unlink()
 
 
 def test_memory_pulls_the_embedding_model_and_falls_back_to_words_when_that_fails(tmp_home, monkeypatch, capsys):
@@ -97,6 +109,17 @@ def test_memory_without_a_local_ollama_uses_words_only(tmp_home):
     run = FakeRun(on={("hermes", "plugins", "install"): holographic_installed(home)})
     assert cli.handle(parse("install", "--only", "memory"), cli.Effects(run=run, ask=lambda q: "n")) == 0
     assert "plugins.hermes-memory-store.embeddings" not in sets(run)
+
+
+def test_memory_takes_its_embeddings_from_the_ollama_that_answers_here(tmp_home, monkeypatch):  # [124]
+    with FakeOllama({("GET", "/api/tags"): (200, {"models": [{"name": MODEL}]})}) as ollama:
+        home = home_with(tmp_home)  # the router has no Ollama
+        monkeypatch.setattr(cli, "OLLAMA_HERE", ollama.url)
+        monkeypatch.setattr(cli, "_ollama_here", lambda: "0.12.0")
+        run = FakeRun(on={("hermes", "plugins", "install"): holographic_installed(home)})
+        assert cli.handle(parse("install", "--only", "memory"), cli.Effects(run=run, ask=lambda q: "n")) == 0
+    assert sets(run)["plugins.hermes-memory-store.embedding_url"] == f"{ollama.url}/v1"
+    assert sets(run)[cli.EMBEDDINGS_ON] == "true" and load_state().shared["embedding-model"]["ollama"] == ollama.url
 
 
 def test_memory_is_never_part_of_all_optional_and_asks_otherwise(tmp_home, monkeypatch):
@@ -130,6 +153,33 @@ def test_a_vault_is_indexed_in_this_profiles_own_qmd_index(tmp_home, monkeypatch
     assert sets(run)["plugins.entries.polytropos.settings.vault_index"] == index
     assert any(i["ran"][:1] == ["qmd"] for i in load_state().profiles[str(home)]["integrations"])
     assert vault.index_name(tmp_home / "other") != index  # another profile gets another index
+
+
+def test_vault_sets_only_the_notes_folder(tmp_home, monkeypatch, capsys):
+    home = home_with(tmp_home, memory={"provider": "holographic"})
+    notes = tmp_home / "notes"
+    notes.mkdir()
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/bin/qmd" if name == "qmd" else None)
+    run = FakeRun()
+    assert cli.handle(parse("vault", str(notes), "--yes"), cli.Effects(run=run, ask=lambda q: "n")) == 0
+    index = vault.index_name(home)
+    assert [c for c in run.commands() if c[0] == "qmd"] == [
+        ["qmd", "--index", index, "collection", "show", "obsidian"],
+        ["qmd", "--index", index, "collection", "add", str(notes.resolve()), "--name", "obsidian", "--mask", "**/*.md"],
+        ["qmd", "--index", index, "update"]]
+    # not Holographic, its recall budget or the embedding model: only the folder and its index
+    assert sets(run) == {"plugins.entries.polytropos.settings.vault": str(notes.resolve()),
+                         "plugins.entries.polytropos.settings.vault_index": index}
+    assert not any(c[:3] == ["hermes", "plugins", "install"] for c in run.commands())
+    assert any(i["ran"][:1] == ["qmd"] for i in load_state().profiles[str(home)]["integrations"])
+    assert "hermes gateway restart" in capsys.readouterr().out
+
+
+def test_vault_needs_the_router_that_strips_memories(tmp_home, capsys):
+    home_with(tmp_home, router_version="0.3.2")
+    run = FakeRun()
+    assert cli.handle(parse("vault", str(tmp_home)), cli.Effects(run=run, ask=lambda q: "n")) == 1
+    assert "needs the Polytropos router 0.4.0" in capsys.readouterr().out and run.commands() == []
 
 
 def test_install_asks_for_the_notes_folder_when_none_is_named(tmp_home, monkeypatch):
@@ -358,13 +408,14 @@ def test_the_view_names_entities_and_counts_every_fact(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     (home / "memory_store.db").write_bytes(b"")
-    snapshot = {"SNAP": {"limits": {"facts": {"total": 1500, "shown": 1000}}}, "ENT": [{"id": 3, "name": "Utrecht"}],
-                "FACTS": [{"id": 1, "text": "lives in Utrecht", "ents": [3]}], "HIDDEN": []}
+    snapshot = {"schema_version": 1, "SNAP": {"limits": {"facts": {"total": 1500, "shown": 1000}}},
+                "ENT": [{"id": 3, "name": "Utrecht"}], "FACTS": [{"id": 1, "text": "lives in Utrecht", "ents": [3]}],
+                "HIDDEN": []}
     monkeypatch.setattr(recall, "holographic", lambda sub: SimpleNamespace(export_map=lambda *a, **k: snapshot))
     view = recall.view(home, {"memory": {"provider": "holographic"}}, query="utrecht")
     assert view["total"] == 1500 and view["searched"] == 1000 and view["store"] == "memory_store.db"
-    assert view["facts"] == [{"id": 1, "text": "lives in Utrecht", "cat": None, "trust_level": None, "status": None,
-                              "ents": ["Utrecht"]}]
+    assert [(f["id"], f["text"], f["ents"], f["status"]) for f in view["facts"]] == [
+        (1, "lives in Utrecht", ["Utrecht"], None)]
 
 
 @pytest.mark.parametrize("before, commands", [

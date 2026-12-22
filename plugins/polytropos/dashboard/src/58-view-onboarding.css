@@ -1,0 +1,75 @@
+/* the Setup view (p2-onboarding): one framed row per step; its left edge and number say the state, dashed while a step
+   waits, is skipped or does not apply here, so the state never rests on colour alone */
+.poly-onb-lead { margin: 0 0 12px; color: var(--poly-muted); font-size: 0.88rem; max-width: 75ch; }
+.poly-onb-back { margin-top: 10px; }
+.poly-onb-stale { margin: 0; font-size: 0.82rem; }
+.poly-onb-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.poly-onb-step {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; padding: 12px 14px;
+  border: 1px solid var(--poly-line); border-left: 3px solid var(--poly-line); background: var(--component-card-background, var(--poly-card));
+  animation: poly-rise 0.3s var(--poly-ease) backwards; animation-delay: calc(var(--poly-i, 0) * 35ms);
+}
+.poly-onb-step-ok { border-left-color: var(--poly-local); }
+.poly-onb-step-todo { border-left-color: var(--poly-strong); }
+.poly-onb-step-unknown { border-left-color: var(--poly-warn); }
+.poly-onb-step-wait, .poly-onb-step-skipped, .poly-onb-step-na { border-left-style: dashed; }
+.poly-onb-step-skipped .poly-onb-step-title, .poly-onb-step-na .poly-onb-step-title, .poly-onb-step-wait .poly-onb-step-title { color: var(--poly-muted); }
+.poly-onb-num {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; box-sizing: border-box;
+  border: 1px solid var(--poly-line); font-family: var(--poly-mono); font-size: 0.78rem; color: var(--poly-muted);
+}
+.poly-onb-step-todo .poly-onb-num { color: var(--poly-text); border-color: var(--poly-strong); }
+.poly-onb-step-ok .poly-onb-num { color: var(--poly-ok-text); border-color: color-mix(in srgb, var(--poly-local) 50%, transparent); animation: poly-pop-in 0.35s var(--poly-ease) backwards; }
+.poly-onb-step-unknown .poly-onb-num { color: var(--poly-warn-text); border-color: color-mix(in srgb, var(--poly-warn) 50%, transparent); }
+.poly-onb-step-wait .poly-onb-num, .poly-onb-step-skipped .poly-onb-num, .poly-onb-step-na .poly-onb-num { border-style: dashed; }
+.poly-onb-body { min-width: 0; }
+.poly-onb-step-head, .poly-onb-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.poly-onb-step-title { margin: 0; font-size: 0.95rem; font-weight: 600; }
+.poly-onb-optional { font-size: 0.76rem; }
+.poly-onb-detail { margin: 4px 0 0; color: var(--poly-muted); font-size: 0.86rem; max-width: 75ch; overflow-wrap: anywhere; }
+.poly-onb-warning { margin: 8px 0 0; padding: 8px 10px; border-left: 3px solid var(--poly-warn); background: color-mix(in srgb, var(--poly-warn) 8%, transparent); font-size: 0.86rem; max-width: 75ch; }
+.poly-onb-warning strong { color: var(--poly-warn-text); }
+.poly-onb-do { display: flex; flex-direction: column; align-items: flex-start; }
+.poly-onb-why { margin: 8px 0 0; color: var(--poly-muted); font-size: 0.8rem; }
+.poly-onb-link { margin: 8px 0 0; }
+.poly-onb-link-note { font-size: 0.8rem; }
+.poly-onb-restart { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-top: 8px; font-size: 0.84rem; }
+.poly-onb-restart .poly-action, .poly-onb-restart .poly-cmd { flex-basis: 100%; }
+.poly-onb-saved { margin: 6px 0 0; font-size: 0.84rem; max-width: 75ch; }
+.poly-onb-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+
+/* the token savers, and ponytail's level */
+.poly-onb-items { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.poly-onb-item { padding: 10px 12px; background: var(--poly-sunk); border: 1px solid var(--poly-line); }
+.poly-onb-item-na { border-style: dashed; }
+.poly-onb-level { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; font-size: 0.84rem; }
+.poly-onb-level-label { font-weight: 600; }
+.poly-onb-level .poly-cmd { flex-basis: 100%; margin-top: 0; }
+.poly-onb-level .poly-action { flex-basis: 100%; margin-top: 0; }
+
+/* which providers may see prompts */
+.poly-onb-providers { margin-top: 10px; font-size: 0.86rem; }
+.poly-onb-providers-head { margin: 0 0 6px; font-weight: 600; }
+.poly-onb-provider-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.poly-onb-provider { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.poly-onb-provider-note { flex-basis: 100%; font-size: 0.8rem; }
+.poly-onb-more { margin-top: 10px; }
+.poly-onb-more summary { cursor: pointer; color: var(--poly-muted); }
+.poly-onb-more .poly-onb-provider-list { margin-top: 8px; }
+
+/* finishing, and the summary once finished */
+.poly-onb-finish { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
+.poly-onb-finish p { margin: 0; flex-basis: 100%; font-size: 0.86rem; }
+.poly-onb-last { margin: 8px 0 0; font-size: 0.84rem; }
+.poly-onb-summary { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.poly-onb-summary-row {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--poly-line) 60%, transparent); font-size: 0.88rem;
+  animation: poly-rise 0.3s var(--poly-ease) backwards;
+}
+.poly-onb-summary-row:last-child { border-bottom: 0; }
+.poly-onb-look { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--poly-line); }
+.poly-onb-allset-links { margin-top: 14px; }
+
+/* the Overview's card */
+.poly-onb-next { margin: 10px 0 8px; font-size: 0.9rem; }

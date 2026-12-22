@@ -1,0 +1,15 @@
+/* what the live views share (58-live-ui-feed.js): a turn's chat, and the mark that beats while a turn runs */
+.poly-live-chat-of { display: inline-flex; flex-direction: column; gap: 1px; min-width: 0; max-width: 100%; }
+.poly-live-chat { display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.poly-live-chat.poly-muted { font-style: italic; }
+.poly-live-platform { color: var(--poly-muted); font-size: 0.74rem; }
+.poly-live-beat {
+  display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--poly-local);
+  animation: poly-pulse 1.2s ease-in-out infinite;
+}
+/* the header dot (72-slot-header.js): a ring around it beats while a turn runs, and stays, still, without motion */
+.poly-live-dot { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; }
+.poly-live-header-running .poly-live-dot::after {
+  content: ""; position: absolute; inset: -4px; border: 1.5px solid var(--poly-local); border-radius: 50%;
+  animation: poly-pulse 1.2s ease-in-out infinite;
+}

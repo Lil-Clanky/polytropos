@@ -1,0 +1,9 @@
+/* the outage banner above Hermes's pages (freellmapi-ui): MemoryPressureBanner's one tinted line with a dismiss X
+   (.poly-fl-close, in 58-freellmapi-ui.css) */
+.poly-fl-banner { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid; font-size: 0.82rem; animation: poly-fade 0.2s var(--poly-ease); }
+.poly-fl-banner-bad { border-color: color-mix(in srgb, var(--poly-bad) 40%, transparent); background: color-mix(in srgb, var(--poly-bad) 10%, transparent); }
+.poly-fl-banner-warn { border-color: color-mix(in srgb, var(--poly-warn) 40%, transparent); background: color-mix(in srgb, var(--poly-warn) 10%, transparent); }
+.poly-fl-banner-text { flex: 1; min-width: 0; margin: 0; }
+.poly-fl-banner-bad strong { color: var(--poly-bad-text); }
+.poly-fl-banner-warn strong { color: var(--poly-warn-text); }
+.poly-fl-banner-text .poly-link { font-size: inherit; }

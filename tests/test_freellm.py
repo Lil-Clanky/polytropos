@@ -120,7 +120,8 @@ def test_install_writes_service_spec_then_times_out(tmp_home):
     assert spec.program == ["node", str(f.root / "current/server/dist/index.js")]
     assert spec.env == {"PORT": "3001", "HOST": "127.0.0.1", "NODE_ENV": "production",
                         "FREEAPI_ENV_PATH": str(f.root / "data/.env"),
-                        "FREEAPI_DB_PATH": str(f.root / "data/freeapi.db")}
+                        "FREEAPI_DB_PATH": str(f.root / "data/freeapi.db"),
+                        "FREEAPI_CONFIG_PATH": str(f.root / "declarative-config.json")}  # freellmapi work package
     assert spec.workdir == f.root / "current"
     assert (f.root / "current").resolve().name == "v0.16.9"
     assert stat.S_IMODE((f.root / "data/.env").stat().st_mode) == 0o600
